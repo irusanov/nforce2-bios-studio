@@ -1,0 +1,112 @@
+<Window x:Class="NF2BiosTool.EmulatorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Option ROM emulator"
+        Width="980" Height="720" MinWidth="720" MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        AllowDrop="True"
+        Drop="Window_Drop">
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" LastChildFill="True" Margin="0,0,0,4">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                <Button x:Name="LoadButton" Content="Load ROM file..." Click="LoadButton_Click" />
+                <Button x:Name="RunButton" Content="Run" Click="RunButton_Click" IsEnabled="False" FontWeight="Bold" />
+            </StackPanel>
+            <TextBlock x:Name="RomText" VerticalAlignment="Center" Margin="8,0,0,6" TextTrimming="CharacterEllipsis"
+                       Foreground="{DynamicResource TextMutedBrush}" Text="Load an option ROM, or drop a file on this window." />
+        </DockPanel>
+
+        <GroupBox Grid.Row="1" Header="Machine set-up">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="5" Style="{StaticResource Hint}"
+                           Text="CMOS input bytes for the option ROM, in hex. The six nForce2 host and memory controller functions start with PCI configuration bytes set to A5h so unchanged bits are easy to spot." />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource Caption}" Text="75h  tRC" VerticalAlignment="Center" />
+                <TextBox Grid.Row="1" Grid.Column="1" x:Name="Cmos75Box" Width="50" Text="0A" Margin="0,0,16,4" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Caption}" Text="76h  tRFC" VerticalAlignment="Center" />
+                <TextBox Grid.Row="1" Grid.Column="3" x:Name="Cmos76Box" Width="50" Text="16" Margin="0,0,16,4" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource Caption}" Text="77h  tREF" VerticalAlignment="Center" />
+                <TextBox Grid.Row="2" Grid.Column="1" x:Name="Cmos77Box" Width="50" Text="05" Margin="0,0,16,4" />
+                <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource Caption}" Text="78h  drive/slew" VerticalAlignment="Center" />
+                <TextBox Grid.Row="2" Grid.Column="3" x:Name="Cmos78Box" Width="50" Text="93" Margin="0,0,16,4" />
+
+                <StackPanel Grid.Row="1" Grid.Column="4" Grid.RowSpan="2" Orientation="Vertical" Margin="8,0,0,0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Caption}" Text="Other CMOS (index=value, hex)" VerticalAlignment="Center" />
+                        <TextBox x:Name="CmosOtherBox" Width="260" Margin="0,0,0,4" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Caption}" Text="Keys for INT 16h (hex scan+ascii)" VerticalAlignment="Center" />
+                        <TextBox x:Name="KeysBox" Width="200" Margin="0,0,0,4" />
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="5" Orientation="Horizontal" Margin="0,4,0,0">
+                    <TextBlock Style="{StaticResource Caption}" Text="Instruction limit" VerticalAlignment="Center" />
+                    <TextBox x:Name="LimitBox" Width="90" Text="5000000" Margin="0,0,16,6" />
+                    <CheckBox x:Name="LogIoCheck" Content="Log PCI reads and port I/O" IsChecked="True" VerticalAlignment="Center" Margin="0,0,16,6" />
+                    <Button x:Name="ZeroCmosButton" Content="All CMOS 00" Click="ZeroCmosButton_Click" />
+                </StackPanel>
+            </Grid>
+        </GroupBox>
+
+        <TabControl Grid.Row="2" x:Name="ResultTabs">
+            <TabItem Header="Summary">
+                <TextBox x:Name="SummaryBox" IsReadOnly="True" TextWrapping="NoWrap" AcceptsReturn="True"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         FontFamily="{StaticResource MonoFont}" BorderThickness="0" Padding="6" />
+            </TabItem>
+            <TabItem Header="Screen">
+                <TextBox x:Name="ScreenBox" IsReadOnly="True" TextWrapping="NoWrap" AcceptsReturn="True"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         FontFamily="{StaticResource MonoFont}" FontSize="14" Background="{DynamicResource TerminalBrush}" Foreground="#E2E8F0" Padding="8" />
+            </TabItem>
+            <TabItem Header="PCI writes">
+                <DataGrid x:Name="PciGrid" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column"
+                          FontFamily="{StaticResource MonoFont}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="#" Binding="{Binding Seq}" Width="52" />
+                        <DataGridTextColumn Header="Instr." Binding="{Binding Instruction}" Width="72" />
+                        <DataGridTextColumn Header="Device" Binding="{Binding DeviceText}" Width="232" />
+                        <DataGridTextColumn Header="Reg" Binding="{Binding RegText}" Width="52" />
+                        <DataGridTextColumn Header="Written" Binding="{Binding WrittenText}" Width="102" />
+                        <DataGridTextColumn Header="Before" Binding="{Binding BeforeText}" Width="92" />
+                        <DataGridTextColumn Header="After" Binding="{Binding AfterText}" Width="92" />
+                        <DataGridTextColumn Header="Meaning" Binding="{Binding Meaning}" Width="*" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+            <TabItem Header="Event log">
+                <TextBox x:Name="LogBox" IsReadOnly="True" TextWrapping="NoWrap" AcceptsReturn="True"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         FontFamily="{StaticResource MonoFont}" BorderThickness="0" Padding="6" />
+            </TabItem>
+        </TabControl>
+
+        <TextBlock Grid.Row="3" x:Name="StatusText" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}"
+                   Text="This is a model of an nForce2 PC, not a real one: it runs the ROM's code and shows what it does to the chipset registers, CMOS and screen." />
+    </Grid>
+</Window>

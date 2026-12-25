@@ -1,0 +1,55 @@
+# BIOS images, option ROMs, extracted modules and archives
+*.bin
+*.rom
+*.awd
+*.bpl
+*_modules/
+*.zip
+*.7z
+*.rar
+
+# Nothing in Library is ignored, except the Plop files below
+!/Library/**
+
+# Plop: only the files the app reads and their license texts, the same list as in package.ps1
+/Library/Plop/**
+!/Library/Plop/**/
+!/Library/Plop/plpbtrom-0.6/src/plpbtrom.c
+!/Library/Plop/plpbtrom-0.6/src/COPYING
+!/Library/Plop/plpbtrom-0.6/plpbtrom.bin
+!/Library/Plop/plpbt-5.0.15/licence.txt
+!/Library/Plop/plpbt-5.0.15/plpbtrom.bin
+!/Library/Plop/plpbt-5.0.15/pcmcia/plpbtrom.bin
+!/Library/Plop/plpbt-5.0.15/experimental/usb4ksector/plpbtrom.bin
+
+# Build output
+bin/
+obj/
+package/
+*.exe
+*.dll
+*.pdb
+*.binlog
+TestResults/
+
+# Visual Studio and other editors
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Python tests
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Logs, leftovers and Windows files
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+Thumbs.db
+desktop.ini

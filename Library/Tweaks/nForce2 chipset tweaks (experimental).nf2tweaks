@@ -1,0 +1,99 @@
+<!-- Setup Tweaks settings for the nForce2 BIOS Tool. Numbers are hex. Input 0 is Auto. Lookup entries start at input 1. Inputs past the table skip writes. Without Lookup the input is used directly. early="1": written right after memory init (boot hook) instead of by the option ROM. keyin="max": a typed number 0..max instead of options (0 = Auto). -->
+<NF2Tweaks version="2" name="nForce2 chipset tweaks (from Nforce2TWKR; EXPERIMENTAL, not tested on a board)">
+  <Setting label="STPGNT Disconnect" cmos="4E" mask="C0">
+    <Help>EXPERIMENTAL. CPU bus disconnect on STPGNT (D0F0 6Ch bit 31). Enabled also clears CPU Disconnect (bit 28), Disabled sets it, as Nforce2TWKR does; this overrides CPU Disconnect Function. Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="1" />
+      <Entry value="8" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="6C" mask="90000000" multiplier="10000000" />
+  </Setting>
+  <Setting label="HALT Disconnect" cmos="4D" mask="18">
+    <Help>EXPERIMENTAL. CPU bus disconnect on HALT (D0F0 6Ch bits 14-15). Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="3" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="6C" mask="0000C000" multiplier="00004000" />
+  </Setting>
+  <Setting label="AGP Side Band Addressing" cmos="44" mask="C0">
+    <Help>EXPERIMENTAL. AGP SBA in the chipset's AGP command register (D0F0 48h bit 9). The AGP driver may set it again. Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="48" mask="00000200" multiplier="00000200" />
+  </Setting>
+  <Setting label="AGP Controller Latency" cmos="50" mask="1C">
+    <Help>EXPERIMENTAL. Latency timer of the AGP bridge (bus 0 device 1Eh, 0Ch bits 8-15), in PCI clocks. Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="32" />
+    <Option label="64" />
+    <Option label="96" />
+    <Option label="128" />
+    <Option label="192" />
+    <Option label="248" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="60" />
+      <Entry value="80" />
+      <Entry value="C0" />
+      <Entry value="F8" />
+    </Lookup>
+    <Write bus="00" dev="1E" fn="0" reg="0C" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="AGP Bus Latency" cmos="60" mask="1C">
+    <Help>EXPERIMENTAL. Secondary (AGP bus) latency timer of the AGP bridge (bus 0 device 1Eh, 18h bits 24-31), in PCI clocks. Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="32" />
+    <Option label="64" />
+    <Option label="96" />
+    <Option label="128" />
+    <Option label="192" />
+    <Option label="248" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="60" />
+      <Entry value="80" />
+      <Entry value="C0" />
+      <Entry value="F8" />
+    </Lookup>
+    <Write bus="00" dev="1E" fn="0" reg="18" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="PCI Bridge Latency" cmos="76" mask="E0">
+    <Help>EXPERIMENTAL. Secondary (PCI bus) latency timer of the PCI bridge (bus 0 device 08h, 18h bits 24-31), in PCI clocks. Not the same as PCI Latency Timer. Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="32" />
+    <Option label="64" />
+    <Option label="96" />
+    <Option label="128" />
+    <Option label="192" />
+    <Option label="248" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="60" />
+      <Entry value="80" />
+      <Entry value="C0" />
+      <Entry value="F8" />
+    </Lookup>
+    <Write bus="00" dev="08" fn="0" reg="18" mask="FF000000" multiplier="01000000" />
+  </Setting>
+</NF2Tweaks>

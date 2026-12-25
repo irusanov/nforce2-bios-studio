@@ -1,0 +1,57 @@
+# BIOS image regression tests
+
+From the project directory in a Visual Studio Developer Command Prompt, run the following commands. Use an unmodified NF7D_27.BIN as the input file. The tests work in memory and leave the input untouched.
+
+```bat
+csc /nologo /langversion:7.3 /r:System.Xml.Linq.dll /define:AWARD_CHECKSUM_TEST /out:"%TEMP%\AwardChecksum.exe" Core\*.cs Tests\AwardChecksum.cs
+"%TEMP%\AwardChecksum.exe"
+csc /nologo /langversion:7.3 /r:System.Xml.Linq.dll /define:IMAGE_REGRESSION /out:"%TEMP%\ImageRegression.exe" Core\*.cs Tests\ImageRegression.cs
+"%TEMP%\ImageRegression.exe" NF7D_27.BIN "..\..\Library\BPL"
+csc /nologo /langversion:7.3 /r:System.Xml.Linq.dll /define:SUBITEM_GATE_TEST /out:"%TEMP%\SubItemGateTest.exe" Core\*.cs Tests\SubItemGateTest.cs
+"%TEMP%\SubItemGateTest.exe" "..\..\Library\ROM\NF2_OROM_v2.0_table.bin" NF7D_27.BIN
+```
+
+The sub-item gate test emulates the option ROM's gate routine (with and without the upper CMOS bank) and the early hook's gate checks against the reference model, reads the gates back, and checks that NF7 v27's stock parent/child links become gates and that saving gates a table ROM field. To also check an extension page, build Tests\SubItemGates.nf2tweaks with the extension lab (`"%TEMP%\AwardPageLab.exe" --validate NF7D_27.BIN Tests\SubItemGates.nf2tweaks auto gates.bin`, built below; the image starts at the file's second byte) and pass gates.bin as the third argument.
+
+Optionally append the path to W6570NMS.B72 as the third argument to exercise Award NVMM swaps, isolated module padding and the experimental four-record setup range.
+Append the pre-modded A7N8X-E_ED55_A6.BIN as the fourth argument to check tab navigation, option indentation and preservation of the tab layout after editing. Both additional images are read only.
+
+The first suite creates synthetic Award images. The second checks LH5 decoding, module export names and a synthetic AMI chain before testing the supplied NF7 image, including POST text and BIOS ID round trips. Pass the bundled Library\BPL folder as the second argument to also test the CPC files and the setup editing workflow. Those checks use the adjacent ROM and Tweaks folders to prepare a copy of the stock image and test hook ownership, partial merges, defaults and visibility after rebuilding. Run ImageRegression.exe without arguments to run only its synthetic checks. Neither suite flashes firmware.
+
+For a Windows UI check, open NF7D_27.BIN, edit a ROMSIP byte without applying it, then open a second copy with identical tables. Cancel the discard prompt and check that the edit remains. Open the copy again and accept the prompt. The pending edit should be gone. Repeat with the ROMSIP tab hidden.
+
+The NF7 tests check truncated LAN and SATA option ROMs, the stock 4250.bin checksum regions, reversible PCI ID changes and SATA reimport. They alter the PCIR signature, structure length, image length and code type in both stock ROMs while preserving the original sums. They also verify that the legacy slot still accepts a signed ROM without PCIR.
+
+With the library argument they install Plop on USB, move it onto the LAN slot and back, and verify module counts and setup labels after each rebuild. They also rebuild Plop three times in each compression mode and check inline and separate current values, neighbouring displays and parent/child links after reopening the image.
+
+The NF7 early write tests use the bundled NFT table with lower and upper CMOS fields. They check disabled and resized upper banks, incompatible legacy replacements, direct system edits and removal with and without the Command Rate hook. The rebuilt images must match their pre-install baselines byte-for-byte.
+
+The NFT tests also check the option ROM's upper bank against the system BIOS on import, replacement and save. They move a field between the ROM and the early hook, reject exact and partial CMOS bit overlaps, and allow disjoint masks in one byte.
+
+The lookup tests round-trip every bundled version 2 tweak set and rebuild the NF7 image twice. They verify the exact three-entry tables for a 32-option list and a typed number up to 7, including zero and FFFFh entries.
+
+The NF7 metadata tests export tRC with distinct fail-safe and optimized defaults, hidden Auto and option 3, a blank line above, and Show Only or Hidden status. Replace and Merge both run with the Command Rate hook installed. Merge also starts with the incoming optimized default hidden on the destination. Both cases check the reopened image. A separate stock test edits six overlapping option lists and checks that changing LAN Boot ROM leaves System BIOS Cacheable unchanged.
+
+Both metadata tests transfer the tRC sub-item marker to a separately loaded target and repeat the import to check language bytes. A separate test replaces the unchanged NF7 set four times, rebuilding and reopening the BIOS each time and comparing the entire language module with the initial bytes.
+
+The repeated replacement test also compares the full page order with two interleaved headings. The standalone Command Rate test checks that assigning its reserved bit fails before mutation through setup preflight, module replacement and direct system data edits. It also checks that a different bit remains usable and removing the hook frees the original bit.
+
+The Command Rate tests reject duplicate early and option ROM writes on the selected CMOS bit and verify that installing the hook after early writes also fails without mutation. The custom page tests replace and merge a fully hidden set, reopen the image, reveal a setting and hide it manually. An empty custom page must have one visible placeholder.
+
+The shared CMOS tests reject a move onto an occupied field, exercise two controls on one slot and check that deleting only the last owner removes its register writes. The page selection test opens a second page and forces a failed set import on a tentative third page, then checks that the second page is still selected.
+
+With a pending ROMSIP edit, switch to Modules and replace the system BIOS with a copy containing different tables. Cancel the ROMSIP prompt and check that the original module and pending edit remain. Repeat and accept to discard the edit. Replacing with identical tables should keep the edit without a ROMSIP prompt.
+
+For the BPL prompt, export the NF7 BPL and select a copy truncated to 0x1600 bytes. Repeat with the truncated copy padded to the original length with FF bytes. Cancel the completeness warning. Export again and compare with the original BPL. Never flash the truncated test data.
+
+## Extension Lab
+
+The app builds and checks Setup extensions in-process: Core/ExtensionBuilder.cs builds the page, Core/ExtensionLab.cs runs Award's scanner, Enter handler and Save & Exit code in the app's x86 emulator (Core/X86Cpu.cs), checks every page screen against a reference model and boots the register writes against the saved CMOS. No Python is needed.
+
+The older Python lab (AwardPageLab.py, unicorn) is kept for reference only. Its helper and the same in-process check from the command line:
+
+```bat
+csc /nologo /langversion:7.3 /r:System.Xml.Linq.dll /define:AWARD_PAGE_LAB /out:"%TEMP%\AwardPageLab.exe" Core\*.cs Tests\AwardPageLab.cs
+set NF2_TABLE_ROM=..\..\Library\ROM\NF2_OROM_v2.0_table.bin
+"%TEMP%\AwardPageLab.exe" --validate NF7D_27.BIN Tests\ExtensionParity.nf2tweaks auto result.bin
+```

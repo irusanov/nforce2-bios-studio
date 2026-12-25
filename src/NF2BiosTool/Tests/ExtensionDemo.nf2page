@@ -1,0 +1,8 @@
+Advanced Tweaks
+Memory timings
+  Command Rate                         Read only
+  Row Cycle Time                       Read only
+  Refresh Cycle Time                   Read only
+
+This page tests the Setup extension connection.
+No CMOS values are read or changed.

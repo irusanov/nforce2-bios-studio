@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>7.3</LangVersion>
+    <RootNamespace>NF2BiosTool</RootNamespace>
+    <AssemblyName>nForce2BiosStudio</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>nForce2 BIOS Studio</Product>
+    <AssemblyTitle>nForce2 BIOS Studio</AssemblyTitle>
+    <Description>Award 6.00PG BIOS modding tool for nForce2 boards: ROMSIP, BPL and option ROMs</Description>
+    <Authors>irusanov</Authors>
+    <Copyright>Copyright © 2026</Copyright>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Allows building on machines without the .NET Framework 4.8 targeting pack -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- App icon: the exe icon (ApplicationIcon) and every window's title bar / taskbar icon (App.AppIcon) -->
+    <Resource Include="Assets\app.ico" />
+    <!-- Assets\Fonts (Public Sans, JetBrains Mono) is no longer used: the UI uses the standard Segoe UI / Consolas.
+         The folder could not be deleted remotely and can be deleted by hand. -->
+    <!-- Themes\Light.xaml was replaced by Themes\Controls.xaml (Dec 21 redesign). The old file could not be deleted remotely:
+         it is kept out of the build here and can be deleted by hand. -->
+    <Page Remove="Themes\Light.xaml" />
+    <None Update="UserGuide.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Starter library: ROMSIP sets, BPL files and option ROMs, copied next to the exe -->
+    <None Include="..\..\Library\**\*" LinkBase="Library" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The app builds and checks Setup extensions in-process (Core/ExtensionBuilder.cs, Core/ExtensionLab.cs). The Python
+       Extension Lab in Tests is kept for reference and is not used or copied; see Tests/README.md to build its helper. -->
+</Project>

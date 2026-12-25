@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nForce2 BIOS Studio | User guide</title>
+<style>
+body{margin:auto;max-width:760px;padding:36px 6% 80px;color:#192941;font:16px/1.6 "Segoe UI",sans-serif}
+h1,h2,h3{line-height:1.2}h1{font-size:2.2em;margin:8px 0 16px}h2{border-top:1px solid #d6dfec;padding-top:24px;margin-top:36px}
+small,a{color:#2058c7}small{font-weight:700;letter-spacing:.1em}nav{display:flex;flex-wrap:wrap;gap:8px 22px}
+aside{padding:14px 18px;background:#eff5ff;border-left:4px solid #3169ee}li{margin:9px 0}code{background:#edf1f8;padding:1px 4px}
+dt{font-weight:600;margin-top:16px}dd{margin:4px 0}h2,h3,dt{break-after:avoid}@media print{nav{display:none}body{font-size:11pt}}
+</style></head><body>
+<small>NFORCE2 BIOS STUDIO &nbsp; / &nbsp; USER GUIDE</small>
+<h1>From a stock BIOS to a tested mod</h1>
+<p>Start with a small, visible change. Save a separate image, reopen it and confirm the result before combining Setup edits, memory initialization and boot hooks. This walkthrough uses Award 6.00PG. AMIBIOS 8 images expose a different set of tools.</p>
+<nav><a href="#first">First mod</a><a href="#setup">Setup pages</a><a href="#memory">Memory and hooks</a><a href="#modules">Modules</a><a href="#check">Verification</a></nav>
+<h2 id="first">1 &nbsp; Make a first mod</h2>
+<aside>Keep an untouched image for the exact board and PCB revision. Have a tested recovery method before flashing. Studio saves files. Flashing is a separate operation. A valid checksum cannot guarantee a successful POST.</aside>
+<ol>
+<li>Extract the BIOS file from its archive. Keep the <code>Library</code> folder beside Studio. Choose <b>Open BIOS...</b> or drag the image into the window.</li>
+<li>Check the board ID, image size, module layout, checksums and warnings. Resolve unexpected mismatches before editing. A pre-modded BIOS can already contain hooks and custom CMOS allocations.</li>
+<li>Use <b>BIOS info</b> and <b>Log</b> in the header to hide or restore each panel. Drag the divider above the log to resize it. The log continues collecting messages while hidden.</li>
+<li>For a first Award test, expand <b>BIOS info</b>, choose <b>Edit BIOS info...</b> and append a short ASCII tag to the BIOS message if space permits. Leave the board ID unchanged. Review the automatic date option if you want to preserve the original dates. Save the dialog.</li>
+<li>Choose <b>Save As...</b> and give the file a distinct name such as <code>board_r01_label.bin</code>. Studio continues editing the saved copy. Reopen it and verify the tag. <b>Discard changes</b> returns to the current image’s saved state. It cannot undo an overwritten file.</li>
+<li>Use <b>Save</b> to overwrite the current file once you have changes. Closing with unsaved edits lets you save to that file, discard edits or cancel closing. If you want a separate copy, cancel closing and use <b>Save As...</b>.</li>
+</ol>
+<h2 id="setup">2 &nbsp; Add a Setup page or setting</h2>
+<p>For a practical second revision, add one memory setting with a known register mapping. Keep its default on Auto and verify the menu before adding the rest of the set.</p>
+<ol>
+<li>Open <b>Setup editor</b>. Select the intended parent page in the tree. Check its existing items and use the preview to see how much room is available.</li>
+<li><b>Native page.</b> Use the page menu to add a [Press Enter] subpage, or select an existing page. If Studio reports too little space, review <b>Make room for new items...</b> where available. Hiding a stock item does not necessarily free a record.</li>
+<li><b>Extension page.</b> If native space is tight, choose <b>Setup extension...</b> on a supported parent. Pick a layout and menu label. The extension has its own renderer and still needs space for its connection and code. Use <b>Add [Press Enter]...</b> inside it to group settings.</li>
+<li><b>Shared boot hooks.</b> Native early writes run first, followed by extension early writes. Avoid overlapping register masks. Late writes use separate groups in the late hook when supported. Command Rate has one active binding. Adding an extension keeps an existing native binding. Removing the extension removes its own writes and any Command Rate binding on that extension.</li>
+<li>Choose <b>Add setting...</b> for one item or <b>Add set to page...</b> for a saved <code>.nf2tweaks</code> set (older <code>.nf7tweaks</code> files work too), then tick the settings of the set you want. Review imported choices, defaults, dependencies and write targets against this board. A setting label alone does not program a register.</li>
+<li>Check the <b>CMOS map</b> for the byte and mask used by each setting. A one-bit mask stores two choices. Two settings may share a byte only if their masks do not overlap and firmware preserves the other bits. Treat automatically suggested bits as candidates. Firmware can use bits outside the visible Setup records.</li>
+<li>Apply the edits. For an extension, run <b>Validate and apply</b>. Check that the parent opens the intended page and that the default and manual choices fit on screen. Save a new revision and reopen it.</li>
+</ol>
+<h3>Give a stock setting a custom parent</h3>
+<p>On a native Award page, select the child and press <b>Ctrl+D</b> (Depends on). Choose <b>Nothing</b> to disconnect its stock grey-out rule. To replace the rule directly, use <b>Make room</b> first, add a parent with selectable options to the same page, then choose that parent, the rule and the enabling value. Confirm the stock disconnection. Studio declines lists it cannot isolate. Removing a replacement link leaves the item independent. Keep the original file to recover the stock rule.</p>
+<p>For example, leave the original CAS Latency record in place and link it to a custom Manual option. The other timings retain their original rules. Set stock Memory Timings to Expert or Manual for testing. Presets can still calculate and write values regardless of which items are editable. Disable any separate CAS register override before testing stock CAS.</p>
+<h2 id="memory">3 &nbsp; Choose when memory settings take effect</h2>
+<dl>
+<dt>ROMSIP tables</dt><dd>Export a baseline from <b>ROMSIP</b>. Compare the corresponding tables and change one table or byte at a time. Review differences before applying. Keep raw MCP strap tables separate from the system BIOS table set. The board’s own selection and copying logic can affect when changes take effect.</dd>
+<dt>Selectable profiles</dt><dd>Bind the profile selector to the intended Setup setting and verify that the names and order match. Auto delegates table selection to the BIOS, including any tables you already baked into it. For a clean comparison leave individual byte overrides on Auto. Test a known stock profile, then a custom one, then return to Auto.</dd>
+<dt>BPL and Command Rate</dt><dd>Export the original BPL before replacing it. For selectable Command Rate on supported images, start with a compatible CPC-off BPL and connect the one-bit setting under <b>Boot hooks and voltages</b>. Check the hook description for Auto and 2T behavior. An installed hook can restrict BPL replacement. Remove the hook before changing the BPL and recheck it afterwards.</dd>
+<dt>Stock current values</dt><dd>After Make room, open the page and choose Current values → Map stock item. Select a record even if you renamed it. Manual is the default. Choose tRAS, tRCD Read, tRP or CAS Latency to fill the fields and set decoding. Editing the fields returns to Manual. For manual readings, enter PCI device and function in decimal (bus 0), then register and unshifted mask in hex. Use a known readable field of 1–16 adjacent bits within one aligned dword. For nForce2 device 0, function 1, use register/mask 90/78000 for tRAS, 92/F0 for tRCD Read, 93/F0 for tRP or B0/70 with Decode CAS latency for CAS. Choose Set reading, then Apply and Inline to save item records. The preview shows question marks. To edit, map the same record again. To remove, untick it and apply. No extra CMOS fields or boot writes are needed.</dd>
+<dt>Early and late writes</dt><dd>Use Early for supported memory overrides needed before Setup. Use Late for settings that firmware overwrites later, such as PCI latency. Setup current values may precede late writes. Keep the ISA fallback for cases that need it. Review overlaps with existing ROMs before saving.</dd>
+</dl>
+<h2 id="modules">4 &nbsp; Review modules and patches</h2>
+<h3>Change a boot logo</h3>
+<ol>
+<li>On <b>Modules</b>, select the full-screen logo (4000h) or EPA logo (4002h). Note its size and color depth in Contents. The original filename may end in .bmp even when the data is an Award bitmap.</li>
+<li>Choose <b>Extract...</b> for a Windows BMP. <b>Extract all...</b> also converts supported logos. Use <b>Extract raw...</b> to keep the exact decompressed AWBM data. Other module types normally export as decompressed bytes.</li>
+<li>Keep the original pixel dimensions. Save an uncompressed Windows BMP with an indexed palette of 16 or 256 colors matching the original. For a 16-color image, use a width divisible by eight. Studio converts the palette to six bits per channel.</li>
+<li>Use <b>Replace...</b> on the original row, save a copy and reopen it. Extract the result to check the picture. Larger compressed images may exceed the available space.</li>
+</ol>
+<h3>Add or remove an Award module</h3>
+<p><b>Extract all...</b> keeps module filenames. Duplicate names and names reserved for other exports go into separate numbered folders. On Award images, <b>Replace...</b> uses the incoming filename and keeps the selected module slot. For older indexed exports such as <code>003_AwardBmp.bmp</code>, both Add and Replace let you confirm the suggested name without the index.</p>
+<p>Choose <b>Add...</b>, select a free module ID and choose the uncompressed file. The slot determines how the BIOS identifies the module. Adding an OEM module does not automatically make firmware call it. Use <b>Replace...</b> for an occupied slot. After <b>Remove</b>, the released slot appears in Add if available. Re-adding in the same editing session preserves its original position and load offset. Once a deletion is saved, the original metadata may be unavailable.</p>
+<p>Keep code, language, ACPI and controller modules unless you understand their dependencies. Manage Studio’s extension through the Setup editor. For PCI and ISA ROMs, prefer the dedicated controls below.</p>
+<p>Use <b>Modules</b> to inspect and extract originals. In <b>Option ROMs</b>, check the target controller IDs, available compressed space and ISA execution order. Save a copy before replacing anything. Removing a ROM can remove boot support for its controller and may leave native Setup space unchanged.</p>
+<p>Use <b>BIOS patches</b> for changes supported by the loaded image. Read the availability message for disabled actions. The <b>ROM emulator...</b> can help inspect an option ROM’s behavior. It cannot reproduce a complete motherboard boot.</p>
+<h2 id="check">5 &nbsp; Verify each revision</h2>
+<ul>
+<li>On save, review any pending ROMSIP or extension prompt. <b>Save without them</b> excludes those pending changes. Read the log for build errors, warnings and unexpected module replacements.</li>
+<li>Reopen the output. Compare the board ID, image length, checksums, module list, CMOS masks, hook bindings and defaults with your notes. Keep a short change list with each file.</li>
+<li>On hardware, follow the board’s flashing and recovery instructions. Test conservative settings first. Check cold boot, warm restart, Setup save and disk detection before changing a single option.</li>
+<li>Verify the result in the operating system, then return the option to Auto and retest. Record the CPU, DIMMs, slots, FSB, memory ratio and POST code if a test fails. Return to the last working revision to isolate the change.</li>
+</ul>
+<aside><b>If a setting changes by itself</b>, check its CMOS mask, parent dependency and default first. If the stored choice is correct but the register differs, check the write stage and other hooks or ROMs targeting the same bits.</aside>
+</body></html>

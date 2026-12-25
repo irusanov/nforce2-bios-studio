@@ -1,0 +1,898 @@
+<!-- Setup Tweaks settings for nForce2 BIOS Studio. Numbers are hex. Option 0 is Auto; Lookup entries map inputs starting at 1. Inputs past the last entry skip writes. Without Lookup the input is used directly. early="1": written right after memory init (boot hook) instead of by the option ROM. keyin="max": a typed number 0..max instead of options (0 = Auto). -->
+<NF2Tweaks version="2" name="an7_19_X1_advanced_tweaks">
+  <Setting label="Timings" cmos="40" mask="10" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="00">
+    <Option label="Auto" />
+    <Option label="Manual" />
+  </Setting>
+  <Setting label="tRC" cmos="4D" mask="1F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="00000000000000000000000000000000">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Option label="16" />
+    <Option label="17" />
+    <Option label="18" />
+    <Option label="19" />
+    <Option label="20" />
+    <Option label="21" />
+    <Option label="22" />
+    <Option label="23" />
+    <Option label="24" />
+    <Option label="25" />
+    <Option label="26" />
+    <Option label="27" />
+    <Option label="28" />
+    <Option label="29" />
+    <Option label="30" />
+    <Option label="31" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="0000001F" multiplier="00000001" />
+  </Setting>
+  <Setting label="tRFC" cmos="4F" mask="1F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="00000000000000000000000000000000">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Option label="16" />
+    <Option label="17" />
+    <Option label="18" />
+    <Option label="19" />
+    <Option label="20" />
+    <Option label="21" />
+    <Option label="22" />
+    <Option label="23" />
+    <Option label="24" />
+    <Option label="25" />
+    <Option label="26" />
+    <Option label="27" />
+    <Option label="28" />
+    <Option label="29" />
+    <Option label="30" />
+    <Option label="31" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="00001F00" multiplier="00000100" />
+  </Setting>
+  <Setting label="tREF" cmos="50" mask="7C" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="0000000000000000000000000000000">
+    <Option label="Auto" />
+    <Option label="0016 Cycles" />
+    <Option label="0032 Cycles" />
+    <Option label="0064 Cycles" />
+    <Option label="0128 Cycles" />
+    <Option label="0388 Cycles" />
+    <Option label="0516 Cycles" />
+    <Option label="0648 Cycles" />
+    <Option label="0776 Cycles" />
+    <Option label="0780 Cycles" />
+    <Option label="0908 Cycles" />
+    <Option label="1032 Cycles" />
+    <Option label="1168 Cycles" />
+    <Option label="1296 Cycles" />
+    <Option label="1536 Cycles" />
+    <Option label="1552 Cycles" />
+    <Option label="1560 Cycles" />
+    <Option label="1816 Cycles" />
+    <Option label="2048 Cycles" />
+    <Option label="2064 Cycles" />
+    <Option label="2336 Cycles" />
+    <Option label="2560 Cycles" />
+    <Option label="2592 Cycles" />
+    <Option label="3072 Cycles" />
+    <Option label="3120 Cycles" />
+    <Option label="3632 Cycles" />
+    <Option label="3684 Cycles" />
+    <Option label="4128 Cycles" />
+    <Option label="4196 Cycles" />
+    <Option label="4672 Cycles" />
+    <Option label="4708 Cycles" />
+    <Lookup>
+      <Entry value="10" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="80" />
+      <Entry value="184" />
+      <Entry value="204" />
+      <Entry value="288" />
+      <Entry value="308" />
+      <Entry value="30C" />
+      <Entry value="38C" />
+      <Entry value="408" />
+      <Entry value="490" />
+      <Entry value="510" />
+      <Entry value="600" />
+      <Entry value="610" />
+      <Entry value="618" />
+      <Entry value="718" />
+      <Entry value="800" />
+      <Entry value="810" />
+      <Entry value="920" />
+      <Entry value="A00" />
+      <Entry value="A20" />
+      <Entry value="C00" />
+      <Entry value="C30" />
+      <Entry value="E30" />
+      <Entry value="E64" />
+      <Entry value="1020" />
+      <Entry value="1064" />
+      <Entry value="1240" />
+      <Entry value="1264" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="60" mask="0000FFFF" multiplier="00000001" />
+  </Setting>
+  <Setting label="tRCD Read" cmos="96" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="0000000000000000">
+    <Help>Same register field as Nforce2TWKR.
+RAS to CAS delay, reads (D0F1 90h bits 20-23).</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="00F00000" multiplier="00100000" />
+  </Setting>
+  <Setting label="tRCD Write" cmos="96" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="0000000000000000">
+    <Help>Same register field as Nforce2TWKR.
+RAS to CAS delay, writes (D0F1 90h bits 24-27).</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="0F000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="tRP" cmos="97" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="0000000000000000">
+    <Help>Same register field as Nforce2TWKR.
+RAS precharge (D0F1 90h bits 28-31).</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="F0000000" multiplier="10000000" />
+  </Setting>
+  <Setting label="tRAS" cmos="97" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="0000000000000000">
+    <Help>Same register field as Nforce2TWKR.
+Active to precharge (D0F1 90h bits 15-18).</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="00078000" multiplier="00008000" />
+  </Setting>
+  <Setting label="tDOE" cmos="98" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="000000000">
+    <Help>Same register field as Nforce2TWKR.
+Data output enable (D0F1 94h bits 28-30).
+Overrides the Command Rate hook's TDOE step.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="70000000" multiplier="10000000" />
+  </Setting>
+  <Setting label="tRRD" cmos="98" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="000000000">
+    <Help>Same register field as Nforce2TWKR.
+Row to row delay (D0F1 94h bits 24-26).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="07000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="tWTP" cmos="94" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="000000000">
+    <Help>Same register field as Nforce2TWKR.
+Write to precharge (D0F1 94h bits 20-22).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00700000" multiplier="00100000" />
+  </Setting>
+  <Setting label="tWTR" cmos="94" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="000000000">
+    <Help>Same register field as Nforce2TWKR.
+Write to read (D0F1 94h bits 16-18).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00070000" multiplier="00010000" />
+  </Setting>
+  <Setting label="tRTP" cmos="95" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="000000000">
+    <Help>Same register field as Nforce2TWKR.
+Read to precharge (D0F1 94h bits 8-10).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00000700" multiplier="00000100" />
+  </Setting>
+  <Setting label="tRTW" cmos="95" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="000000000">
+    <Help>Same register field as Nforce2TWKR.
+Read to write (D0F1 94h bits 4-6).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00000070" multiplier="00000010" />
+  </Setting>
+  <Setting label="tREXT" cmos="43" mask="E0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="00000">
+    <Help>Same register field as Nforce2TWKR.
+D0F1 94h bits 12-13.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00003000" multiplier="00001000" />
+  </Setting>
+  <Setting label="Command Rate" cmos="40" mask="04" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="1" currentValue="inline" dependsOn="Timings" dependsRule="editableWhen" dependsValue="1" hiddenOptions="00">
+    <Help>EXPERIMENTAL, not tested on a board.
+Auto: keep the 1T timings of the X1 BIOS.
+2T: applied right after memory init by the Command Rate boot hook (Setup Tweaks tab), not by the option ROM.</Help>
+    <Option label="1T" />
+    <Option label="2T" />
+  </Setting>
+  <Setting label="DIMM1 DS" cmos="44" mask="1E" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="1" subItem="0" currentValue="inline" hiddenOptions="0000000000000000">
+    <Help>EXPERIMENTAL. Mapping as in DFI LanParty N24LDC31 (DIMM1 = A0): D0F4 7Ch bytes 1 and 3.
+The two halves may be pad groups, not DIMMs: stock tables give them different values.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="7C" mask="FF00FF00" multiplier="11001100" />
+  </Setting>
+  <Setting label="DIMM1 DS B" cmos="5B" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="0000000000000000">
+    <Help>EXPERIMENTAL. Second pad group (likely address/command), the tweaker's "B" value.
+Stock BIOS: 9 at 100-166 MHz, 4 at 200 MHz. Auto keeps it.
+D0F4 80h byte 1 (channel A).</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="80" mask="0000FF00" multiplier="00001100" />
+  </Setting>
+  <Setting label="DIMM1 Slew Rate" cmos="5B" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="0000000000000000">
+    <Help>EXPERIMENTAL. Mapping as in DFI LanParty N24LDC31 (DIMM1 = A0): D0F4 7Ch bytes 0 and 2.
+The two halves may be pad groups, not DIMMs: stock tables give them different values.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="7C" mask="00FF00FF" multiplier="00110011" />
+  </Setting>
+  <Setting label="DIMM2 DS" cmos="5C" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="0000000000000000">
+    <Help>EXPERIMENTAL. Mapping as in DFI LanParty N24LDC31 (DIMM2 = B1): D0F4 60h/64h/68h byte 3.
+The two halves may be pad groups, not DIMMs: stock tables give them different values.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="60" mask="FF000000" multiplier="11000000" />
+    <Write bus="00" dev="00" fn="4" reg="64" mask="FF000000" multiplier="11000000" />
+    <Write bus="00" dev="00" fn="4" reg="68" mask="FF000000" multiplier="11000000" />
+  </Setting>
+  <Setting label="DIMM2 DS B" cmos="5C" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="0000000000000000">
+    <Help>EXPERIMENTAL. Second pad group (likely address/command), the tweaker's "B" value.
+Stock BIOS: 9 at 100-166 MHz, 4 at 200 MHz. Auto keeps it.
+D0F4 70h byte 3 (channel B).</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="70" mask="FF000000" multiplier="11000000" />
+  </Setting>
+  <Setting label="DIMM2 Slew Rate" cmos="5D" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="0000000000000000">
+    <Help>EXPERIMENTAL. Mapping as in DFI LanParty N24LDC31 (DIMM2 = B1): D0F4 60h/64h/68h byte 2.
+The two halves may be pad groups, not DIMMs: stock tables give them different values.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="60" mask="00FF0000" multiplier="00110000" />
+    <Write bus="00" dev="00" fn="4" reg="64" mask="00FF0000" multiplier="00110000" />
+    <Write bus="00" dev="00" fn="4" reg="68" mask="00FF0000" multiplier="00110000" />
+  </Setting>
+  <Setting label="DIMM3 DS" cmos="5D" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="0000000000000000">
+    <Help>EXPERIMENTAL. Mapping as in DFI LanParty N24LDC31 (DIMM3 = B0): D0F4 60h/64h/68h byte 1.
+The two halves may be pad groups, not DIMMs: stock tables give them different values.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="60" mask="0000FF00" multiplier="00001100" />
+    <Write bus="00" dev="00" fn="4" reg="64" mask="0000FF00" multiplier="00001100" />
+    <Write bus="00" dev="00" fn="4" reg="68" mask="0000FF00" multiplier="00001100" />
+  </Setting>
+  <Setting label="DIMM3 DS B" cmos="99" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="0000000000000000">
+    <Help>EXPERIMENTAL. Second pad group (likely address/command), the tweaker's "B" value.
+Stock BIOS: 9 at 100-166 MHz, 4 at 200 MHz. Auto keeps it.
+D0F4 70h byte 1 (channel B).</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="70" mask="0000FF00" multiplier="00001100" />
+  </Setting>
+  <Setting label="DIMM3 Slew Rate" cmos="99" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="0000000000000000">
+    <Help>EXPERIMENTAL. Mapping as in DFI LanParty N24LDC31 (DIMM3 = B0): D0F4 60h/64h/68h byte 0.
+The two halves may be pad groups, not DIMMs: stock tables give them different values.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="60" mask="000000FF" multiplier="00000011" />
+    <Write bus="00" dev="00" fn="4" reg="64" mask="000000FF" multiplier="00000011" />
+    <Write bus="00" dev="00" fn="4" reg="68" mask="000000FF" multiplier="00000011" />
+  </Setting>
+  <Setting label="Auto Precharge" cmos="41" mask="C0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="1" subItem="0" currentValue="inline" hiddenOptions="000">
+    <Help>Same register field as Nforce2TWKR.
+D0F1 84h bit 17.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="84" mask="00020000" multiplier="00020000" />
+  </Setting>
+  <Setting label="Super Bypass" cmos="44" mask="C0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="000">
+    <Help>Same register field as Nforce2TWKR.
+D0F1 FCh bit 0.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="FC" mask="00000001" multiplier="00000001" />
+  </Setting>
+  <Setting label="Data Scav. Rate" cmos="4E" mask="C0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="000">
+    <Help>Same register field as Nforce2TWKR.
+D0F1 F8h bit 2.</Help>
+    <Option label="Auto" />
+    <Option label="Fast" />
+    <Option label="Normal" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="F8" mask="00000004" multiplier="00000004" />
+  </Setting>
+  <Setting label="Burst Mode" cmos="4F" mask="60" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="000">
+    <Help>Same register field as Nforce2TWKR.
+D0F1 A0h/A8h/B0h bit 3, for all 3 DIMMs.
+Like the tweaker, also clears bits 9-12 and 20-21 (access bits).</Help>
+    <Option label="Auto" />
+    <Option label="Sequential" />
+    <Option label="Interleave" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="8" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="A0" mask="00301E08" multiplier="00000001" />
+    <Write bus="00" dev="00" fn="1" reg="A8" mask="00301E08" multiplier="00000001" />
+    <Write bus="00" dev="00" fn="1" reg="B0" mask="00301E08" multiplier="00000001" />
+  </Setting>
+  <Setting label="DRAM Drive Mode" cmos="52" mask="06" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="000">
+    <Help>Same register field as Nforce2TWKR.
+D0F1 A4h/ACh/B4h bit 1, for all 3 DIMMs.
+Like the tweaker, also clears bits 3-12 and 20 and sets bit 21.</Help>
+    <Option label="Auto" />
+    <Option label="Normal" />
+    <Option label="Weak" />
+    <Lookup>
+      <Entry value="1" />
+      <Entry value="3" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="A4" mask="00301FFA" multiplier="00200001" />
+    <Write bus="00" dev="00" fn="1" reg="AC" mask="00301FFA" multiplier="00200001" />
+    <Write bus="00" dev="00" fn="1" reg="B4" mask="00301FFA" multiplier="00200001" />
+  </Setting>
+  <Setting label="ROMSIP Table" cmos="B4" mask="01" failSafe="0" optimized="0" status="Normal" blankLineAbove="1" subItem="0" hiddenOptions="00">
+    <RomsipProfile label="ROMSIP-ED-55 T6">ZdAWKwIAAxADAwMDDBAUFAAAYQBVfnR3UAVmAAYAB2MAAAAAHz9i9wAAAACGqBAADQzdAAAAAAAAAAAA//////////8AAAAAAAAAAAAAAAADgIBLBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA9AAAAAAAAIAAAAAAAAAABpQSQAAO0VGGlBJQAA7RUYaUElAADtFRhpQSYAAO0VGGlBIwAA7SYgaUEkAADtJiBpQSUAAO0mGGlBJgAA7SYYaUEgAADtFhhpQSEAAO0WGGlBIQAA7RYYaUEiAADtFhhpQSIAAO0VGGlBIwAA7RUYaUEjAADtFRhpQSQAAO0VGA==</RomsipProfile>
+    <Option label="Auto" />
+    <Option label="ROMSIP-ED-55 T6" />
+  </Setting>
+  <Setting label="ROMSIP 48h" cmos="9A" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 48h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="48" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 4Ch" cmos="9B" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 4Ch after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="4C" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 4Dh" cmos="9C" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 4Dh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="4C" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 50h" cmos="9D" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 50h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="50" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 65h" cmos="A4" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 65h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 66h" cmos="A5" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 66h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 67h" cmos="A6" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 67h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 68h" cmos="A7" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 68h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 69h" cmos="A8" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 69h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 6Ah" cmos="A9" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Ah after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 6Bh" cmos="AA" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Bh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 6Ch" cmos="AB" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Ch after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="6C" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 6Dh" cmos="AC" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Dh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="6C" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 6Fh" cmos="AD" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Fh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="6C" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 74h" cmos="9E" mask="FF" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 74h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="74" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="S2K WRCOUNT" cmos="9F" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="1" subItem="0" currentValue="inline" hiddenOptions="000000000">
+    <Help>EXPERIMENTAL. S2K arbiter write count (D0F0 E4h bits 22-24, XCAARB_WRCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="01C00000" multiplier="00400000" />
+  </Setting>
+  <Setting label="S2K RDCOUNT" cmos="9F" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="000000000">
+    <Help>EXPERIMENTAL. S2K arbiter read count (D0F0 E4h bits 19-21, XCAARB_RDCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00380000" multiplier="00080000" />
+  </Setting>
+  <Setting label="S2K PRCOUNT" cmos="A0" mask="0F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="000000000">
+    <Help>EXPERIMENTAL. S2K arbiter PR count (D0F0 E4h bits 16-18, XCAARB_PRCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00070000" multiplier="00010000" />
+  </Setting>
+  <Setting label="S2K WRDATA Delay" cmos="A0" mask="F0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="000000000">
+    <Help>EXPERIMENTAL. D0F0 E4h bits 12-14. Read-only in the tweaker: the BIOS never writes it (set at reset). Changing it may hang the board. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00007000" multiplier="00001000" />
+  </Setting>
+  <Setting label="S2K WRTORD Delay" cmos="A1" mask="C0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="000">
+    <Help>EXPERIMENTAL. Write to read delay (D0F0 E4h bit 10, value + 1). Read-only in the tweaker: set at reset. Changing it may hang the board. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00000400" multiplier="00000400" />
+  </Setting>
+  <Setting label="S2K RDTOWR Delay" cmos="A2" mask="1C" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="00000">
+    <Help>EXPERIMENTAL. Read to write delay (D0F0 E4h bits 7-8, value + 1). Read-only in the tweaker: set at reset. Changing it may hang the board. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00000180" multiplier="00000080" />
+  </Setting>
+  <Setting label="S2K SYSDCOUT Delay" cmos="A2" mask="E0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="00000">
+    <Help>EXPERIMENTAL. D0F0 E4h bits 4-5. Read-only in the tweaker: set at reset. Changing it may hang the board. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00000030" multiplier="00000010" />
+  </Setting>
+  <Setting label="S2K SYSDCIN Delay" cmos="A1" mask="1F" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" currentValue="inline" hiddenOptions="00000000000000000">
+    <Help>EXPERIMENTAL. D0F0 E4h bits 0-3. Read-only in the tweaker: set at reset. Changing it may hang the board. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+      <Entry value="8" />
+      <Entry value="9" />
+      <Entry value="A" />
+      <Entry value="B" />
+      <Entry value="C" />
+      <Entry value="D" />
+      <Entry value="E" />
+      <Entry value="F" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="0000000F" multiplier="00000001" />
+  </Setting>
+</NF2Tweaks>

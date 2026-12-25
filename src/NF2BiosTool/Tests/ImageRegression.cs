@@ -1,0 +1,2411 @@
+#if IMAGE_REGRESSION
+// Compile Core/*.cs and this file as a console application with IMAGE_REGRESSION.
+// Arguments in order: NF7D_27.BIN, Library/BPL, B72c, ASUS, B72, populated Delta2 B72,
+// then optional Award images without relocation space. All mutations stay in memory.
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using NF2BiosTool.Core;
+
+static class ImageRegression
+{
+    const int Global = 0x6FFFE;
+    static void Check(bool ok, string description)
+    {
+        if (!ok) throw new Exception(description);
+        Console.WriteLine("Passed - " + description);
+    }
+
+    /// <summary>Same bytes, or the same modules (names, types, contents) and the same bytes outside the module area.</summary>
+    static bool SameContent(byte[] a, byte[] b)
+    {
+        if (a.SequenceEqual(b)) return true;
+        var x = AwardBios.Load(a);
+        var y = AwardBios.Load(b);
+        if (x.Modules.Count != y.Modules.Count || x.ModuleAreaStart != y.ModuleAreaStart || x.ChecksumOffset != y.ChecksumOffset) return false;
+        for (int i = 0; i < x.Modules.Count; i++)
+            if (x.Modules[i].Name != y.Modules[i].Name || x.Modules[i].TypeId != y.Modules[i].TypeId ||
+                !x.Modules[i].GetData().SequenceEqual(y.Modules[i].GetData())) return false;
+        for (int i = 0; i < a.Length; i++)
+            if ((i < x.ModuleAreaStart || i >= x.ChecksumOffset + 2) && a[i] != b[i]) return false;
+        return true;
+    }
+
+    static void SetPair(byte[] b, int at)
+    {
+        b[at] = b[at + 1] = (byte)(b.Skip(0x20000).Take(at - 0x20000).Sum(x => (int)x) & 255);
+    }
+
+    static void TestExtensionSetActions()
+    {
+        var source=new TweakSet();
+        var field=new TweakSetting();
+        field.Item.Name="Timing";
+        field.Item.CmosIndex=0x40;
+        field.Item.CmosMask=3;
+        field.Item.KeyInMax=3;
+        source.Settings.Add(field);
+        var root=new TweakSet();
+        root.ExtensionPages.Add("Child");
+        root.ExtensionPages.Add("Child/More");
+        var populated=root.WithExtensionSet(source,"",ApplyMode.Add)
+            .WithExtensionSet(source,"Child",ApplyMode.Add)
+            .WithExtensionSet(source,"Child/More",ApplyMode.Add);
+        field.Item.KeyInMax=2;
+        var updated=populated.WithExtensionSet(source,"Child",ApplyMode.Merge);
+        Check(updated.Settings.Select(x=>x.Item.KeyInMax).SequenceEqual(new[]{3,2,3}),"Update matching stays on the extension page");
+        field.Item.Name="Other";
+        var replaced=updated.WithExtensionSet(source,"Child",ApplyMode.Replace);
+        Check(replaced.ExtensionPages.SequenceEqual(root.ExtensionPages) && replaced.Settings.Count==3 &&
+            replaced.Settings.Single(x=>x.ExtensionPage=="Child").Item.Name=="Other" &&
+            replaced.Settings.Single(x=>x.ExtensionPage=="Child/More").Item.Name=="Timing","Replace preserves extension descendants");
+        Check(root.Settings.Count==0 && field.ExtensionPage=="","Set imports preserve source and previous state");
+    }
+
+    static void Main(string[] args)
+    {
+        TestExtensionSetActions();
+        TestCodec();
+        byte[] compact = { 0x8C, 0xC8, 0x8E, 0xD0, 0x73, 0x0F, 0xB3, 1, 0xBC, 0x9A, 5,
+            0xEB, 0x4A, 0x9C, 5, 0x33, 0xC9, 0xE2, 0xFE, 0xEB, 0xF1, 0xBE, 0xA8, 5, 0xE9, 0xF9, 3 };
+        Check(CommandRateHook.FindSpots(compact).SequenceEqual(new[] { 21 }), "compact retry loop locates hook");
+        compact[22]++;
+        Check(CommandRateHook.FindSpots(compact).Count == 0, "compact retry loop rejects mismatched return");
+        foreach (byte op in new byte[] { 0xAC, 0x6E }) // REP LODSB and REP OUTSB
+        {
+            var emulator = new OptionRomEmulator(new EmuOptions { MaxInstructions = 10 });
+            var sample = new byte[512];
+            new byte[] { 0x55, 0xAA, 1, 0xB9, 100, 0, 0xF3, op, 0xCB }.CopyTo(sample, 0);
+            emulator.Run(sample);
+            Check(emulator.Status == EmuStatus.LimitReached && emulator.Cpu.Count == 10 &&
+                (emulator.Cpu.R[1] & 65535) == 92, "REP budget " + op.ToString("X2"));
+        }
+        TestAmi();
+        if (args.Length == 0)
+        {
+            Console.WriteLine("Skipped NF7 tests (pass NF7D_27.BIN to run them)");
+            return;
+        }
+        byte[] b = File.ReadAllBytes(args[0]);
+        var a = AwardBios.Load(b);
+        Check(a.ChecksumOffset == Global && a.Modules.Count == 10 && a.RomsipOffset == 0xAD25 &&
+            b[0x33A94] == 0x90 && a.Build(null).SequenceEqual(b), "NF7D_27 baseline");
+        a.SystemModule.MarkModified();
+        Check(a.Build(null).SequenceEqual(b), "forced rewrite");
+
+        var c = (byte[])b.Clone();
+        // Change the first character and header sum of spectrum.exe to make a
+        // decompressor byte match the running sum without matching its neighbour.
+        c[0x52BB5 + 22] -= 26;
+        c[0x52BB5 + 1] -= 26;
+        SetPair(c, Global);
+        var collision = AwardBios.Load(c);
+        Check(collision.ChecksumOffset == Global && collision.BplStart == 0x70000 &&
+            collision.Build(null).SequenceEqual(c), "single-byte collision at 6EFFEh");
+        SetPair(c, 0x6EFFE);
+        SetPair(c, Global);
+        Check(!AwardBios.Load(c).CanSave, "two matching pairs block saving");
+        c = (byte[])b.Clone();
+        c[Global + 1]++;
+        Check(!AwardBios.Load(c).CanSave, "damaged global copy blocks saving");
+
+        c = (byte[])b.Clone();
+        c[0x33A94]++;
+        SetPair(c, Global);
+        var damaged = AwardBios.Load(c);
+        Check(damaged.Warnings.Any(x => x.Contains("33A94")) && damaged.Build(null).SequenceEqual(b),
+            "repair damaged checksum without rebuilding");
+        damaged.SystemModule.MarkModified();
+        Check(damaged.Build(null).SequenceEqual(b), "repair damaged checksum on rewrite");
+
+        var tiny = a.GetBpl().Take(0x1600).ToArray();
+        string message;
+        Check(!a.CheckBpl(tiny, out message), "truncated BPL flagged");
+        bool blocked = false;
+        try { a.ReplaceBpl(tiny); } catch (InvalidOperationException) { blocked = true; }
+        Check(blocked && a.Build(null).SequenceEqual(b), "truncated BPL does not mutate image");
+        a.ReplaceBpl(a.GetBpl());
+        Check(a.Build(null).SequenceEqual(b), "BPL round trip");
+
+        var tables = a.GetRomsipTables();
+        byte[] sys = a.SystemModule.GetData();
+        int old = a.RomsipOffset, len = tables.Length * Romsip.TableSize;
+        Buffer.BlockCopy(sys, old, sys, 0x12000, len);
+        Array.Clear(sys, old, len);
+        a.ReplaceModule(a.SystemModule, sys, null);
+        Check(a.RomsipOffset == 0x12000 && a.RomsipCount == 6, "rescan replacement module");
+        tables[0][0x42] ^= 1;
+        a.ReplaceRomsip(tables);
+        var rebuilt = AwardBios.Load(a.Build(null));
+        Check(rebuilt.SystemModule.GetData().Skip(old).Take(len).All(x => x == 0) &&
+            rebuilt.GetRomsipTables()[0].SequenceEqual(tables[0]), "only relocated tables edited");
+        Array.Clear(sys, 0x12000, len);
+        a.ReplaceModule(a.SystemModule, sys, null);
+        Check(a.RomsipCount == 0 && a.RomsipOffset == -1, "clear stale location if tables disappear");
+
+        var twoT = WithCpcOff(b);
+        a = AwardBios.Load(twoT);
+        a.SetCommandRateHook(true);
+        var hooked = a.Build(null);
+        TestHookCompatibility(b, hooked);
+        TestBiosInfo(b);
+        TestOptionRoms(b);
+        TestSharedOptions(b);
+        TestNumberConversion(b);
+        TestLongOptionList(b);
+        TestStockText(b, "NF7");
+        TestRefresh(b, "NF7", 4809, 4, 4834, false);
+        TestPageAllocation(b, "NF7", 1);
+        if (args.Length > 1)
+        {
+            // As the app does: late hook settings reopen as table ROMs with the Library template's code
+            AwardBios.TableRomTemplate = File.ReadAllBytes(Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
+            TestLibrary(b, hooked, args[1]);
+            TestPlop(b, Path.Combine(args[1], "..", "Plop"));
+            TestEarlyWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
+            TestEarlyOrder(b);
+            TestNftWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
+            TestSetupChanges(b, Path.Combine(args[1], ".."));
+        }
+        a = AwardBios.Load(hooked);
+        a.SetCommandRateHook(false);
+        Check(a.Build(null).SequenceEqual(twoT), "Command Rate hook round trip");
+        if (args.Length > 2)
+        {
+            var msi = File.ReadAllBytes(args[2]);
+            TestCompactAward(msi, args[1]);
+            TestPackedSetup(msi, "B72c", args[1]);
+            TestStockText(msi, "MSI B72");
+            TestRefresh(msi, "MSI B72", 5116, 0, 5141, true);
+            TestPageAllocation(msi, "MSI B72", 1);
+        }
+        if (args.Length > 4)
+        {
+            TestPackedSetup(File.ReadAllBytes(args[4]), "B72", args[1]);
+            TestBlankSlots(File.ReadAllBytes(args[4]), 9);
+            TestBlankSlots(File.ReadAllBytes(args[2]), 9);
+        }
+        if (args.Length > 5)
+        {
+            TestBlankSlots(File.ReadAllBytes(args[5]), 0);
+            foreach (int i in new[]{0,2,3,4,5}) TestIsaSlots(File.ReadAllBytes(args[i]));
+            TestFidTimings(args);
+        }
+        foreach (var extra in args.Skip(6)) TestBlankSlots(File.ReadAllBytes(extra), -1);
+        if (args.Length > 3)
+        {
+            var asus = File.ReadAllBytes(args[3]);
+            TestTabbedAward(asus);
+            TestTabChanges(asus, Path.Combine(args[1], ".."));
+        }
+    }
+
+    static void TestVoltage(byte[] original, bool ddr)
+    {
+        var image = AwardBios.Load(original);
+        var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+        var em = image.Modules.Single(m => m.TypeId == 0x407F);
+        var sys = image.SystemModule.GetData();
+        var lang = lm.GetData();
+        var ext = em.GetData();
+        string title = ddr ? "DDR voltage" : "chipset voltage";
+        int offset = ddr ? VoltageExtensions.DetectDdr(sys, lang, ext).Record
+                         : VoltageExtensions.DetectChipset(sys, lang, ext).Record;
+        if (ddr) VoltageExtensions.ExtendDdr(sys, ref lang, ext);
+        else VoltageExtensions.ExtendChipset(sys, ref lang, ext);
+        TweaksMenu.SetDefaults(sys, lang, offset, 5, 6);
+        var labels = TweaksMenu.ReadItemText(sys, lang, offset).Options.ToList();
+        var hidden = new bool[labels.Count];
+        hidden[0] = hidden[4] = true;
+        TweaksMenu.SetOptionsHidden(sys, ref lang, offset, hidden);
+        int size = 0;
+        for (int i = 0; i < 220; i++)
+        {
+            labels[1] = "Step" + i.ToString("D3");
+            if (ddr) VoltageExtensions.SetDdrLabels(sys, ref lang, ext, labels);
+            else VoltageExtensions.SetChipsetLabels(sys, ref lang, ext, labels);
+            if (i == 0) size = lang.Length;
+        }
+        var edited = TweaksMenu.ReadItemText(sys, lang, offset);
+        Check(lang.Length == size && edited.Hidden.SequenceEqual(hidden) && edited.Options[1] == labels[1],
+            title + " keeps hidden steps and reuses label storage");
+        var records = sys.ToArray();
+        var strings = lang.ToArray();
+        var routine = ext.ToArray();
+        bool refused = false;
+        try
+        {
+            if (ddr) VoltageExtensions.RestoreDdr(sys, ref lang, ext);
+            else VoltageExtensions.RestoreChipset(sys, ref lang, ext);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("defaults")) { refused = true; }
+        Check(refused && records.SequenceEqual(sys) && strings.SequenceEqual(lang) && routine.SequenceEqual(ext),
+            title + " refuses incompatible defaults without mutation");
+        TweaksMenu.SetDefaults(sys, lang, offset, 1, 2);
+        if (ddr) VoltageExtensions.RestoreDdr(sys, ref lang, ext);
+        else VoltageExtensions.RestoreChipset(sys, ref lang, ext);
+        Check(ext.SequenceEqual(em.GetData()), title + " original routine restored");
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.ReplaceModule(lm, lang, null);
+        image.ReplaceModule(em, ext, null);
+        image = AwardBios.Load(image.Build(null));
+        sys = image.SystemModule.GetData();
+        lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        Check(TweaksMenu.ReadDefaults(sys, offset).SequenceEqual(new int?[] { 1, 2 }) &&
+            TweaksMenu.ReadItemText(sys, lang, offset).Hidden.SequenceEqual(hidden.Take(4)),
+            title + " stock steps, visibility and defaults survive reopening");
+    }
+
+    static void TestRomsipEditing(byte[] original, string board)
+    {
+        var image = AwardBios.Load(original);
+        var work = image.GetRomsipTables();
+        work[0][0xD0] = (byte)(work[1][0xD0] ^ 1);
+        var before = (byte[])work[1].Clone();
+        bool rejected = false;
+        try { Romsip.CopyTo(work, 0, "2,999"); }
+        catch (ArgumentException) { rejected = true; }
+        Check(rejected && before.SequenceEqual(work[1]), board + " ROMSIP invalid destination is atomic");
+        Romsip.CopyTo(work, 0, "2,2", 0xD7);
+        Array.Copy(work[0], 0xD0, before, 0xD0, 8);
+        Check(before.SequenceEqual(work[1]) && Romsip.Multiplier(0xD0) == "8x" &&
+            Romsip.Multiplier(128) == "11x" && Romsip.Multiplier(255) == "10.5x", board + " ROMSIP single FID copy");
+        work[0][4] ^= 1;
+        var fsb = work.Select(t => t.Skip(12).Take(4).ToArray()).ToArray();
+        Romsip.CopyTo(work, 0, "all");
+        Check(work.Select((t,i) => t.Skip(12).Take(4).SequenceEqual(fsb[i]) && t[4] == work[0][4]).All(x => x),
+            board + " ROMSIP preserves FSB codes");
+        image.ReplaceRomsip(work);
+        var saved = AwardBios.Load(image.Build(null));
+        Check(Romsip.Join(saved.GetRomsipTables()).SequenceEqual(Romsip.Join(work)), board + " ROMSIP copy survives rebuild");
+    }
+
+    static void TestPageAllocation(byte[] original, string board, int host)
+    {
+        TestRomsipEditing(original, board);
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var image = AwardBios.Load(original);
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var em = image.Modules.Single(m => m.TypeId == 0x407F);
+            var sys = image.SystemModule.GetData();
+            var lang = lm.GetData();
+            var ext = em.GetData();
+            LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            var reserved = SetupTabs.Detect(sys, lang, ext).Select(t => t.Page).ToList();
+            if (board == "NF7")
+            {
+                TestVoltage(original, true);
+                TestVoltage(original, false);
+            }
+            if (reserved.Count == 0)
+            {
+                var copy = sys.ToArray();
+                var ui = new SetupScreenUi();
+                ui.SetModel(SetupScreen.Load(copy, lang, ext), false);
+                int page = ui.Page;
+                int off = ui.SelectedLine().Item.Offset;
+                ui.Key(UiKey.Enter);
+                Check(ui.Page != page, board + " normal submenu opens");
+                TweaksMenu.SetStatus(copy, lang, off, TweaksMenu.ItemStatus.ShowOnly);
+                ui.SetModel(SetupScreen.Load(copy, lang, ext), false);
+                ui.Key(UiKey.Enter);
+                Check(ui.Page == page, board + " show-only submenu stays closed");
+            }
+            var visible = SetupScreen.Load(sys, lang, ext).Tabs.Select(t => t.Page).ToList();
+            if (visible.Count > 0)
+                Check(reserved.Contains(13) && !visible.Contains(13), board + " inactive tab in source");
+            TweaksMenu.Relocate(sys, ext);
+            var before = TweaksMenu.Detect(sys, lang);
+            TestMarkCompaction(board, (byte[])sys.Clone(), (byte[])lang.Clone(), ext);
+            TestSettingRestore(board, (byte[])sys.Clone(), (byte[])lang.Clone(), ext);
+            TestSettingEdits(board, image, (byte[])sys.Clone(), (byte[])lang.Clone(), ext);
+            int[] ids = new int[2];
+            for (int k = 0; k < ids.Length; k++)
+            {
+                TweaksMenu.AddSubmenu(sys, ref lang, host, "Extra " + k);
+                ids[k] = TweaksMenu.SelectedPage;
+                TweaksMenu.EnsureNotEmpty(sys, ref lang, ids[k]);
+            }
+            Check(ids.Distinct().Count() == 2 && !ids.Intersect(reserved).Any(), board + " page allocation excludes tab IDs");
+            TestFullPlaceholders(board, image, (byte[])sys.Clone(), (byte[])lang.Clone(), ext, ids);
+            int entry = before.RangeStart;
+            bool gap = !TweaksMenu.GetBlankLineAbove(sys, entry);
+            TweaksMenu.SetBlankLineAbove(sys, lang, entry, gap);
+            TweaksMenu.SetStatus(sys, lang, entry + TweaksMenu.RecordSize, TweaksMenu.ItemStatus.ShowOnly);
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image.ReplaceModule(em, ext, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+            LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            var after = TweaksMenu.Detect(sys, lang);
+            Check(after.Relocated && after.OldStart == before.OldStart &&
+                TweaksMenu.GetBlankLineAbove(sys, entry) == gap &&
+                TweaksMenu.GetStatus(sys, entry + TweaksMenu.RecordSize) == TweaksMenu.ItemStatus.ShowOnly &&
+                (after.ExtraRange || (after.StockRecords.Contains(entry) &&
+                    after.StockRecords.Contains(entry + TweaksMenu.RecordSize))),
+                board + " editable flags preserve relocation and record ownership");
+            Check(after.Unsupported == null && after.Relocated && after.MainPage == before.MainPage &&
+                after.RangeStart == before.RangeStart && after.RangeEntry == before.RangeEntry &&
+                after.FreeRecords == before.FreeRecords - 4 &&
+                ids.All(id => after.CustomPages.Any(c => c.Page == id && c.HostPage == host)) &&
+                SetupScreen.Load(sys, lang, ext).Tabs.Select(t => t.Page).SequenceEqual(visible),
+                board + " page allocation preserves range, custom pages and visible tabs after reopening");
+        }
+    }
+
+    static TweaksMenu.ItemDef ExampleSetting(int mask)
+    {
+        var def = new TweaksMenu.ItemDef { Name = "Example " + mask, CmosIndex = 0x70, CmosMask = mask, Row = 1 };
+        def.Options.AddRange(new[] { "Auto", "On" });
+        return def;
+    }
+
+    static void TestSettingEdits(string board, AwardBios original, byte[] sys, byte[] lang, byte[] ext)
+    {
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            TweaksMenu.SelectedPage = 1;
+            var def = ExampleSetting(3);
+            def.Options.Add("Off");
+            int offset = TweaksMenu.WriteItem(sys, ref lang, -1, def);
+            var hidden = new[] { false, true, false };
+            TweaksMenu.SetOptionsHidden(sys, ref lang, offset, hidden);
+            TweaksMenu.SetSubItem(sys, ref lang, offset, true);
+            var records = (byte[])sys.Clone();
+            var labels = (byte[])lang.Clone();
+            def.KeyInMax = 2;
+            def.Name = "Must not change";
+            bool refused = false;
+            try { TweaksMenu.WriteItem(sys, ref lang, offset, def); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("hidden options")) { refused = true; }
+            Check(refused && records.SequenceEqual(sys) && labels.SequenceEqual(lang),
+                board + " custom setting rejects hidden numeric conversion without mutation");
+            def.KeyInMax = 0;
+            int size = 0;
+            for (int i = 0; i < 220; i++)
+            {
+                def.Name = "Renamed " + i.ToString("D3");
+                TweaksMenu.WriteItem(sys, ref lang, offset, def);
+                if (i == 0) size = lang.Length;
+            }
+            Check(lang.Length == size, board + " custom setting reuses storage across 220 renames");
+            foreach (bool help in new[] { false, true })
+            {
+                for (int i = 0; i < 220; i++)
+                {
+                    if (help) def.Help = "Help " + i.ToString("D3");
+                    else def.Options[1] = "On" + i.ToString("D3");
+                    TweaksMenu.WriteItem(sys, ref lang, offset, def);
+                    if (i == 1) size = lang.Length;
+                }
+                Check(lang.Length == size, board + " custom setting reuses " + (help ? "help" : "option") + " storage");
+            }
+            var image = AwardBios.Load(original.Build(null));
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(image.Modules.Single(m => m.TypeId == 0x4029), lang, null);
+            image.ReplaceModule(image.Modules.Single(m => m.TypeId == 0x407F), ext, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            var text = TweaksMenu.ReadItemText(sys, lang, offset);
+            Check(text.Name == def.Name && text.Help == def.Help && text.Options[1] == def.Options[1] &&
+                text.Hidden.SequenceEqual(hidden) && TweaksMenu.IsSubItem(sys, lang, offset),
+                board + " custom setting label, indentation and visibility survive reopening");
+            TweaksMenu.SetOptionsHidden(sys, ref lang, offset, new bool[3]);
+            def.KeyInMax = 2;
+            TweaksMenu.WriteItem(sys, ref lang, offset, def);
+            Check(TweaksMenu.IsKeyIn(sys, offset), board + " custom setting allows conversion after revealing options");
+            var oldSys = (byte[])sys.Clone();
+            TweaksMenu.SetKeyIn(sys, ref lang, offset, true, 2);
+            Check(TweaksMenu.ItemKind(sys, offset) == 3, board + " two-digit entry");
+            TweaksMenu.SetKeyIn(sys, ref lang, offset, true, 3);
+            Check(sys.SequenceEqual(oldSys), board + " three-digit entry restores original bytes");
+        }
+    }
+
+    static void TestSettingRestore(string board, byte[] sys, byte[] lang, byte[] ext)
+    {
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            TweaksMenu.SelectedPage = 1;
+            int offset = TweaksMenu.WriteItem(sys, ref lang, -1, ExampleSetting(1), ext: ext);
+            TweaksMenu.MoveToPage(sys, lang, offset, 0);
+            var hidden = AwardSetup.Parse(sys, lang).Items.Single(i => i.Offset == offset);
+            var state = TweaksMenu.Detect(sys, lang);
+            Check(hidden.Page == 0 && state.IsSetting(hidden, true) && !state.RequiresCustomPage(hidden) &&
+                state.CustomPages.Count == 0, board + " hidden setting can choose a stock destination");
+            TweaksMenu.MoveToPage(sys, lang, offset, 1);
+            Check(AwardSetup.Parse(sys, lang).Items.Single(i => i.Offset == offset).Page == 1,
+                board + " hidden setting returns to its stock page");
+        }
+    }
+
+    static void TestFullPlaceholders(string board, AwardBios original, byte[] sys, byte[] lang, byte[] ext, int[] pages)
+    {
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var state = TweaksMenu.Detect(sys, lang);
+            // MSI is full already. Bound the other two scratch ranges after the safety margin.
+            if (state.FreeRecords > 0) sys[0x10000 + state.RangeEnd + TweaksMenu.Margin] = 1;
+            Check(TweaksMenu.Detect(sys, lang).FreeRecords == 0, board + " full placeholder fixture");
+            var slots = pages.Select(page => AwardSetup.Parse(sys, lang).Items.Single(i => i.Page == page).Offset).ToArray();
+            TweaksMenu.SelectedPage = pages[0];
+            int first = TweaksMenu.WriteItem(sys, ref lang, -1, ExampleSetting(1), ext: ext);
+            Check(first == slots[0] && TweaksMenu.IsLabelLine(sys, slots[1]) &&
+                TweaksMenu.Detect(sys, lang).RangeEnd == state.RangeEnd, board + " full placeholder reused without shifting neighbors");
+            TweaksMenu.SelectedPage = pages[1];
+            var set = new TweakSet();
+            set.Settings.Add(new TweakSetting { Item = ExampleSetting(2) });
+            set.ApplyTo(sys, ref lang, new NftRom(), ApplyMode.Replace, ext);
+            var image = AwardBios.Load(original.Build(null));
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(image.Modules.Single(m => m.TypeId == 0x4029), lang, null);
+            image.ReplaceModule(image.Modules.Single(m => m.TypeId == 0x407F), ext, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            var items = AwardSetup.Parse(sys, lang).Items;
+            var after = TweaksMenu.Detect(sys, lang);
+            Check(after.RangeEnd == state.RangeEnd && after.CustomPages.Count == 2 &&
+                Enumerable.Range(0, 2).All(k => items.Any(i => i.Offset == slots[k] && i.Page == pages[k] &&
+                    i.Name.Trim() == "Example " + (k + 1) && after.IsSetting(i, true))),
+                board + " full placeholder edits and set import survive reopening");
+        }
+    }
+
+    static void TestMarkCompaction(string board, byte[] sys, byte[] lang, byte[] ext)
+    {
+        int kept = TweaksMenu.AddLabelLine(sys, ref lang, 1, "Keep");
+        int removed = TweaksMenu.AddLabelLine(sys, ref lang, 1, "Duplicate");
+        int last = TweaksMenu.AddLabelLine(sys, ref lang, 1, "Duplicate");
+        var ui = new SetupScreenUi();
+        ui.SetModel(SetupScreen.Load(sys, lang, ext), false);
+        ui.GoTo(1);
+        foreach (int offset in new[] { kept, removed, last })
+        {
+            ui.SelectOffset(offset);
+            ui.ToggleMark();
+        }
+        ui.SetModel(SetupScreen.Load(sys, lang, ext), true);
+        Check(ui.Marked.SetEquals(new[] { kept, removed, last }), board + " marks survive unchanged refresh");
+        TweaksMenu.RemoveItem(sys, lang, ext, removed);
+        ui.SetModel(SetupScreen.Load(sys, lang, ext), true);
+        Check(ui.Model.Items.Any(i => i.Offset == removed && i.Name.Trim() == "Duplicate") &&
+            ui.Marked.SetEquals(new[] { kept }), board + " marks never transfer after compaction");
+    }
+
+    static void TestRefresh(byte[] original, string board, int parent, int value, int child, bool disabled)
+    {
+        var image = AwardBios.Load(original);
+        var sys = image.SystemModule.GetData();
+        var lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        var ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+        LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+        var model = SetupScreen.Load(sys, lang, ext);
+        var ui = new SetupScreenUi();
+        ui.SetModel(model, false);
+        var target = model.Items.Single(i => i.Offset == child);
+        Check(target.Disabled != disabled, board + " dependency differs from test value at startup");
+        model.SetValue(model.Items.Single(i => i.Offset == parent), value);
+        Check(target.Disabled == disabled, board + " dependency follows parent");
+        var next = SetupScreen.Load(sys, lang, ext);
+        ui.SetModel(next, true);
+        Check(next.Value(next.Items.Single(i => i.Offset == parent)) == value &&
+            next.Items.Single(i => i.Offset == child).Disabled == disabled,
+            board + " dependency survives emulator refresh");
+        var st = TweaksMenu.Detect(sys, lang);
+        Check(st.Tabbed == model.Tabbed && st.IsMenu(st.MainPage) == !model.Tabbed,
+            board + " editor and preview agree on menu type");
+        TestNavigationRefresh(board, sys, lang, ext);
+    }
+
+    static void TestNavigationRefresh(string board, byte[] sys, byte[] lang, byte[] ext)
+    {
+        var screen = SetupScreen.Load(sys, lang, ext);
+        var ui = new SetupScreenUi();
+        ui.SetModel(screen, false);
+        ui.Draw();
+        var first = ui.SelectedLine().Item;
+        ui.Click(23, 2, true);
+        if (ui.OnMain) ui.Click(3, 39, true);
+        Check(ui.Page == screen.MainPage && !ui.PopupOpen && ui.SelectedLine().Item == first,
+            board + " navigation ignores double-clicks outside menu entries");
+        if (!screen.Tabbed)
+        {
+            ui.Click(3, 2, true);
+            Check(first.OpensPage && ui.Page == first.Target, board + " navigation opens a clicked entry");
+        }
+
+        var entry = screen.Items.Single(i => i.OpensPage && i.Target == 4);
+        ui.GoTo(4);
+        int selected = ui.SelectedLine().Item.Offset;
+        TweaksMenu.MoveToPage(sys, lang, entry.Offset, 2);
+        ui.SetModel(SetupScreen.Load(sys, lang, ext), true);
+        Check(ui.Page == 4 && ui.SelectedLine().Item.Offset == selected, board + " navigation retains child selection");
+        ui.Key(UiKey.Escape);
+        Check(entry.Page != 2 && ui.Page == 2, board + " navigation follows moved submenu after refresh");
+        if (!screen.Tabbed)
+        {
+            ui.Key(UiKey.Escape);
+            Check(ui.OnMain, board + " navigation returns through the classic menu");
+        }
+    }
+
+    static void TestTabChanges(byte[] original, string library)
+    {
+        var cpcOff = WithCpcOff(original);
+        var hook = AwardBios.Load(cpcOff);
+        Check(hook.CommandRateHookInfo.State == CommandRateHook.HookState.Ready &&
+            hook.CommandRateHookInfo.Sites.Select(s => s.Offset).SequenceEqual(new[] { 0x6D270, 0x755DE }),
+            "ASUS both Command Rate sites");
+        hook.SetCommandRateHook(true, 0x40, 1);
+        hook = AwardBios.Load(hook.Build(null));
+        Check(hook.CommandRateHookInfo.State == CommandRateHook.HookState.Applied, "ASUS Command Rate survives reopening");
+        hook.SetCommandRateHook(false);
+        Check(hook.Build(null).SequenceEqual(cpcOff), "ASUS Command Rate removal restores original image");
+        foreach (bool tab in new[] { false, true })
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var image = AwardBios.Load(original);
+            var sys = image.SystemModule.GetData();
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var em = image.Modules.Single(m => m.TypeId == 0x407F);
+            var ext = em.GetData();
+            LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            TweaksMenu.Relocate(sys, ext);
+            if (tab) TweaksMenu.SelectedPage = SetupTabs.Add(sys, ref lang, "Tweaks");
+            else TweaksMenu.AddSubmenu(sys, ref lang, 2, "Tweaks");
+            int page = TweaksMenu.SelectedPage;
+            TweaksMenu.EnsureNotEmpty(sys, ref lang, page);
+            int line = AwardSetup.Parse(sys, lang).Items.Single(i => i.Page == page).Offset;
+            var set = TweakSet.FromXml(File.ReadAllText(Path.Combine(library, "..", "src", "NF2BiosTool", "Tests", "MemoryCommandRate.nf2tweaks")));
+            var rom = NftRom.Parse(File.ReadAllBytes(Path.Combine(library, "ROM", "NF2_OROM_v2.0_table.bin")));
+            TweakSet.PruneRom(sys, lang, rom);
+            if (!tab)
+            {
+                var previous = sys.ToArray();
+                var strings = lang.ToArray();
+                var legacy = NftRom.Parse(rom.Build());
+                set.ApplyTo(previous, ref strings, legacy, ApplyMode.Merge);
+                TweaksMenu.SetStatus(previous, strings, line, TweaksMenu.ItemStatus.Hidden);
+                var pinned = previous.Skip(0x13770).Take(25).ToArray();
+                TweaksMenu.RemoveItem(previous, strings, ext, line);
+                Check(pinned.SequenceEqual(previous.Skip(0x13770).Take(25)) &&
+                    AwardSetup.Parse(previous, strings).Items.Count(i => i.Page == page) == set.Settings.Count,
+                    "ASUS existing hidden placeholder removed without shifting pinned record");
+            }
+            set.ApplyTo(sys, ref lang, rom, ApplyMode.Merge, ext);
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image.ReplaceModule(em, ext, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            var screen = SetupScreen.Load(sys, lang, image.Modules.Single(m => m.TypeId == 0x407F).GetData());
+            var items = AwardSetup.Parse(sys, lang).Items.Where(i => i.Page == page).ToList();
+            TweaksMenu.SelectedPage = 2;
+            var choices = TweaksMenu.Detect(sys, lang).CommandRateChoices(AwardSetup.Parse(sys, lang));
+            Check(choices.Any(i => i.Page == page && i.Name.Contains("Command Rate")),
+                "ASUS Command Rate choice from another " + (tab ? "tab" : "submenu"));
+            Check(items.Count == set.Settings.Count && items.Any(i => i.Offset == line) &&
+                items.All(i => i.Name.Trim() != TweaksMenu.PlaceholderLabel), "ASUS placeholder reused on " + (tab ? "tab" : "submenu"));
+            if (tab) Check(screen.Tabs.Select(t => t.Page).SequenceEqual(new[] { 2, 8, 11, 12, 1, page, 10 }) &&
+                screen.Tabs[5].Label == "Tweaks", "ASUS custom tab survives reopening before Exit");
+            else Check(screen.Items.Any(i => i.Page == 2 && i.OpensPage && i.Target == page), "ASUS Main submenu survives reopening");
+        }
+    }
+
+    static void TestTabbedAward(byte[] original)
+    {
+        TestRefresh(original, "ASUS", 3064, 3, 3114, false);
+        TestPageAllocation(original, "ASUS", 2);
+        var image = AwardBios.Load(original);
+        Check(image.Build(null).SequenceEqual(original), "ASUS pre-modded image unchanged on rebuild");
+        var sys = image.SystemModule.GetData();
+        var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+        var lang = lm.GetData();
+        var ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+        LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+        var screen = SetupScreen.Load(sys, lang, ext);
+        int[] pages = { 2, 8, 11, 12, 1, 10 };
+        Check(screen.Tabs.Select(t => t.Page).SequenceEqual(pages) &&
+            screen.Tabs.Select(t => t.Label).SequenceEqual(new[] { "Main", "Advanced", "Security", "HW Monitor", "Clk/Voltage", "Exit" }),
+            "ASUS tab order and labels");
+        var ui = new SetupScreenUi();
+        ui.SetModel(screen, false);
+        foreach (int page in pages)
+        {
+            Check(ui.Page == page && !ui.OnMain, "ASUS tab navigation to page " + page);
+            ui.Draw();
+            ui.Key(UiKey.Right);
+        }
+        Check(ui.Page == 2, "ASUS right wraps from Exit to Main");
+        ui.Key(UiKey.Left);
+        Check(ui.Page == 10, "ASUS left wraps from Main to Exit");
+        ui.GoTo(4);
+        ui.Key(UiKey.Escape);
+        Check(ui.Page == 8, "ASUS Escape returns to Advanced");
+        int offset = AwardSetup.Parse(sys, lang).Items.Single(i => i.Name == "HDD Power Down").Offset;
+        var text = TweaksMenu.ReadItemText(sys, lang, offset);
+        var lines = text.OptionLines(string.Join("\r\n", text.Options));
+        Check(lines.Any(l => l.StartsWith(" ")) && lines.SequenceEqual(text.Options) &&
+            TweaksMenu.SetItemText(sys, ref lang, offset, null, null, lines).Count == 0 &&
+            sys.SequenceEqual(image.SystemModule.GetData()) && lang.SequenceEqual(lm.GetData()),
+            "ASUS unchanged option padding");
+        lines[0] = "Off";
+        TweaksMenu.SetItemText(sys, ref lang, offset, null, null, lines);
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.ReplaceModule(lm, lang, null);
+        image = AwardBios.Load(image.Build(null));
+        var reopened = SetupScreen.Load(image.SystemModule.GetData(), image.Modules.Single(m => m.TypeId == 0x4029).GetData(),
+            image.Modules.Single(m => m.TypeId == 0x407F).GetData());
+        Check(reopened.Tabs.Select(t => t.ToString()).SequenceEqual(screen.Tabs.Select(t => t.ToString())) &&
+            reopened.Items.Single(i => i.Offset == offset).Options.SequenceEqual(lines),
+            "ASUS edited options and original tabs survive reopening");
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            TweaksMenu.Relocate(sys, ext);
+            TweaksMenu.SelectedPage = 8;
+            var st = TweaksMenu.Detect(sys, lang);
+            Check(st.StockPageSelected && st.Pages.Single(p => p.Id == 8).Title == "Advanced",
+                "ASUS Advanced accepts settings");
+            TweaksMenu.AddLabelLine(sys, ref lang, 8, "Additional settings");
+            var def = new TweaksMenu.ItemDef { Name = "Example option", CmosIndex = 0x70, CmosMask = 1,
+                Row = TweaksMenu.NextRow(AwardSetup.Parse(sys, lang), 8) };
+            def.Options.AddRange(new[] { "Auto", "On" });
+            TweaksMenu.WriteItem(sys, ref lang, -1, def);
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(image.Modules.Single(m => m.TypeId == 0x4029), lang, null);
+            image.ReplaceModule(image.Modules.Single(m => m.TypeId == 0x407F), ext, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            var edited = SetupScreen.Load(sys, lang, image.Modules.Single(m => m.TypeId == 0x407F).GetData());
+            Check(edited.Tabs.Select(t => t.Page).SequenceEqual(pages) &&
+                edited.Items.Any(i => i.Page == 8 && i.Name.Trim() == "Additional settings") &&
+                edited.Items.Any(i => i.Page == 8 && i.Name.Trim() == "Example option"),
+                "ASUS Advanced label and setting survive reopening");
+        }
+    }
+
+    static void TestStockText(byte[] stock, string board)
+    {
+        var image = AwardBios.Load(stock);
+        var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+        var lang = lm.GetData();
+        var sys = image.SystemModule.GetData();
+        var items = AwardSetup.Parse(sys, lang).Items;
+        var power = items.Single(i => string.Equals(i.Name, "Power On Function", StringComparison.OrdinalIgnoreCase));
+        var disk = items.Single(i => i.Name == "HDD Power Down");
+        var text = TweaksMenu.ReadItemText(sys, lang, power.Offset);
+        var list = TweaksMenu.ReadItemText(sys, lang, disk.Offset);
+        var lines = list.OptionLines(string.Join("\r\n", list.Options));
+        Check(lines.Any(s => s.StartsWith(" ")) && lines.SequenceEqual(list.Options) &&
+            TweaksMenu.SetItemText(sys, ref lang, disk.Offset, list.Name, list.Help, lines).Count == 0 &&
+            sys.SequenceEqual(image.SystemModule.GetData()) && lang.SequenceEqual(lm.GetData()),
+            board + " stock text unchanged including option indentation");
+        Check(text.UnreadableHelp && text.Help == "" && power.HelpWord != 0,
+            board + " stock text hides binary help");
+        TweaksMenu.SetItemText(sys, ref lang, power.Offset, "Power control", text.Help, null);
+        lines[0] = "Off";
+        TweaksMenu.SetItemText(sys, ref lang, disk.Offset, null, null, lines);
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.ReplaceModule(lm, lang, null);
+        image = AwardBios.Load(image.Build(null));
+        sys = image.SystemModule.GetData();
+        lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        var renamed = AwardSetup.Parse(sys, lang).Items.Single(i => i.Offset == power.Offset);
+        Check(renamed.Name == "Power control" && renamed.HelpWord == power.HelpWord &&
+            TweaksMenu.ReadItemText(sys, lang, disk.Offset).Options.SequenceEqual(lines),
+            board + " stock text edits preserve original help word and padded options after reopening");
+        TweaksMenu.SetItemText(sys, ref lang, power.Offset, null, "First\nSecond", null);
+        Check(TweaksMenu.ReadItemText(sys, lang, power.Offset).Help == "First\nSecond",
+            board + " stock text allows explicit help replacement");
+    }
+
+    // Arguments 3 and 5 are respectively the B72c and original B72 images.
+    static void TestFidTimings(string[] args)
+    {
+        int[] images={0,2,3,4,5}, groups={6,2,2,6,2}, ca={21,0,0,32,0}, threeA={3,0,0,6,0};
+        for (int i=0;i<images.Length;i++)
+        {
+            var input=File.ReadAllBytes(args[images[i]]);
+            var bios=AwardBios.Load(input);
+            // Some images already require checksum repair on a no-edit rebuild.
+            var baseline=bios.Build(null);
+            var tables=bios.GetRomsipTables();
+            var copy=Romsip.Split(Romsip.Join(tables));
+            var rows=RomsipAnalysis.Analyze(tables,"Working",copy);
+            Check(rows.Count==96 && rows.Select(r=>r.Group).Distinct().Count()==groups[i],"FID rows and CPU groups "+i);
+            Check(rows.Count(r=>r.Format=="CA 02")==ca[i] && rows.Count(r=>r.Format=="3A 02")==threeA[i] &&
+                rows.All(r=>!r.Note.Contains("flags") && r.Difference==""),"FID format and flag pairs "+i);
+            Check(rows.All(r=>r.Occurrences==rows.Count(x=>x.Timing==r.Timing)) &&
+                rows.All(r=>r.Offset==128+8*r.Fid),"Timing counts and offsets "+i);
+            Check(Romsip.Join(tables).SequenceEqual(Romsip.Join(copy)) && bios.Build(null).SequenceEqual(baseline),"FID analysis leaves image unchanged "+i);
+            if (images[i]==4)
+            {
+                var rare=rows.Single(r=>r.Table==3 && r.Fid==12);
+                Check(rare.Timing=="EB 16 19" && rare.Highlight && rare.Occurrences==1 && rare.Input==6 &&
+                    rare.Output==1 && rare.WriteData==3 && rare.ReadToWrite==2 && rare.WriteToRead==1,"B72 rare timing and estimated S2K fields");
+            }
+            copy[0][0x86]^=1;
+            var diff=RomsipAnalysis.Analyze(copy,"Library",tables);
+            Check(diff.Single(r=>r.Difference!="").Difference=="6","Single changed FID byte "+i);
+            var edited=Romsip.Split(Romsip.Join(tables));
+            foreach (var original in rows)
+                RomsipAnalysis.SetDelays(edited[original.Table-1],original.Fid,original.Input,original.Output,
+                    original.WriteData,original.ReadToWrite,original.WriteToRead);
+            Check(Romsip.Join(edited).SequenceEqual(Romsip.Join(tables)),"All FIDs round-trip without changes "+i);
+            int target=edited.Length-1;
+            RomsipAnalysis.SetDelays(edited[target],15,8,2,4,4,2);
+            var expected=Romsip.Join(tables);
+            expected[expected.Length-2]=(byte)((expected[expected.Length-2]&0xc0)|0x28);
+            expected[expected.Length-1]=(byte)((expected[expected.Length-1]&0xc0)|0x27);
+            Check(Romsip.Join(edited).SequenceEqual(expected),"S2K edit isolates final FID and table "+i);
+            bios.ReplaceRomsip(edited);
+            var reopened=AwardBios.Load(bios.Build(null));
+            Check(Romsip.Join(reopened.GetRomsipTables()).SequenceEqual(expected),"S2K edit survives BIOS rebuild "+i);
+            var testTable=edited[0];
+            testTable[134]=0x80;
+            testTable[135]=0xc0;
+            RomsipAnalysis.SetDelays(testTable,0,15,3,7,4,2);
+            Check(testTable[134]==0xbf && testTable[135]==0xff,"Preserve undocumented high bits "+i);
+            bool rejected=false;
+            try { RomsipAnalysis.SetDelays(testTable,0,0,0,0,1,3); }
+            catch (ArgumentOutOfRangeException) { rejected=true; }
+            Check(rejected && testTable[134]==0xbf && testTable[135]==0xff,"Reject invalid clocks before writing "+i);
+        }
+        var many=Enumerable.Range(0,16).Select(i=>new byte[256]).ToArray();
+        many[0][12]=0x18;
+        many[1][0x83]=0x3a; many[1][0x84]=2;
+        many[2][0x83]=0x42;
+        many[3][0x86]=0x28; many[3][0x87]=0x20;
+        var test=RomsipAnalysis.Analyze(many);
+        Check(test.Count==256 && test[0].Group==test[64].Group && test[16].Note.Contains("flags") &&
+            test[32].Note.Contains("Other format"),"Variable table counts, shared CPU halves and unfamiliar formats");
+        Check(test[48].Input==8 && test[48].Output==2 && test[48].WriteData==4 && test[48].ReadToWrite==1,
+            "Experimental four-bit SYSDCIN and WRDATA decoding");
+        foreach (var pair in new[]{(0x1518,0x3015),(0x1719,0x3097),(0x151d,0x3495),(0x1517,0x2595),(0x170e,0x1517),(0x1824,0x4418)})
+        {
+            many[0][134]=(byte)(pair.Item1>>8);
+            many[0][135]=(byte)pair.Item1;
+            var row=RomsipAnalysis.Analyze(new[]{many[0]})[0];
+            Check(row.ExpectedBits==pair.Item2 && row.CompareRegister(row.ExpectedBits|~FidTiming.DelayMask).Contains("match") &&
+                row.CompareRegister(row.ExpectedBits^0x100).Contains("RD→WR"),"S2K timing pair "+pair.Item1.ToString("X4"));
+        }
+    }
+
+    static void TestIsaSlots(byte[] stock)
+    {
+        var image=AwardBios.Load(stock);
+        Check(image.IsaSlotCount==3,"POST loader detects three ISA slots");
+        Check(AwardBios.DetectIsaSlots(new byte[131072])==1,"Unknown loader defaults to one slot");
+        var original=image.IsaModules.SingleOrDefault();
+        byte[] Sample(byte id)
+        {
+            var sample=new byte[512];
+            // Offline emulator fixture writes a single PCI configuration dword then returns.
+            new byte[]{0x55,0xaa,1,0xba,0xf8,0x0c,0x66,0xb8,0x90,1,0,0x80,0x66,0xef,0xba,0xfc,0x0c,
+                0x66,0xb8,id,0,0,0,0x66,0xef,0xcb}.CopyTo(sample,0);
+            sample[511]=unchecked((byte)-sample.Sum(v=>(int)v));
+            return sample;
+        }
+        if (original==null) image.InstallIsa(0x40a4,Sample(1),"ONE.BIN");
+        var second=image.InstallIsa(0x40a5,Sample(2),"TWO.BIN");
+        var third=image.InstallIsa(0x40a6,Sample(3),"THREE.BIN");
+        Check(image.FreeIsaSlot==0 && image.IsaWarnings().Any(s=>s.Contains("may override") && s.Contains("90h")),"ISA conflicts detected");
+        bool blocked=false;
+        try { image.InstallIsa(0x40a5,Sample(4),"DUP.BIN"); }
+        catch (InvalidOperationException) { blocked=true; }
+        Check(blocked && second.Name=="TWO.BIN","Occupied slot needs explicit replacement");
+        image.MoveIsa(third,-1);
+        var data=image.Build(null);
+        image=AwardBios.Load(data);
+        Check(image.IsaModules[1].Name=="THREE.BIN" && image.IsaModules[2].Name=="TWO.BIN" &&
+            image.IsaModules[1].GetData().SequenceEqual(Sample(3)) && image.Build(null).SequenceEqual(data),"ISA order survives reload");
+        image.RemoveModule(image.IsaModules[1]);
+        image=AwardBios.Load(image.Build(null));
+        Check(image.FreeIsaSlot==0x40a5 && image.IsaModules[1].TypeId==0x40a6,"ISA slot gap survives reload");
+        image.InstallIsa(0x40a6,Sample(4),"FOUR.BIN",true);
+        image=AwardBios.Load(image.Build(null));
+        Check(image.IsaModules[1].GetData().SequenceEqual(Sample(4)) &&
+            (original==null || original.GetData().SequenceEqual(image.IsaModules[0].GetData())),"Targeted ISA replacement preserves first ROM");
+    }
+
+    static void TestBlankSlots(byte[] stock, int expected)
+    {
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var image = AwardBios.Load(stock);
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+            LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            var sys = image.SystemModule.GetData();
+            var slots = TweaksMenu.ReusableSlots(sys, lang, ext);
+            if (expected == 0)
+            {
+                Check(slots.Count == 0 && AwardSetup.Parse(sys, lang).Items.Any(i => i.Offset == 0x5E3 && i.Name.Contains("tRC")),
+                    "Digitalbath populated settings excluded from blank reuse");
+                Check(TweaksMenu.CanRemove(sys, lang, ext, 0x150F)?.Contains("code refers") == true, "Referenced stock record protected");
+                var linked = ext.Concat(new byte[] { 0xBB, 0xE3, 0x05, 0x90 }).ToArray();
+                Check(TweaksMenu.CanRemove(sys, lang, linked, 0x5E3)?.Contains("code refers") == true, "New reference prevents blanking");
+                var before = sys.ToArray();
+                for (int i = 0; i < 5; i++)
+                    TweaksMenu.RemoveItem(sys, lang, ext, 0x5E3 + i * 25);
+                Check(before.Take(0x105E3).SequenceEqual(sys.Take(0x105E3)) &&
+                    before.Skip(0x10660).SequenceEqual(sys.Skip(0x10660)), "Fixed record neighbors unchanged");
+                image.SystemModule.SetData(sys);
+                sys = AwardBios.Load(image.Build(null)).SystemModule.GetData();
+                Check(TweaksMenu.ReusableSlots(sys, lang, ext).Count == 5, "Cleared records survive reopen");
+                slots = TweaksMenu.ReusableSlots(sys, lang, ext);
+                expected = 9;
+            }
+            Check(slots.Count > 0, "Blank records detected");
+            var referenced = ext.Concat(new byte[] { 0xBB, (byte)slots[0], (byte)(slots[0] >> 8), 0x90 }).ToArray();
+            Check(!TweaksMenu.ReusableSlots(sys, lang, referenced).Contains(slots[0]), "Referenced blank excluded");
+            TweaksMenu.EnableBlankSlots(sys, ref lang, ext);
+            var initial = sys.ToArray();
+            var state = TweaksMenu.Detect(sys, lang);
+            TweaksMenu.SelectedPage = state.Pages.First(p => !state.IsMenu(p.Id)).Id;
+            int count = state.FreeSettings;
+            Check(count == slots.Count + state.FreeRecords && (expected < 0 || count == expected), "Blank capacity " + count);
+            for (int k = 0; k < count; k++)
+            {
+                var def = ExampleSetting(1 << (k % 8));
+                def.Name = "Test " + k;
+                def.CmosIndex = 0x70 + k / 8;
+                def.Row = k + 1;
+                TweaksMenu.WriteItem(sys, ref lang, -1, def, ext: ext);
+            }
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            state = TweaksMenu.Detect(sys, lang);
+            Check(state.FreeSettings == 0 && state.Reused.Count == slots.Count &&
+                AwardSetup.Parse(sys, lang).Items.Count(i => state.IsSetting(i)) == count, "Blank settings survive reopening");
+            foreach (int off in slots)
+            {
+                var def = TweaksMenu.ReadItem(sys, lang, off);
+                def.Name = "Updated";
+                TweaksMenu.WriteItem(sys, ref lang, off, def, ext: ext);
+                TweaksMenu.RemoveItem(sys, lang, ext, off);
+                Check(sys.Skip(65536 + off).Take(25).SequenceEqual(initial.Skip(65536 + off).Take(25)), "Blank restored in place");
+            }
+            Check(TweaksMenu.Detect(sys, lang).FreeSettings == slots.Count, "Blank capacity recovered");
+        }
+    }
+
+    static void TestPackedSetup(byte[] stock, string board, string library)
+    {
+        var fixture = AwardBios.Load(stock);
+        fixture.ReplaceBpl(File.ReadAllBytes(Path.Combine(library, "BPL317-cpc-off.bpl")), true);
+        TestBarPrefixHooks(fixture.Build(null), board);
+        if (board == "B72") TestRomsipEditing(stock, board);
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var image = AwardBios.Load(stock);
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+            LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            var sys = image.SystemModule.GetData();
+            var original = sys.ToArray();
+            var st = TweaksMenu.Detect(sys, lang);
+            Check(st.CanPackExtra, board + " compact area found");
+            foreach (int i in new[] { 0xDEB6, 0xDF80, 0xDF82, 0xDFFF, 0xE000 })
+            {
+                var bad = sys.ToArray();
+                bad[0x10000 + i] ^= 1;
+                var before = bad.ToArray();
+                bool refused = false;
+                try { TweaksMenu.Relocate(bad, ext, true); }
+                catch (InvalidOperationException) { refused = true; }
+                Check(refused && before.SequenceEqual(bad), board + " protects boundary " + i.ToString("X"));
+            }
+            TweaksMenu.Relocate(sys, ext, true);
+            Check(TweaksMenu.Detect(sys, lang).FreeRecords == 5, board + " five setup records");
+            TweaksMenu.AddSubmenu(sys, ref lang, 1, "Extra options");
+            int page = TweaksMenu.SelectedPage;
+            TweaksMenu.EnsureNotEmpty(sys, ref lang, page);
+            for (int k = 0; k < 4; k++)
+            {
+                var def = ExampleSetting(1 << k);
+                def.Row = k + 1;
+                TweaksMenu.WriteItem(sys, ref lang, -1, def, ext: ext);
+            }
+            bool full = false;
+            try { TweaksMenu.WriteItem(sys, ref lang, -1, ExampleSetting(16), ext: ext); }
+            catch (InvalidOperationException) { full = true; }
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            var after = TweaksMenu.Detect(sys, lang);
+            Check(full && after.Unsupported == null && after.FreeRecords == 0 && after.Page == page &&
+                AwardSetup.Parse(sys, lang).Items.Count(i => after.IsSetting(i)) == 4,
+                board + " submenu and four settings survive reopening");
+            Check(Enumerable.Range(0, sys.Length).All(i => sys[i] == original[i] ||
+                (i >= 0x10000 + st.RangeEntry && i < 0x10004 + st.RangeEntry) ||
+                (i >= 0x1DF82 && i < 0x1DFFF)), board + " preserves hidden records, routing data and Phoenix header");
+        }
+    }
+
+    static void TestBarPrefixHooks(byte[] stock, string board)
+    {
+        var spots = CommandRateHook.FindSpots(stock);
+        Check(spots.Count == 2 && spots.All(s => stock[s] == 0xBE && stock[s-75] == 0x66),
+            board + " finds the calls after PCI initialization");
+        foreach (int spot in spots)
+        {
+            foreach (int delta in new[]{-75,-50,-25,-1,7})
+            {
+                var invalid = (byte[])stock.Clone();
+                invalid[spot+delta] ^= 1;
+                Check(CommandRateHook.Detect(invalid).State == CommandRateHook.HookState.Unsupported &&
+                      EarlyHook.Detect(invalid).State == EarlyHook.HookState.Unsupported,
+                      board + " rejects an altered initialization sequence");
+            }
+        }
+        stock = WithCpcOff(stock);
+        var image = AwardBios.Load(stock);
+        image.SetCommandRateHook(true);
+        var field = new NftField { CmosIndex=0x75, CmosMask=1, Early=true };
+        field.Actions.Add(new NftAction { PciAddress=0x80000040, WriteMask=1, Multiplier=1 });
+        image.SetEarlyWrites(new[]{field});
+        var saved = image.Build(null);
+        image = AwardBios.Load(saved);
+        Check(image.EarlyHookInfo.State==EarlyHook.HookState.Applied &&
+            image.CommandRateHookInfo.State==CommandRateHook.HookState.Applied &&
+            spots.All(s=>saved.Skip(s-75).Take(75).SequenceEqual(stock.Skip(s-75).Take(75))),
+            board + " chained hooks preserve PCI initialization");
+        image.SetEarlyWrites(new NftField[0]);
+        image.SetCommandRateHook(false);
+        // A stock rebuild already normalizes module checksum bytes on some images.
+        Check(image.Build(null).SequenceEqual(AwardBios.Load(stock).Build(null)),
+              board + " removing both hooks restores the baseline rebuild");
+    }
+
+    static void TestCompactAward(byte[] stock, string folder)
+    {
+        var image = AwardBios.Load(stock);
+        Check(image.BplVersion.Contains("4.35") && image.ModuleAreaEnd == 0x53C89 &&
+            image.ModuleAreaLimit == image.DecompBlockStart && image.Build(null).SequenceEqual(stock),
+            "MSI B72 original module suffix and image preserved");
+        var changed = (byte[])stock.Clone();
+        changed[0x53C99] = 1;
+        changed[Global] = changed[Global + 1] = (byte)(changed.Skip(image.ModuleAreaStart)
+            .Take(Global - image.ModuleAreaStart).Sum(x => (int)x) & 255);
+        Check(AwardBios.Load(changed).ModuleAreaLimit == 0x53C98, "MSI B72 protects additional gap data");
+        foreach (var path in Directory.GetFiles(folder, "*.bpl"))
+        {
+            var data = File.ReadAllBytes(path);
+            var a = AwardBios.Load(stock);
+            string reason;
+            Check(a.CanOfferBpl(data, out reason), "MSI B72 accepts " + Path.GetFileName(path));
+            a.ReplaceBpl(data, true);
+            var saved = a.Build(null);
+            Check(AwardBios.Load(saved).GetBpl().SequenceEqual(data) &&
+                saved.Take(a.BplStart).SequenceEqual(stock.Take(a.BplStart)) &&
+                saved.Skip(a.BplStart + a.BplLength).SequenceEqual(stock.Skip(a.BplStart + a.BplLength)),
+                "MSI B72 exact BPL round trip " + Path.GetFileName(path));
+        }
+
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var sys = image.SystemModule.GetData();
+            var ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+            LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            var old = (byte[])sys.Clone();
+            var st = TweaksMenu.Detect(sys, lang);
+            Check(st.ExtraRange && !st.Relocated && st.Unsupported == null, "MSI B72 offers extra range");
+            sys[0x10000 + st.FreeStart] = 1;
+            Check(TweaksMenu.Detect(sys, lang).Unsupported != null, "MSI B72 protects occupied setup space");
+            sys[0x10000 + st.FreeStart] = 0;
+            TweaksMenu.Relocate(sys, ext);
+            Check(TweaksMenu.Detect(sys, lang).FreeRecords == 4, "MSI B72 four extra records");
+            var stockPage = (byte[])sys.Clone();
+            var stockLang = (byte[])lang.Clone();
+            TweaksMenu.SelectedPage = 1;
+            for (int i = 0; i < 4; i++)
+            {
+                var def = new TweaksMenu.ItemDef { Name = "Existing " + i, CmosIndex = 0x70, CmosMask = 1 << i,
+                    Row = TweaksMenu.NextRow(AwardSetup.Parse(stockPage, stockLang), 1) };
+                def.Options.AddRange(new[] { "Auto", "On" });
+                TweaksMenu.WriteItem(stockPage, ref stockLang, -1, def);
+            }
+            var full = TweaksMenu.Detect(stockPage, stockLang);
+            Check(full.FreeRecords == 0 && full.StockPageSelected &&
+                AwardSetup.Parse(stockPage, stockLang).Items.Count(i => full.IsSetting(i)) == 4,
+                "MSI B72 existing page holds four settings");
+            TweaksMenu.AddSubmenu(sys, ref lang, 1, "Extra options");
+            int page = TweaksMenu.SelectedPage;
+            TweaksMenu.EnsureNotEmpty(sys, ref lang, page);
+            for (int i = 0; i < 3; i++)
+            {
+                var def = new TweaksMenu.ItemDef { Name = "Option " + i, CmosIndex = 0x70, CmosMask = 1 << i, Row = i + 1 };
+                def.Options.AddRange(new[] { "Auto", "On" });
+                TweaksMenu.WriteItem(sys, ref lang, -1, def);
+                TweaksMenu.RemovePlaceholder(sys, lang, ext, page);
+            }
+            var rom = NftRom.Parse(File.ReadAllBytes(Path.Combine(folder, "..", "ROM", "NF2_OROM_v2.0_table.bin")));
+            TweakSet.PruneRom(sys, lang, rom);
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+            var output = image.Build(null);
+            image = AwardBios.Load(output);
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            var now = TweaksMenu.Detect(sys, lang);
+            Check(now.ExtraRange && now.FreeRecords == 0 && now.Label == "Extra options" &&
+                AwardSetup.Parse(sys, lang).Items.Count(i => now.IsSetting(i)) == 3 &&
+                sys.Skip(0x10000 + st.RangeStart).Take(st.RangeEnd - st.RangeStart)
+                    .SequenceEqual(old.Skip(0x10000 + st.RangeStart).Take(st.RangeEnd - st.RangeStart)) &&
+                output[image.ModuleAreaEnd + 15] == 0 && image.ModuleAreaLimit == image.DecompBlockStart,
+                "MSI B72 submenu and three settings survive repacking with stock menu intact");
+        }
+    }
+
+    static byte[] WithCpcOff(byte[] stock)
+    {
+        var image = AwardBios.Load(stock);
+        if (image.CommandRateHookInfo.TwoTFirst) return stock;
+        var off = BplCpc.ConvertToOff(image.GetBpl());
+        if (off == null) throw new Exception("Test requires a convertible BPL");
+        image.ReplaceBpl(off);
+        return image.Build(null);
+    }
+
+    static void RejectTwoT(Action change)
+    {
+        try { change(); }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("2T")) { return; }
+        throw new Exception("Expected a Command Rate conflict");
+    }
+
+    static void TestHookCompatibility(byte[] stock, byte[] hooked)
+    {
+        var bios = AwardBios.Load(hooked);
+        int at = AwardBios.Load(stock).CommandRateHookInfo.CrConstant;
+        Check(at >= bios.BplStart && at + 4 <= bios.BplStart + bios.BplLength, "stock 1T constant inside BPL");
+        var one = AwardBios.Load(stock).GetBpl();
+        string reason;
+        Check(!bios.CanOfferBpl(one, out reason) && reason.Contains("2T") &&
+            !bios.CheckBpl(one, out reason), "1T unavailable with hook installed");
+        RejectTwoT(() => bios.ReplaceBpl(one));
+        RejectTwoT(() => bios.ReplaceBpl(one, true));
+        Check(!bios.IsModified && bios.Build(null).SequenceEqual(hooked), "rejected BPL preserves hooked image");
+
+        var conflict = (byte[])hooked.Clone();
+        one.CopyTo(conflict, bios.BplStart);
+        var old = AwardBios.Load(conflict);
+        RejectTwoT(() => old.Build(null));
+        old.SetCommandRateHook(false);
+        var repaired = AwardBios.Load(old.Build(null));
+        Check(repaired.GetBpl().SequenceEqual(one), "existing conflict repaired by removing hook");
+        RejectTwoT(() => repaired.SetCommandRateHook(true));
+        var restored = AwardBios.Load(conflict);
+        restored.ReplaceBpl(bios.GetBpl());
+        Check(restored.Build(null).SequenceEqual(hooked), "existing conflict repaired by restoring 2T BPL");
+    }
+
+    static void TestLibrary(byte[] stock, byte[] hooked, string folder)
+    {
+        foreach (var version in new[] { "302", "304", "317", "319", "320" })
+        foreach (var mode in new[] { "on", "off" })
+        {
+            if (version == "319" && mode == "off") continue;
+            string name = "BPL" + version + "-cpc-" + mode + ".bpl";
+            var data = File.ReadAllBytes(Path.Combine(folder, name));
+            var first = AwardBios.Load(stock);
+            first.ReplaceBpl(data, true);
+            var second = AwardBios.Load(hooked);
+            if (mode == "on")
+            {
+                RejectTwoT(() => first.SetCommandRateHook(true));
+                RejectTwoT(() => second.ReplaceBpl(data, true));
+                Check(second.Build(null).SequenceEqual(hooked), name + " rejected in both orders");
+            }
+            else
+            {
+                first.SetCommandRateHook(true);
+                second.ReplaceBpl(data, true);
+                var result = second.Build(null);
+                Check(first.Build(null).SequenceEqual(result) &&
+                    AwardBios.Load(result).CommandRateHookInfo.State == CommandRateHook.HookState.Applied,
+                    name + " compatible in both orders");
+            }
+        }
+    }
+
+    static void TestBiosInfo(byte[] stock)
+    {
+        var image = AwardBios.Load(stock);
+        var sys = image.SystemModule.GetData();
+        var original = BiosInfo.Read(sys, null);
+        var fields = BiosInfo.Read(sys, null);
+        fields.Single(f => f.Key == "title").Value = "NF7 Edition";
+        fields.Single(f => f.Key == "copyright").Value = "";
+        fields.Single(f => f.Key == "id").Value = "11/22/2004-NF7";
+        BiosInfo.Write(sys, null, fields);
+        image.ReplaceModule(image.SystemModule, sys, null);
+        var saved = AwardBios.Load(image.Build(null)).SystemModule.GetData();
+        var read = BiosInfo.Read(saved, null);
+        Check(fields.All(f => read.Any(r => r.Key == f.Key && r.Value == f.Value &&
+            r.MaxLength == f.MaxLength && r.Offset == f.Offset)), "edited POST fields and ID capacity survive reload");
+        var guarded = (byte[])saved.Clone();
+        var id = read.Single(f => f.Key == "id");
+        guarded[id.Offset + id.Value.Length + 1] = 0x41;
+        Check(BiosInfo.Read(guarded, null).Single(f => f.Key == "id").MaxLength == id.Value.Length,
+            "ID capacity never expands over nonzero data");
+        BiosInfo.Write(saved, null, original);
+        Check(saved.SequenceEqual(AwardBios.Load(stock).SystemModule.GetData()),
+            "original POST strings restored byte for byte");
+    }
+
+    static void TestSetupChanges(byte[] stock, string library)
+    {
+        stock = WithCpcOff(stock);
+        var image = AwardBios.Load(stock);
+        var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+        var em = image.Modules.Single(m => m.TypeId == 0x407F);
+        var sys = image.SystemModule.GetData();
+        var lang = lm.GetData();
+        var ext = em.GetData();
+        LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+        string sets = Path.Combine(library, "Tweaks");
+        var set = TweakSet.FromXml(File.ReadAllText(Path.Combine(library, "..", "src", "NF2BiosTool", "Tests", "MemoryCommandRate.nf2tweaks")));
+        var rom = NftRom.Parse(File.ReadAllBytes(Path.Combine(library, "ROM", "NF2_OROM_v2.0_table.bin")));
+        TweaksMenu.Relocate(sys, ext);
+        TweaksMenu.AddSubmenu(sys, ref lang, 1, "Memory Tweaks");
+        set.ApplyTo(sys, ref lang, rom, ApplyMode.Merge);
+        TweakSet.PruneRom(sys, lang, rom);
+        var setup = AwardSetup.Parse(sys, lang);
+        var cr = setup.Items.Single(i => i.Name.Trim() == "Command Rate");
+        var trc = setup.Items.Single(i => i.Name.Trim() == "tRC");
+        var trfc = setup.Items.Single(i => i.Name.Trim() == "tRFC");
+        TestStandaloneHook(stock, sys, lang, cr);
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.ReplaceModule(lm, lang, null);
+        image.ReplaceModule(em, ext, null);
+        image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+        image.SetCommandRateHook(true, cr.CmosIndex, cr.CmosMask);
+        byte[] baseline = image.Build(null);
+        TestSharedFields(baseline);
+        TestPageRollback(baseline);
+        TestNestedPages(baseline);
+        TestSubmenuLimits(baseline);
+        TestCrossPageImport(baseline);
+        TestLookupTables(baseline, sets);
+        TestSetMetadata(baseline);
+        TestRepeatedReplace(baseline);
+        TestCommandRateWrites(baseline);
+        TestHiddenPage(baseline);
+        TestLiveEdits(baseline);
+        image = AwardBios.Load(baseline);
+
+        void RejectOwnerChange(byte[] proposed, string test)
+        {
+            bool refused = false;
+            try { image.ReplaceModule(image.SystemModule, proposed, null); }
+            catch (InvalidOperationException e) when (e.Message.Contains("Command Rate")) { refused = true; }
+            Check(refused && !image.IsModified && image.Build(null).SequenceEqual(baseline), test);
+        }
+        byte[] deleted = (byte[])sys.Clone();
+        TweaksMenu.DeleteItem(deleted, cr.Offset);
+        RejectOwnerChange(deleted, "hook blocks deleting its setting");
+        var changed = (byte[])sys.Clone();
+        var def = TweaksMenu.ReadItem(sys, lang, cr.Offset);
+        def.CmosMask = 0x40;
+        TweaksMenu.WriteItem(changed, ref lang, cr.Offset, def);
+        RejectOwnerChange(changed, "hook blocks moving its bit");
+        var renamed = (byte[])sys.Clone();
+        var renamedLang = (byte[])lang.Clone();
+        var renamedSet = TweakSet.FromImage(sys, lang, rom, "Different owner");
+        renamedSet.Settings.Single(s => s.Item.Name == "Command Rate").Item.Name = "Unrelated";
+        renamedSet.ApplyTo(renamed, ref renamedLang, NftRom.Parse(rom.Build()), ApplyMode.Replace);
+        RejectOwnerChange(renamed, "hook blocks a different label on the same bit");
+        var replaced = (byte[])sys.Clone();
+        var otherLang = (byte[])lang.Clone();
+        var other = TweakSet.FromXml(File.ReadAllText(Path.Combine(sets, "nForce2 memory tweaks.nf2tweaks")));
+        other.ApplyTo(replaced, ref otherLang, NftRom.Parse(rom.Build()), ApplyMode.Replace);
+        RejectOwnerChange(replaced, "hook blocks replacing its page with a set without Command Rate");
+        var removed = (byte[])sys.Clone();
+        var state = TweaksMenu.Detect(sys, lang);
+        foreach (var item in setup.Items.Where(i => state.IsSetting(i)).OrderByDescending(i => i.Offset))
+            TweaksMenu.DeleteItem(removed, item.Offset);
+        var removedLang = (byte[])lang.Clone();
+        TweaksMenu.RemovePage(removed, ref removedLang, ext, state.Page);
+        RejectOwnerChange(removed, "hook blocks page removal");
+        var unhooked = AwardBios.Load(baseline);
+        unhooked.SetCommandRateHook(false);
+        unhooked.ReplaceModule(unhooked.SystemModule, deleted, null);
+        Check(AwardBios.Load(unhooked.Build(null)).CommandRateHookInfo.State == CommandRateHook.HookState.Ready,
+            "setting can be deleted after removing hook");
+
+        var partial = new TweakSet();
+        var incoming = set.Settings.Single(s => s.Item.Name == "tRC");
+        incoming.Item.CmosIndex = trfc.CmosIndex;
+        partial.Settings.Add(incoming);
+        var targets = partial.TargetOffsets(sys, lang, ApplyMode.Merge);
+        bool Own(SetupItem item) => targets.Contains(item.Offset);
+        Check(partial.Conflicts(setup, Own).Count > 0 && Own(trc) && !Own(trfc), "partial merge reserves tRFC");
+        bool blocked = false;
+        try { partial.ApplyTo(sys, ref lang, rom, ApplyMode.Merge); }
+        catch (InvalidOperationException e) when (e.Message.Contains("tRFC")) { blocked = true; }
+        Check(blocked && sys.SequenceEqual(LateHook.Strip(image.SystemModule.GetData())), "conflicting merge rejected before writing");
+        partial.MoveClashing(setup, Own);
+        partial.ApplyTo(sys, ref lang, rom, ApplyMode.Merge);
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+        var merged = AwardBios.Load(image.Build(null));
+        var slots = AwardSetup.Parse(merged.SystemModule.GetData(), lang).Items;
+        Check(slots.Count(i => i.CmosIndex == trfc.CmosIndex && i.CmosMask == trfc.CmosMask) == 1 &&
+            NftRom.Parse(merged.FindLegacyRomModule().GetData()).Fields.Count(f =>
+                f.CmosIndex == trfc.CmosIndex && f.CmosMask == trfc.CmosMask) == 1, "relocated merge preserves one tRFC owner");
+
+        foreach (var status in new[] { TweaksMenu.ItemStatus.Hidden, TweaksMenu.ItemStatus.ShowOnly })
+        {
+            var edit = AwardBios.Load(baseline);
+            var data = edit.SystemModule.GetData();
+            var language = edit.Modules.Single(m => m.TypeId == 0x4029);
+            var text = language.GetData();
+            TweaksMenu.SetStatus(data, text, trc.Offset, status);
+            TweaksMenu.SetDefaults(data, text, trc.Offset, 31, 2);
+            var hidden = TweaksMenu.ReadItemText(data, text, trc.Offset).Hidden;
+            hidden[3] = true;
+            TweaksMenu.SetOptionsHidden(data, ref text, trc.Offset, hidden);
+            var setting = TweaksMenu.ReadItem(data, text, trc.Offset);
+            setting.Help = "New help";
+            TweaksMenu.WriteItem(data, ref text, trc.Offset, setting);
+            Check(TweaksMenu.GetStatus(data, trc.Offset) == status, "help preserves " + status);
+            setting.Options.RemoveAt(31);
+            TweaksMenu.WriteItem(data, ref text, trc.Offset, setting);
+            edit.ReplaceModule(edit.SystemModule, data, null);
+            edit.ReplaceModule(language, text, null);
+            var saved = AwardBios.Load(edit.Build(null));
+            var result = saved.SystemModule.GetData();
+            Check(TweaksMenu.ReadItemText(result, saved.Modules.Single(m => m.TypeId == 0x4029).GetData(), trc.Offset).Hidden[3],
+                "hidden option survives list rewrite");
+            Check(TweaksMenu.GetStatus(result, trc.Offset) == status &&
+                TweaksMenu.ReadDefaults(result, trc.Offset).SequenceEqual(new int?[] { 0, 2 }),
+                "invalid default reset, valid default and " + status + " preserved on reload");
+        }
+    }
+
+    static void TestLongOptionList(byte[] stock)
+    {
+        var image = AwardBios.Load(stock);
+        var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+        var sys = image.SystemModule.GetData();
+        var lang = lm.GetData();
+        int offset = AwardSetup.Parse(sys, lang).Items.Single(i => i.Name == "External Clock").Offset;
+        var defaults = TweaksMenu.ReadDefaults(sys, offset);
+        TweaksMenu.SetKeyIn(sys, ref lang, offset, true);
+        TweaksMenu.SetKeyIn(sys, ref lang, offset, false);
+        var labels = Enumerable.Range(0, 188).Select(i => i.ToString()).ToArray();
+        Check(TweaksMenu.ReadItemText(sys, lang, offset).Options.SequenceEqual(labels.Select(s => s.PadLeft(3))),
+            "NF7 long list converts back to all 188 numeric values");
+        var flags = new bool[labels.Length];
+        flags[Enumerable.Range(1, 180).First(i => !defaults.Contains(i))] = true;
+        TweaksMenu.SetOptionsHidden(sys, ref lang, offset, flags);
+        int size = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            labels[0] = "Clock " + i.ToString("D2");
+            TweaksMenu.SetItemText(sys, ref lang, offset, null, null, labels);
+            if (i == 0) size = lang.Length;
+        }
+        Check(lang.Length == size, "NF7 long list reuses the full option block");
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.ReplaceModule(lm, lang, null);
+        image = AwardBios.Load(image.Build(null));
+        sys = image.SystemModule.GetData();
+        lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        var text = TweaksMenu.ReadItemText(sys, lang, offset);
+        Check(text.Options.SequenceEqual(labels) && text.Hidden.SequenceEqual(flags) &&
+            TweaksMenu.ReadDefaults(sys, offset).SequenceEqual(defaults),
+            "NF7 long list labels, visibility and defaults survive reopening");
+    }
+
+    static void TestNumberConversion(byte[] stock)
+    {
+        const int offset = 13787; // first Access Mode
+        var image = AwardBios.Load(stock);
+        var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+        var sys = image.SystemModule.GetData();
+        var lang = lm.GetData();
+        var flags = TweaksMenu.ReadItemText(sys, lang, offset).Hidden.ToArray();
+        var defaults = TweaksMenu.ReadDefaults(sys, offset);
+        int hidden = Enumerable.Range(0, flags.Length).First(i => !defaults.Contains(i));
+        flags[hidden] = true;
+        TweaksMenu.SetOptionsHidden(sys, ref lang, offset, flags);
+        var records = (byte[])sys.Clone();
+        var strings = (byte[])lang.Clone();
+        bool rejected = false;
+        try { TweaksMenu.SetKeyIn(sys, ref lang, offset, true); }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("hidden options")) { rejected = true; }
+        Check(rejected && records.SequenceEqual(sys) && strings.SequenceEqual(lang),
+            "NF7 number conversion protects hidden options without mutation");
+
+        const int other = 13987;
+        TweaksMenu.SetKeyIn(sys, ref lang, other, true);
+        TweaksMenu.SetKeyIn(sys, ref lang, other, false);
+        strings = (byte[])lang.Clone();
+        TweaksMenu.SetKeyIn(sys, ref lang, other, true);
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.ReplaceModule(lm, lang, null);
+        image = AwardBios.Load(image.Build(null));
+        sys = image.SystemModule.GetData();
+        lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        Check(TweaksMenu.IsKeyIn(sys, other) && TweaksMenu.ReadItemText(sys, lang, offset).Hidden.SequenceEqual(flags),
+            "NF7 number conversion preserves adjacent visibility after reopening");
+        TweaksMenu.SetKeyIn(sys, ref lang, other, false);
+        for (int i = 0; i < 220; i++)
+        {
+            TweaksMenu.SetKeyIn(sys, ref lang, other, true);
+            TweaksMenu.SetKeyIn(sys, ref lang, other, false);
+        }
+        Check(strings.SequenceEqual(lang) &&
+            TweaksMenu.ReadItemText(sys, lang, other).Options.SequenceEqual(new[] { "0", "1", "2", "3" }),
+            "NF7 number conversion reuses the numeric list across 220 cycles");
+    }
+
+    static void TestSharedOptions(byte[] stock)
+    {
+        var image = AwardBios.Load(stock);
+        var sys = image.SystemModule.GetData();
+        var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+        var lang = lm.GetData();
+        // These six lists share a start. The last still overlaps an earlier list.
+        int[] offsets = { 5159, 5184, 6006, 8248, 1320, 7664 };
+        var before = TweaksMenu.ReadItemText(sys, lang, 4934).Hidden;
+        foreach (int offset in offsets)
+        {
+            var flags = new bool[2];
+            flags[1 - TweaksMenu.ReadDefaults(sys, offset)[0].Value] = true;
+            TweaksMenu.SetOptionsHidden(sys, ref lang, offset, flags);
+        }
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.ReplaceModule(lm, lang, null);
+        image = AwardBios.Load(image.Build(null));
+        sys = image.SystemModule.GetData();
+        lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        Check(TweaksMenu.ReadItemText(sys, lang, 7664).Hidden[0] &&
+            TweaksMenu.ReadItemText(sys, lang, 4934).Hidden.SequenceEqual(before),
+            "NF7 LAN Boot ROM visibility preserves System BIOS Cacheable");
+    }
+
+    static void TestSharedFields(byte[] baseline)
+    {
+        var image = AwardBios.Load(baseline);
+        var sys = image.SystemModule.GetData();
+        var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+        var lang = lm.GetData();
+        var rom = NftRom.Parse(image.FindLegacyRomModule().GetData());
+        var items = AwardSetup.Parse(sys, lang).Items;
+        var src = items.Single(i => i.Name.Trim() == "tRC");
+        var dst = items.Single(i => i.Name.Trim() == "tRFC");
+        var f = rom.FindField(src.CmosIndex, src.CmosMask);
+        var before = rom.Build();
+        bool rejected = false;
+        try { rom.SetField(src.CmosIndex, src.CmosMask, dst.CmosIndex, dst.CmosMask, f.Actions, f.Lut); }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("already has register writes")) { rejected = true; }
+        Check(rejected && before.SequenceEqual(rom.Build()), "NF7 occupied field move leaves both register mappings unchanged");
+
+        var shared = TweaksMenu.ReadItem(sys, lang, src.Offset);
+        shared.Name = "Shared tRC";
+        var add = new TweakSet();
+        add.Settings.Add(new TweakSetting { Item = shared });
+        TweakSet.FromXml(add.ToXml()).ApplyTo(sys, ref lang, rom, ApplyMode.Add);
+        int extra = AwardSetup.Parse(sys, lang).Items.Single(i => i.Name.Trim() == shared.Name).Offset;
+        Check(before.SequenceEqual(rom.Build()), "NF7 adding a shared control preserves existing writes");
+        var moved = NftRom.Parse(before);
+        moved.SetField(src.CmosIndex, src.CmosMask, 0x79, 0x80, f.Actions, f.Lut,
+            otherOwners: AwardSetup.Parse(sys, lang).Items.Where(i => i.Offset != extra));
+        Check(moved.FindField(src.CmosIndex, src.CmosMask) != null && moved.FindField(0x79, 0x80) != null,
+            "NF7 moving a shared field keeps the original owner");
+        TweaksMenu.DeleteItem(sys, extra);
+        rom.RemoveUnusedField(AwardSetup.Parse(sys, lang).Items, src.CmosIndex, src.CmosMask);
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.ReplaceModule(lm, lang, null);
+        image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+        image = AwardBios.Load(image.Build(null));
+        Check(before.SequenceEqual(image.FindLegacyRomModule().GetData()), "NF7 shared writes survive deleting one owner and reopening");
+        sys = image.SystemModule.GetData();
+        TweaksMenu.DeleteItem(sys, src.Offset);
+        rom.RemoveUnusedField(AwardSetup.Parse(sys, lang).Items, src.CmosIndex, src.CmosMask);
+        Check(rom.FindField(src.CmosIndex, src.CmosMask) == null, "NF7 deleting final owner removes writes");
+    }
+
+    static void TestCrossPageImport(byte[] baseline)
+    {
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var image = AwardBios.Load(baseline);
+            var sys = image.SystemModule.GetData();
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var table = image.FindLegacyRomModule().GetData();
+            var rom = NftRom.Parse(table);
+            var src = AwardSetup.Parse(sys, lang).Items.Single(i => i.Name.Trim() == "tRC");
+            var alias = TweaksMenu.ReadItem(sys, lang, src.Offset);
+            alias.Name = "Shared timing";
+            var set = new TweakSet();
+            set.Settings.Add(new TweakSetting { Item = alias });
+            TweaksMenu.SelectedPage = 2;
+            var state = TweaksMenu.Detect(sys, lang);
+            Check(state.StockPageSelected && rom.FindField(src.CmosIndex, src.CmosMask) != null,
+                "NF7 stock page selected with existing timing writes");
+            TweaksMenu.AddSubmenu(sys, ref lang, 1, "Extra");
+            set.ApplyTo(sys, ref lang, rom, ApplyMode.Merge);
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            var items = AwardSetup.Parse(sys, lang).Items;
+            Check(items.Count(i => i.SubPage == 2) == 1 &&
+                TweaksMenu.Detect(sys, lang).CustomPages.Any(c => c.Label == "Extra" && c.Page == state.NextFreePage) &&
+                items.Single(i => i.Name.Trim() == alias.Name).Page == state.NextFreePage,
+                "NF7 new submenu leaves stock target intact after reopening");
+            Check(items.Single(i => i.Name.Trim() == "tRC").Page == src.Page &&
+                table.SequenceEqual(image.FindLegacyRomModule().GetData()),
+                "NF7 cross-page merge preserves original register writes after reopening");
+        }
+    }
+
+    static void TestSubmenuLimits(byte[] baseline)
+    {
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var image = AwardBios.Load(baseline);
+            var sys = image.SystemModule.GetData();
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            int root = TweaksMenu.Detect(sys, lang).Page;
+            TweaksMenu.AddSubmenu(sys, ref lang, 1, "Sibling");
+            int sibling = TweaksMenu.SelectedPage;
+            TweaksMenu.EnsureNotEmpty(sys, ref lang, sibling);
+            var setup = AwardSetup.Parse(sys, lang);
+            int last = setup.Items.Where(i => i.Page == root).Max(i => i.Row);
+            for (int i = last + 1; i <= setup.Format.MaxRow; i++)
+                TweaksMenu.AddLabelLine(sys, ref lang, root, "Line " + i);
+            var before = (byte[])sys.Clone();
+            var labels = (byte[])lang.Clone();
+            foreach (bool move in new[] { false, true })
+            {
+                bool refused = false;
+                try
+                {
+                    if (move) TweaksMenu.UpdateSubmenu(sys, ref lang, root, "Moved");
+                    else TweaksMenu.AddSubmenu(sys, ref lang, root, "Nested");
+                }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("No room to append")) { refused = true; }
+                Check(refused && sys.SequenceEqual(before) && lang.SequenceEqual(labels) && TweaksMenu.SelectedPage == sibling,
+                    "NF7 full host rejects submenu " + (move ? "move" : "addition") + " without mutation");
+            }
+            TweaksMenu.UpdateSubmenu(sys, ref lang, 1, "Menu 000");
+            int length = lang.Length;
+            for (int i = 1; i <= 160; i++)
+                TweaksMenu.UpdateSubmenu(sys, ref lang, 1, "Menu " + i.ToString("D3"));
+            Check(lang.Length == length, "NF7 repeated submenu renames reuse language space");
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            Check(TweaksMenu.Detect(sys, lang).Label == "Menu 160" &&
+                AwardSetup.Parse(sys, lang).Items.Single(i => i.Page == root && i.Row == setup.Format.MaxRow).Name.Trim() == "Line " + setup.Format.MaxRow,
+                "NF7 submenu rename and final host row survive reopening");
+        }
+    }
+
+    static void TestNestedPages(byte[] baseline)
+    {
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var image = AwardBios.Load(baseline);
+            var sys = image.SystemModule.GetData();
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+            int root = TweaksMenu.Detect(sys, lang).Page;
+            TweaksMenu.AddSubmenu(sys, ref lang, root, "Parent");
+            int parent = TweaksMenu.SelectedPage;
+            TweaksMenu.EnsureNotEmpty(sys, ref lang, parent);
+            TweaksMenu.AddSubmenu(sys, ref lang, parent, "Child");
+            int child = TweaksMenu.SelectedPage;
+            TweaksMenu.EnsureNotEmpty(sys, ref lang, child);
+            TweaksMenu.RemovePlaceholder(sys, lang, ext, parent);
+            TweaksMenu.SelectedPage = root;
+            var state = TweaksMenu.Detect(sys, lang);
+            var before = (byte[])sys.Clone();
+            var labels = (byte[])lang.Clone();
+            foreach (int host in new[] { root, parent, child })
+            {
+                bool refused = false;
+                try { TweaksMenu.UpdateSubmenu(sys, ref lang, host, "New name"); }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("descendants")) { refused = true; }
+                Check(refused && state.InvalidHosts.Contains(host) && sys.SequenceEqual(before) && lang.SequenceEqual(labels),
+                    "NF7 nested menu blocks cycle without mutation at page " + host);
+            }
+            Check(!state.InvalidHosts.Contains(state.HostPage), "NF7 nested menu allows original host");
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            var nested = image.Build(null);
+            foreach (bool remove in new[] { true, false })
+            {
+                image = AwardBios.Load(nested);
+                sys = image.SystemModule.GetData();
+                lm = image.Modules.Single(m => m.TypeId == 0x4029);
+                lang = lm.GetData();
+                TweaksMenu.SelectedPage = child;
+                if (remove) TweaksMenu.RemovePage(sys, ref lang, ext, child);
+                else TweaksMenu.UpdateSubmenu(sys, ref lang, root, "Moved child");
+                image.ReplaceModule(image.SystemModule, sys, null);
+                image.ReplaceModule(lm, lang, null);
+                image = AwardBios.Load(image.Build(null));
+                sys = image.SystemModule.GetData();
+                lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+                var pages = TweaksMenu.Detect(sys, lang).CustomPages;
+                var visible = AwardSetup.Parse(sys, lang).Items.Single(i => i.Page == parent && (i.Flags & 8) == 0);
+                Check(pages.Single(p => p.Page == parent).HostPage == root &&
+                    visible.Name.Trim() == TweaksMenu.PlaceholderLabel && TweaksMenu.IsLabelLine(sys, visible.Offset) &&
+                    (remove ? !pages.Any(p => p.Page == child) : pages.Single(p => p.Page == child).HostPage == root),
+                    "NF7 nested menu preserves parent after child " + (remove ? "removal" : "move"));
+            }
+        }
+    }
+
+    static void TestPageRollback(byte[] baseline)
+    {
+        var image = AwardBios.Load(baseline);
+        var sys = image.SystemModule.GetData();
+        var lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            using (var edit = new TweaksMenu.PageSelectionEdit())
+            {
+                TweaksMenu.AddSubmenu(sys, ref lang, 1, "Second");
+                edit.Commit();
+            }
+            int second = TweaksMenu.SelectedPage;
+            Check(TweaksMenu.Detect(sys, lang).Label == "Second", "NF7 successful page creation keeps selection");
+            bool failed = false;
+            try
+            {
+                using (new TweaksMenu.PageSelectionEdit())
+                {
+                    var work = (byte[])sys.Clone();
+                    var text = (byte[])lang.Clone();
+                    TweaksMenu.AddSubmenu(work, ref text, 1, "Third");
+                    TweakSet.FromXml("<invalid/>");
+                }
+            }
+            catch (FormatException) { failed = true; }
+            Check(failed && TweaksMenu.SelectedPage == second && TweaksMenu.Detect(sys, lang).Page == second,
+                "NF7 failed page creation restores the second page");
+        }
+    }
+
+    static void TestCommandRateWrites(byte[] baseline)
+    {
+        var image = AwardBios.Load(baseline);
+        var sys = image.SystemModule.GetData();
+        var lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        var rom = NftRom.Parse(image.FindLegacyRomModule().GetData());
+        var set = TweakSet.FromImage(sys, lang, rom, "Conflict");
+        var cr = set.Settings.Single(s => s.Item.Name == "Command Rate");
+        cr.Early = cr.Relative = true;
+        cr.Writes.Add(new NftAction { PciAddress = 0x80000198, WriteMask = uint.MaxValue, Multiplier = 0x01111100 });
+        TweakSet.FromXml(set.ToXml()).ApplyTo(sys, ref lang, rom, ApplyMode.Merge);
+        void Reject(Action change, byte[] before, string test)
+        {
+            try { change(); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("Command Rate hook and register writes"))
+            {
+                Check(!image.IsModified && image.Build(null).SequenceEqual(before), test);
+                return;
+            }
+            throw new Exception(test);
+        }
+        Reject(() => image.SyncEarlyWrites(rom, sys), baseline, "Command Rate rejects imported early duplicate");
+        Reject(() => image.SetEarlyWrites(rom.EarlyFields), baseline, "Command Rate rejects direct early duplicate");
+        var field = rom.EarlyFields.Single();
+        field.Early = false;
+        Reject(() => image.InsertLegacyRom(rom.Build(), "TABLE.BIN"), baseline, "Command Rate rejects option ROM duplicate");
+        field.Early = true;
+        image.SetCommandRateHook(false);
+        image.SetEarlyWrites(rom.EarlyFields);
+        var earlyOnly = image.Build(null);
+        image = AwardBios.Load(earlyOnly);
+        Reject(() => image.SetCommandRateHook(true, field.CmosIndex, field.CmosMask), earlyOnly,
+            "Command Rate cannot be installed over early writes");
+        image.SetEarlyWrites(Array.Empty<NftField>());
+        image.SetCommandRateHook(true, field.CmosIndex, field.CmosMask);
+        Check(image.Build(null).SequenceEqual(baseline), "Command Rate restored after clearing duplicate");
+    }
+
+    static void TestHiddenPage(byte[] baseline)
+    {
+        var image = AwardBios.Load(baseline);
+        var sys = image.SystemModule.GetData();
+        var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+        var lang = lm.GetData();
+        var ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+        var rom = NftRom.Parse(image.FindLegacyRomModule().GetData());
+        var page = TweaksMenu.Detect(sys, lang).Page;
+        var set = TweakSet.FromImage(sys, lang, rom, "Hidden");
+        foreach (var setting in set.Settings) setting.Status = TweaksMenu.ItemStatus.Hidden;
+        foreach (var mode in new[] { ApplyMode.Replace, ApplyMode.Merge })
+        {
+            TweakSet.FromXml(set.ToXml()).ApplyTo(sys, ref lang, rom, mode);
+            TweaksMenu.RemovePlaceholder(sys, lang, ext, page);
+        }
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.ReplaceModule(lm, lang, null);
+        image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+        image = AwardBios.Load(image.Build(null));
+        sys = image.SystemModule.GetData();
+        lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        var items = AwardSetup.Parse(sys, lang).Items.Where(i => i.Page == page).ToList();
+        Check(items.Count == set.Settings.Count + 1 && items.Single(i => (i.Flags & 8) == 0).Name.Trim() == TweaksMenu.PlaceholderLabel,
+            "Hidden page retains one visible placeholder after replacement and merge");
+        set.Settings[0].Status = TweaksMenu.ItemStatus.Normal;
+        set.ApplyTo(sys, ref lang, rom, ApplyMode.Merge);
+        TweaksMenu.RemovePlaceholder(sys, lang, ext, page);
+        Check(AwardSetup.Parse(sys, lang).Items.Single(i => i.Page == page && (i.Flags & 8) == 0).Name.Trim() == set.Settings[0].Item.Name,
+            "Hidden page placeholder retires when a setting becomes visible");
+        var last = AwardSetup.Parse(sys, lang).Items.Single(i => i.Page == page && (i.Flags & 8) == 0);
+        TweaksMenu.SetStatus(sys, lang, last.Offset, TweaksMenu.ItemStatus.Hidden);
+        TweaksMenu.EnsureEditedPages(sys, ref lang, new[] { page, page });
+        Check(AwardSetup.Parse(sys, lang).Items.Single(i => i.Page == page && (i.Flags & 8) == 0).Name.Trim() == TweaksMenu.PlaceholderLabel,
+            "Hidden page gets one placeholder after manual status edits");
+    }
+
+    static void TestStandaloneHook(byte[] stock, byte[] prepared, byte[] language, SetupItem cr)
+    {
+        stock = WithCpcOff(stock);
+        var image = AwardBios.Load(stock);
+        image.SetCommandRateHook(true);
+        var hooked = image.Build(null);
+        image = AwardBios.Load(hooked);
+        var sys = (byte[])prepared.Clone();
+        var lang = (byte[])language.Clone();
+        var def = TweaksMenu.ReadItem(sys, lang, cr.Offset);
+        def.Name = "Unrelated toggle";
+        def.Options[1] = "Enabled";
+        TweaksMenu.WriteItem(sys, ref lang, cr.Offset, def);
+        void Reject(Action action)
+        {
+            try { action(); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("standalone Command Rate"))
+            {
+                Check(!image.IsModified && image.Build(null).SequenceEqual(hooked),
+                    "NF7 standalone Command Rate rejects a setup owner without mutation");
+                return;
+            }
+            throw new Exception("Standalone bit reassigned");
+        }
+        Reject(() => image.CheckCommandRateOwner(sys));
+        Reject(() => image.ReplaceModule(image.SystemModule, sys, null));
+        Reject(() => image.SystemModule.SetData(sys));
+        var other = (byte[])sys.Clone();
+        def.CmosMask = 0x40;
+        TweaksMenu.WriteItem(other, ref lang, cr.Offset, def);
+        image.ReplaceModule(image.SystemModule, other, null);
+        Check(AwardBios.Load(image.Build(null)).CommandRateHookInfo.State == CommandRateHook.HookState.Applied,
+            "NF7 standalone hook permits unrelated CMOS bits");
+        image.SetCommandRateHook(false);
+        image.ReplaceModule(image.SystemModule, sys, null);
+        Check(AwardBios.Load(image.Build(null)).SystemModule.GetData().SequenceEqual(sys),
+            "NF7 standalone hook removal frees its bit");
+    }
+
+    static void TestRepeatedReplace(byte[] baseline)
+    {
+        var image = AwardBios.Load(baseline);
+        var source = image.SystemModule.GetData();
+        var language = image.Modules.Single(m => m.TypeId == 0x4029);
+        var text = language.GetData();
+        int page = TweaksMenu.Detect(source, text).Page;
+        TweaksMenu.AddLabelLine(source, ref text, page, "Timings", 2);
+        TweaksMenu.AddLabelLine(source, ref text, page, "Drive controls", 4, true);
+        string[] Order(byte[] data, byte[] labels) => AwardSetup.Parse(data, labels).Items
+            .Where(i => i.Page == page).OrderBy(i => i.Row).Select(i => i.Name).ToArray();
+        var expected = Order(source, text);
+        image.ReplaceModule(image.SystemModule, source, null);
+        image.ReplaceModule(language, text, null);
+        image = AwardBios.Load(image.Build(null));
+        var initial = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        var xml = TweakSet.FromImage(image.SystemModule.GetData(), initial,
+            NftRom.Parse(image.FindLegacyRomModule().GetData()), "Repeat").ToXml();
+        for (int pass = 1; pass <= 4; pass++)
+        {
+            var sys = image.SystemModule.GetData();
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var rom = NftRom.Parse(image.FindLegacyRomModule().GetData());
+            TweakSet.FromXml(xml).ApplyTo(sys, ref lang, rom, ApplyMode.Replace);
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+            image = AwardBios.Load(image.Build(null));
+            Check(image.Modules.Single(m => m.TypeId == 0x4029).GetData().SequenceEqual(initial),
+                "NF7 set replacement preserves language bytes " + pass);
+            Check(Order(image.SystemModule.GetData(), initial).SequenceEqual(expected),
+                "NF7 set replacement preserves heading positions " + pass);
+        }
+    }
+
+    static void TestSetMetadata(byte[] hooked)
+    {
+        foreach (var mode in new[] { ApplyMode.Replace, ApplyMode.Merge })
+        {
+            var image = AwardBios.Load(hooked);
+            var sys = image.SystemModule.GetData();
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var rom = NftRom.Parse(image.FindLegacyRomModule().GetData());
+            int offset = AwardSetup.Parse(sys, lang).Items.Single(i => i.Name.Trim() == "tRC").Offset;
+            var status = mode == ApplyMode.Replace ? TweaksMenu.ItemStatus.ShowOnly : TweaksMenu.ItemStatus.Hidden;
+            TweaksMenu.SetStatus(sys, lang, offset, status);
+            TweaksMenu.SetBlankLineAbove(sys, lang, offset, true);
+            TweaksMenu.SetSubItem(sys, ref lang, offset, true);
+            TweaksMenu.SetDefaults(sys, lang, offset, 31, 2);
+            var flags = TweaksMenu.ReadItemText(sys, lang, offset).Hidden;
+            flags[0] = flags[3] = true;
+            TweaksMenu.SetOptionsHidden(sys, ref lang, offset, flags);
+            var set = TweakSet.FromXml(TweakSet.FromImage(sys, lang, rom, "Metadata").ToXml());
+            image = AwardBios.Load(hooked);
+            lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            sys = image.SystemModule.GetData();
+            lang = lm.GetData();
+            Check(!TweaksMenu.IsSubItem(sys, lang, offset), "NF7 set destination starts unmarked");
+            if (mode == ApplyMode.Merge)
+            {
+                var previous = new bool[flags.Count];
+                previous[2] = true;
+                TweaksMenu.SetOptionsHidden(sys, ref lang, offset, previous);
+            }
+            set.ApplyTo(sys, ref lang, rom, mode);
+            image.CheckCommandRateOwner(sys);
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            offset = AwardSetup.Parse(sys, lang).Items.Single(i => i.Name.Trim() == "tRC").Offset;
+            Check(TweaksMenu.ReadDefaults(sys, offset).SequenceEqual(new int?[] { 31, 2 }), "NF7 set defaults " + mode);
+            Check(TweaksMenu.ReadItemText(sys, lang, offset).Hidden.SequenceEqual(flags), "NF7 set hidden options " + mode);
+            Check(TweaksMenu.GetStatus(sys, offset) == status, "NF7 set status " + status + " " + mode);
+            Check(TweaksMenu.GetBlankLineAbove(sys, offset), "NF7 set blank line " + mode);
+            Check(TweaksMenu.IsSubItem(sys, lang, offset), "NF7 set sub-item marker " + mode);
+            var repeated = (byte[])lang.Clone();
+            set.ApplyTo((byte[])sys.Clone(), ref repeated, rom, mode);
+            Check(repeated.SequenceEqual(lang), "NF7 set repeated metadata keeps language bytes " + mode);
+            var cr = AwardSetup.Parse(sys, lang).Items.Single(i => i.Name.Trim() == "Command Rate");
+            var hook = image.CommandRateHookInfo;
+            Check(hook.State == CommandRateHook.HookState.Applied && cr.CmosIndex == hook.CmosIndex &&
+                cr.CmosMask == hook.CmosBit, "NF7 set retains Command Rate owner " + mode);
+        }
+    }
+
+    static void TestLookupTables(byte[] baseline, string sets)
+    {
+        foreach (var path in Directory.GetFiles(sets, "*.nf2tweaks"))
+        {
+            var xml = TweakSet.FromXml(File.ReadAllText(path)).ToXml();
+            Check(TweakSet.FromXml(xml).ToXml() == xml, "Lookup round trip " + Path.GetFileName(path));
+            Check(xml.Contains("<NF2Tweaks ") && TweakSet.FromXml(xml.Replace("NF2Tweaks", "NF7Tweaks")).ToXml() == xml, "Old NF7Tweaks set opens " + Path.GetFileName(path));
+        }
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())).FullName;
+        foreach (var name in new[] { "a.nf7tweaks", "b.nf7tweaks", "b.nf2tweaks", "c.nf2tweaks", "d.txt" }) File.WriteAllText(Path.Combine(folder, name), "");
+        Check(TweakSet.FilesIn(folder).Select(Path.GetFileName).SequenceEqual(new[] { "a.nf7tweaks", "b.nf2tweaks", "c.nf2tweaks" }), "Set list has old files, new name first");
+        Directory.Delete(folder, true);
+        var image = AwardBios.Load(baseline);
+        var expected = new ushort[] { 0x1234, 0, 0xFFFF };
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var sys = image.SystemModule.GetData();
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var rom = NftRom.Parse(image.FindLegacyRomModule().GetData());
+            var page = TweakSet.FromImage(sys, lang, rom, "Lookup test");
+            var list = page.Settings.Single(s => s.Item.Name == "tRC");
+            var numeric = page.Settings.Single(s => s.Item.Name == "tRFC");
+            if (pass == 0)
+            {
+                list.Lut.AddRange(expected);
+                numeric.Item.Options.Clear();
+                numeric.Item.KeyInMax = 7;
+                numeric.Lut.AddRange(expected);
+            }
+            var restored = TweakSet.FromXml(page.ToXml());
+            restored.ApplyTo(sys, ref lang, rom, ApplyMode.Merge);
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+            image = AwardBios.Load(image.Build(null));
+            var saved = TweakSet.FromImage(image.SystemModule.GetData(), image.Modules.Single(m => m.TypeId == 0x4029).GetData(),
+                NftRom.Parse(image.FindLegacyRomModule().GetData()), "Saved");
+            var a = saved.Settings.Single(s => s.Item.Name == "tRC");
+            var b = saved.Settings.Single(s => s.Item.Name == "tRFC");
+            Check(a.Lut.SequenceEqual(expected) && a.Item.Options.Count == 32 && b.Lut.SequenceEqual(expected) &&
+                b.Item.KeyInMax == 7 && b.Item.Options.Count == 0, "NF7 partial and numeric lookup tables after rebuild " + (pass + 1));
+        }
+    }
+
+    static void TestNftWrites(byte[] stock, string path)
+    {
+        var image = AwardBios.Load(stock);
+        var original = image.SystemModule.GetData();
+        var sys = (byte[])original.Clone();
+        UpperCmos.Apply(sys);
+        var bank = UpperCmos.Detect(sys);
+        var table = NftRom.Parse(File.ReadAllBytes(path));
+        var field = table.Fields.First();
+        field.CmosIndex = (byte)bank.First;
+        table.UpperFirst = bank.First;
+        table.UpperCheck = bank.Check;
+        var late = table.Build();
+        void RejectSave(AwardBios modified, string reason)
+        {
+            try { modified.Build(null); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains(reason))
+            {
+                Check(true, "NF7 NFT build rejects direct edits: " + reason);
+                return;
+            }
+            throw new Exception("Saved invalid NFT change: " + reason);
+        }
+        void Reject(Action change, string reason)
+        {
+            var before = image.Build(null);
+            try { change(); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains(reason))
+            {
+                Check(!image.IsModified && image.Build(null).SequenceEqual(before), "NF7 NFT rejected without mutation: " + reason);
+                return;
+            }
+            throw new Exception("Allowed invalid NFT change: " + reason);
+        }
+        Reject(() => image.InsertLegacyRom(late, "NFT.ROM"), "upper CMOS");
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.InsertLegacyRom(late, "NFT.ROM");
+        image = AwardBios.Load(image.Build(null));
+        Reject(() => image.ReplaceModule(image.SystemModule, original, null), "upper CMOS");
+        var direct = AwardBios.Load(image.Build(null));
+        direct.SystemModule.SetData(original);
+        RejectSave(direct, "upper CMOS");
+        var shorter = (byte[])original.Clone();
+        UpperCmos.Apply(shorter, new[] { 0xD0 });
+        Reject(() => image.ReplaceModule(image.SystemModule, shorter, null), "upper CMOS");
+        field.Early = true;
+        Reject(() => image.SetEarlyWrites(table.EarlyFields), "overlap");
+        image.SyncEarlyWrites(table, sys);
+        image.InsertLegacyRom(table.Build(), "NFT.ROM");
+        image = AwardBios.Load(image.Build(null));
+        Reject(() => image.InsertLegacyRom(late, "NFT.ROM"), "overlap");
+        direct = AwardBios.Load(image.Build(null));
+        ((AwardModule)direct.FindLegacyRomModule()).SetData(late);
+        RejectSave(direct, "overlap");
+        var partial = NftRom.Parse(late);
+        partial.Fields.First().CmosMask = 1;
+        Reject(() => image.ReplaceModule(image.FindLegacyRomModule(), partial.Build(), null), "overlap");
+        partial.Fields.First().CmosMask = 0x80;
+        image.InsertLegacyRom(partial.Build(), "NFT.ROM");
+        image = AwardBios.Load(image.Build(null));
+        Check(image.EarlyHookInfo.Fields.Single().CmosIndex == field.CmosIndex &&
+            NftRom.Parse(image.FindLegacyRomModule().GetData()).Fields.First().CmosMask == 0x80,
+            "NF7 NFT disjoint CMOS bits work across stages");
+        field.Early = false;
+        image.SyncEarlyWrites(table, sys);
+        image.InsertLegacyRom(late, "NFT.ROM");
+        image = AwardBios.Load(image.Build(null));
+        Check(image.EarlyHookInfo.State != EarlyHook.HookState.Applied &&
+            image.FindLegacyRomModule().GetData().SequenceEqual(late), "NF7 NFT setting moves back to ROM");
+    }
+
+    sealed class OrderBus : IX86Bus
+    {
+        public readonly byte[] Cmos = new byte[256];
+        public readonly System.Collections.Generic.Dictionary<uint, uint> Pci = new System.Collections.Generic.Dictionary<uint, uint>();
+        byte index;
+        uint address;
+        public uint PortIn(ushort port, int size)
+        {
+            uint v;
+            return port == 0x73 ? Cmos[index] : port == 0xCFC && Pci.TryGetValue(address, out v) ? v : 0u;
+        }
+        public void PortOut(ushort port, int size, uint value)
+        {
+            if (port == 0x72) index = (byte)value;
+            else if (port == 0xCF8) address = value;
+            else if (port == 0xCFC) Pci[address] = value;
+        }
+        public bool HandleInterrupt(X86Cpu cpu, byte vector) { return false; }
+    }
+
+    // Early settings run last: after the BIOS's 200 MHz register table and after the Command Rate hook's timing step
+    static void TestEarlyOrder(byte[] stock)
+    {
+        const uint Drive = 0x80000460u, Timing = 0x80000194u;
+        var image = AwardBios.Load(WithCpcOff(stock));
+        image.SetCommandRateHook(true);
+        var drive = new NftField { CmosIndex = 0x5B, CmosMask = 0x0F, Early = true };
+        drive.Actions.Add(new NftAction { PciAddress = Drive, WriteMask = 0xFFu, Multiplier = 0x11u });
+        var tdoe = new NftField { CmosIndex = 0x5C, CmosMask = 0x0F, Early = true };
+        tdoe.Actions.Add(new NftAction { PciAddress = Timing, WriteMask = 0x70000000u, Multiplier = 0x10000000u });
+        image.SetEarlyWrites(new[] { drive, tdoe });
+        var built = image.Build(null);
+        image = AwardBios.Load(built);
+        var early = image.EarlyHookInfo;
+        var rate = image.CommandRateHookInfo;
+        Check(early.State == EarlyHook.HookState.Applied && early.Sites.Count == 2 && early.Sites.All(s => s.AtEnd) && !early.TooEarly &&
+            rate.State == CommandRateHook.HookState.Applied, "NF7 early writes sit at the end of memory init");
+        foreach (var end in early.Sites)
+        {
+            var first = rate.Sites.Single(s => (s.Offset & ~0xFFFF) == (end.Offset & ~0xFFFF));
+            ushort cs = end.Cs;
+            foreach (bool twoT in new[] { false, true })
+            {
+                var bus = new OrderBus();
+                bus.Pci[0x80000184u] = 0x20000000u;
+                bus.Pci[0x80000198u] = 0x02222200u;
+                bus.Pci[Timing] = 0x20000000u;
+                bus.Cmos[0x5B] = 5;
+                bus.Cmos[0x5C] = 1;
+                if (twoT) bus.Cmos[rate.CmosIndex] |= (byte)rate.CmosBit;
+                UpperCmos.SetChecksum(bus.Cmos, EarlyHook.LowerFirst, EarlyHook.LowerCheck);
+                Action<int, int> run = (from, to) =>
+                {
+                    var cpu = new X86Cpu { Bus = bus, ExitSegment = cs, ExitOffset = to + 0x80000 - (cs << 4) };
+                    cpu.Load(0xE000, 0, built.Skip(0x60000).Take(0x10000).ToArray());
+                    cpu.Load(0xF000, 0, built.Skip(0x70000).Take(0x10000).ToArray());
+                    cpu.S[X86Cpu.CS] = cpu.S[X86Cpu.SS] = cs;
+                    cpu.Ip = (uint)(from + 0x80000 - (cs << 4));
+                    for (int n = 0; n < 200000 && !cpu.Exited; n++) cpu.Step();
+                    if (!cpu.Exited) throw new Exception("Boot code did not leave the hook");
+                };
+                run(first.Offset, first.Next);
+                Check(bus.Pci[Timing] >> 28 == (twoT ? 2u : 1u), "Command Rate step runs first");
+                bus.Pci[Drive] = 0x44AA11AAu;   // what the 200 MHz table writes in between
+                run(end.Offset, end.Offset + 7 + BitConverter.ToInt16(end.Original, 5));
+                Check(bus.Pci[Drive] == 0x44AA1155u && bus.Pci[Timing] >> 28 == 1u,
+                    (twoT ? "2T" : "1T") + " keeps a drive strength and tDOE set in Setup");
+            }
+        }
+        image.SetEarlyWrites(new NftField[0]);
+        image.SetCommandRateHook(false);
+        Check(image.Build(null).SequenceEqual(AwardBios.Load(WithCpcOff(stock)).Build(null)), "NF7 end of memory init hook removes cleanly");
+    }
+
+    static void TestEarlyWrites(byte[] stock, string path)
+    {
+        stock = WithCpcOff(stock);
+        var image = AwardBios.Load(stock);
+        var original = image.SystemModule.GetData();
+        var sys = (byte[])original.Clone();
+        UpperCmos.Apply(sys);
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.SetCommandRateHook(true);
+        var baseline = image.Build(null);
+        var table = NftRom.Parse(File.ReadAllBytes(path));
+        var field = table.Fields.First();
+        field.Early = true;
+        field.CmosIndex = (byte)UpperCmos.Detect(sys).First;
+        var rom = table.Build();
+        image.InsertLegacyRom(rom, "NFT.ROM");
+        image.SetEarlyWrites(table.EarlyFields);
+        var hooked = image.Build(null);
+        image = AwardBios.Load(hooked);
+        void Reject(Action change, string reason)
+        {
+            try { change(); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains(reason))
+            {
+                Check(!image.IsModified && image.Build(null).SequenceEqual(hooked), "NF7 early writes reject " + reason + " change atomically");
+                return;
+            }
+            throw new Exception("Allowed incompatible " + reason + " change");
+        }
+        Reject(() => image.ReplaceModule(image.SystemModule, original, null), "upper CMOS");
+        var shorter = (byte[])original.Clone();
+        UpperCmos.Apply(shorter, new[] { 0xD0 });
+        Reject(() => image.ReplaceModule(image.SystemModule, shorter, null), "upper CMOS");
+        var lan = image.Modules.Single(m => m.Name == "NVPXES.NIC").GetData();
+        Reject(() => image.InsertLegacyRom(lan, "legacy.rom"), "NFT ROM");
+        var bypass = AwardBios.Load(hooked);
+        bypass.SystemModule.SetData(original);
+        try
+        {
+            bypass.Build(null);
+            throw new Exception("Saved early writes with upper CMOS disabled");
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("upper CMOS"))
+        {
+            Check(true, "NF7 build catches incompatible direct system edits");
+        }
+        image.ReplaceModule(image.SystemModule, sys, null);
+        image.InsertLegacyRom(rom, "NFT.ROM");
+        image = AwardBios.Load(image.Build(null));
+        Check(image.EarlyHookInfo.State == EarlyHook.HookState.Applied &&
+            image.EarlyHookInfo.Fields.Single().CmosIndex == field.CmosIndex, "NF7 compatible edits preserve early writes");
+        image.RemoveModule(image.FindLegacyRomModule());
+        var cleaned = image.Build(null);
+        // Reordering applies only to physical ISA ROMs. Materialize the fallback first.
+        var multi = AwardBios.Load(hooked);
+        multi.LateWritesAsOptionRom = true;
+        var physical = multi.Build(null);
+        multi = AwardBios.Load(physical);
+        multi.LateWritesAsOptionRom = true;
+        var second = multi.InstallIsa(multi.FreeIsaSlot, rom, "SECOND.BIN");
+        var proposed = NftRom.Parse(rom);
+        proposed.Fields.First().Early = true;
+        var before = multi.Build(null);
+        try
+        {
+            multi.SyncEarlyWrites(proposed, sys);
+            throw new Exception("Allowed an early conflict with another ISA slot");
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("overlap"))
+        {
+            Check(multi.Build(null).SequenceEqual(before), "early conflict with secondary NFT rejected atomically");
+        }
+        multi.MoveIsa(second, -1);
+        var reordered = AwardBios.Load(multi.Build(null));
+        reordered.RemoveModule(reordered.FindLegacyRomModule());
+        Check(reordered.EarlyHookInfo.State == EarlyHook.HookState.Applied, "first NFT after reordering does not own early hook");
+        multi.MoveIsa(second, 1);
+        multi.RemoveModule(second);
+        Check(multi.EarlyHookInfo.State == EarlyHook.HookState.Applied && multi.Build(null).SequenceEqual(physical),
+            "removing reordered secondary NFT preserves early writes");
+        image = AwardBios.Load(cleaned);
+        Check(image.FindLegacyRomModule() == null && image.EarlyHookInfo.State != EarlyHook.HookState.Applied &&
+            image.CommandRateHookInfo.State == CommandRateHook.HookState.Applied && cleaned.SequenceEqual(baseline),
+            "NF7 NFT removal clears early writes and preserves Command Rate byte-for-byte");
+        image = AwardBios.Load(stock);
+        table = NftRom.Parse(File.ReadAllBytes(path));
+        table.Fields.First().Early = true;
+        image.InsertLegacyRom(table.Build(), "NFT.ROM");
+        image.SetEarlyWrites(table.EarlyFields);
+        image = AwardBios.Load(image.Build(null));
+        var compatible = AwardBios.Load(image.Build(null));
+        compatible.ReplaceModule(compatible.SystemModule, original, null);
+        Check(AwardBios.Load(compatible.Build(null)).EarlyHookInfo.State == EarlyHook.HookState.Applied,
+            "NF7 lower CMOS early writes allow system replacement without upper bank");
+        image.RemoveModule(image.FindLegacyRomModule());
+        // The late hook recompressed the system BIOS once; taking it off restores its contents, not Award's packing
+        Check(SameContent(image.Build(null), stock), "NF7 lower CMOS early writes round trip to stock contents");
+    }
+
+    static void TestOptionRoms(byte[] stock)
+    {
+        var image = AwardBios.Load(stock);
+        var modules = image.Modules.Where(m => m.Kind == ModuleKind.PciRom).ToList();
+        Check(modules.Count == 2, "NF7 LAN and SATA option ROMs");
+        foreach (var m in modules)
+        {
+            var data = m.GetData();
+            var info = OptionRom.Parse(data);
+            Check(info.IsPci && info.DeclaredSize <= data.Length, m.Name + " complete PCI image");
+            void Reject(Action action, string reason = "Truncated")
+            {
+                try { action(); }
+                catch (InvalidOperationException e) when (e.Message.Contains(reason)) { return; }
+                throw new Exception("Expected " + reason + " rejection for " + m.Name);
+            }
+            int pcir = BitConverter.ToUInt16(data, 0x18);
+            foreach (int field in new[] { 0, 0x0A, 0x10, 0x14 })
+            {
+                var invalid = (byte[])data.Clone();
+                invalid[pcir + field] = (byte)(field == 0x14 ? 3 : 0);
+                // Preserve both sums so that the rejection depends on PCI validation.
+                invalid[info.DeclaredSize - 1] = unchecked((byte)(invalid[info.DeclaredSize - 1] +
+                    data[pcir + field] - invalid[pcir + field]));
+                string reason = field == 0x14 ? "code type 03h" : "PCIR";
+                Reject(() => image.ReplaceModule(m, invalid, "bad.rom"), reason);
+                Reject(() => image.AddPciRom(invalid, "bad.rom", info), reason);
+                Reject(() => OptionRom.WithIds(invalid, 1, 2), reason);
+                if (field == 0 && m.Name == "NVPXES.NIC")
+                {
+                    var legacy = AwardBios.Load(stock);
+                    legacy.InsertLegacyRom(invalid, "legacy.rom");
+                    Check(AwardBios.Load(legacy.Build(null)).FindLegacyRomModule().GetData().SequenceEqual(invalid),
+                        "NF7 legacy slot still supports signed ROMs without PCIR");
+                }
+                if (field == 0x14)
+                {
+                    Reject(() => image.InsertLegacyRom(invalid, "bad.rom"), reason);
+                    Reject(() => OptionRom.FixChecksum(invalid), reason);
+                }
+                Check(!image.IsModified && m.GetData().SequenceEqual(data),
+                    m.Name + " rejects invalid PCIR field +" + field.ToString("X2") + " without mutation");
+            }
+            foreach (var size in new[] { 512, info.DeclaredSize - 1 })
+            {
+                var cut = data.Take(size).ToArray();
+                Reject(() => OptionRom.FixChecksum(cut));
+                Reject(() => OptionRom.WithIds(cut, 1, 2));
+                Reject(() => image.ReplaceModule(m, cut, null));
+                Reject(() => image.AddPciRom(cut, "bad.rom", OptionRom.Parse(cut)));
+                Reject(() => image.InsertLegacyRom(cut, "bad.rom"));
+            }
+            var shortHeader = data.Take(512).ToArray();
+            shortHeader[2] = 1;
+            Reject(() => OptionRom.FixChecksum(shortHeader));
+            Check(!image.IsModified && image.Build(null).SequenceEqual(stock), m.Name + " rejected without mutation");
+            bool sata = m.Name == "4250.bin";
+            Check(info.ChecksumOk && info.ChecksumSize == data.Length &&
+                info.DeclaredChecksumOk == !sata && OptionRom.FixChecksum(data).SequenceEqual(data),
+                m.Name + " original checksum scope and byte-identical repair");
+            var damaged = (byte[])data.Clone();
+            damaged[info.ChecksumSize - 1] ^= 1;
+            var repaired = OptionRom.FixChecksum(damaged);
+            Check(!OptionRom.Parse(damaged).ChecksumOk && repaired.SequenceEqual(data),
+                m.Name + " repairs only the checksum byte");
+            if (!sata) continue;
+
+            Check(info.DeclaredSize == 0xA800 && info.PciImageSize == 0xA800 && data.Length == 0xC000 &&
+                (data.Take(info.DeclaredSize).Sum(x => (int)x) & 255) == 0x82 &&
+                (data.Sum(x => (int)x) & 255) == 0, "NF7 SATA declared and full sums");
+            var bound = OptionRom.WithIds(data, 0x10DE, 0x0066);
+            Check(OptionRom.Parse(bound).ChecksumOk && (bound.Sum(x => (int)x) & 255) == 0 &&
+                OptionRom.WithIds(bound, info.VendorId, info.DeviceId).SequenceEqual(data),
+                "SATA rebinding preserves full checksum and reverses exactly");
+            var copy = AwardBios.Load(stock);
+            copy.ReplaceModule(copy.Modules.Single(x => x.Name == m.Name), repaired, null);
+            Check(AwardBios.Load(copy.Build(null)).Modules.Single(x => x.Name == m.Name).GetData().SequenceEqual(data),
+                "NF7 SATA reimport preserves the complete stock module");
+            var unrelated = (byte[])data.Clone();
+            unrelated[6]++;
+            unrelated[unrelated.Length - 1]--;
+            Check(!OptionRom.Parse(unrelated).ChecksumOk &&
+                OptionRom.FixChecksum(unrelated).Skip(info.DeclaredSize).SequenceEqual(unrelated.Skip(info.DeclaredSize)),
+                "a zero full sum alone cannot override declared checksum coverage");
+        }
+    }
+
+    static void TestPlop(byte[] stock, string folder)
+    {
+        var template = PlopRom.ReadTemplate(PlopRom.FindSource(folder));
+        var payload = File.ReadAllBytes(PlopRom.FindPayloads(folder).First());
+        var nf = AwardBios.Load(stock);
+        Func<AwardModule> language = () => nf.Modules.Single(m => m.TypeId == 0x4029);
+        Func<AwardModule> installed = () => nf.Modules.Single(m => m.Kind == ModuleKind.PciRom && PlopRom.IsPlop(m.GetData()));
+        var labels = language().GetData();
+        var usb = PlopRom.Build(template, payload, new PlopRom.RomOptions { VendorId = 0x10DE, DeviceId = 0x0068 });
+        var lan = PlopRom.Build(template, payload, new PlopRom.RomOptions { VendorId = 0x10DE, DeviceId = 0x0066 });
+        var pxe = nf.FindMatchingPciModule(OptionRom.Parse(lan)).GetData();
+        PlopRom.Install(nf, null, null, usb, language(), true, true);
+        nf = AwardBios.Load(nf.Build(null));
+        Check(installed().GetData().SequenceEqual(usb) && language().GetData().SequenceEqual(labels) &&
+            nf.FindMatchingPciModule(OptionRom.Parse(lan)).GetData().SequenceEqual(pxe) &&
+            !PlopRom.IsLanTarget(0x10DE, 0x0068, installed().GetData()), "NF7 USB Plop keeps PXE and LAN labels");
+        PlopRom.Install(nf, installed(), nf.FindMatchingPciModule(OptionRom.Parse(lan)), lan, language(), true, true);
+        nf = AwardBios.Load(nf.Build(null));
+        int width;
+        Check(installed().GetData().SequenceEqual(lan) && PlopRom.FindLanRomItem(language().GetData(), true).Count > 0 &&
+            PlopRom.FindBootLabel(language().GetData(), PlopRom.PlopLabel, out width) >= 0, "NF7 Plop moves onto occupied LAN slot once");
+        PlopRom.Install(nf, installed(), null, usb, language(), true, true);
+        nf = AwardBios.Load(nf.Build(null));
+        Check(installed().GetData().SequenceEqual(usb) && language().GetData().SequenceEqual(labels),
+            "NF7 Plop moves to free USB slot once and restores LAN labels");
+        foreach (bool compressed in new[] { false, true })
+        {
+            var options = new PlopRom.RomOptions { Compress = compressed, VendorId = 0x10DE, DeviceId = 0x0066 };
+            byte[] expected = PlopRom.Build(template, payload, options);
+            var image = AwardBios.Load(stock);
+            byte[] current = payload;
+            for (int k = 0; k < 3; k++)
+            {
+                var rom = PlopRom.Build(template, current, options);
+                var target = image.FindMatchingPciModule(OptionRom.Parse(rom));
+                image.ReplaceModule(target, rom, "plpbt.rom");
+                image = AwardBios.Load(image.Build(null));
+                var saved = image.Modules.Single(m => m.Name == "plpbt.rom").GetData();
+                var read = PlopRom.Inspect(saved, template);
+                Check(saved.SequenceEqual(expected) && OptionRom.Parse(saved).ChecksumOk &&
+                    read.Compressed == compressed && read.Payload.SequenceEqual(payload),
+                    "NF7 Plop rebuild " + (k + 1) + " identical (compressed=" + compressed + ")");
+                current = read.Payload;
+            }
+            options.DeviceId = 0x0068;
+            var rebound = OptionRom.WithIds(expected, options.VendorId, options.DeviceId);
+            Check(rebound.SequenceEqual(PlopRom.Build(template, payload, options)) &&
+                PlopRom.Inspect(rebound, template).Payload.SequenceEqual(payload),
+                "Plop PCI rebind preserves payload and padding (compressed=" + compressed + ")");
+            var damaged = (byte[])expected.Clone();
+            damaged[13] ^= 1;
+            Check(OptionRom.FixChecksum(damaged).SequenceEqual(expected), "Plop repair uses header checksum");
+        }
+        var raw = new PlopRom.RomOptions { Compress = false };
+        var aligned = new byte[0xC000 - template.Header.Length];
+        payload.CopyTo(aligned, 0);
+        aligned[payload.Length] = 1;
+        var exact = PlopRom.Build(template, aligned, raw);
+        Check(exact.Length == 0xC000 && PlopRom.Inspect(exact, template).Payload.SequenceEqual(aligned),
+            "aligned Plop payload without a recognised trailer keeps all bytes");
+    }
+
+    static void TestLiveEdits(byte[] baseline)
+    {
+        foreach (bool inline in new[] { false, true })
+        {
+            var image = AwardBios.Load(baseline);
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var sys = image.SystemModule.GetData();
+            var lang = lm.GetData();
+            var ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+            var rom = NftRom.Parse(image.FindLegacyRomModule().GetData());
+            var setup = AwardSetup.Parse(sys, lang);
+            var item = setup.Items.Single(i => i.Name.Trim() == "tRFC");
+            var neighbour = setup.Items.Single(i => i.Name.Trim() == "tREF");
+            var lines = LiveValues.Suggest(sys, lang, rom).Where(l => l.After == item.Offset || l.After == neighbour.Offset).ToList();
+            Check(lines.Count == 2, "two NF7 live fields");
+            Check(lines.Single(l=>l.After==neighbour.Offset).Placeholder=="????", "four-digit native tREF preview");
+            lines[0].Inline = inline;
+            lines[1].Inline = !inline;
+            var parent = setup.Items.Single(i => i.Name.Trim() == "tRC");
+            var link = new ItemLink { Parent = parent.Offset, Kind = LinkKind.DisableWhenEqual, Value = 0 };
+            link.Children.Add(neighbour.Offset);
+            LiveValues.Apply(sys, ref lang, ext, item.Page, lines, new[] { link });
+            var screen=SetupScreen.Load(sys,lang,ext);
+            var installed=LiveValues.Detect(sys,lang,ext);
+            int index=installed.Lines.FindIndex(l=>l.Label=="Current tREF");
+            Check(index>=0 && screen.CurrentReadings[installed.Records[index]]=="????",
+                "native tREF survives inline and separate preview");
+            var initial = (byte[])sys.Clone();
+            var field = rom.FindField(item.CmosIndex, item.CmosMask);
+            field.Actions[0].PciAddress += 4;
+            field.Actions[0].WriteMask = 0x0000FF00;
+            LiveValues.Synchronize(initial, sys, ref lang, ext, rom);
+            LiveValues.Info SaveAndRead()
+            {
+                image.ReplaceModule(image.SystemModule, sys, null);
+                image.ReplaceModule(lm, lang, null);
+                image.InsertLegacyRom(rom.Build(), "TABLE.BIN");
+                var reload = AwardBios.Load(image.Build(null));
+                return LiveValues.Detect(reload.SystemModule.GetData(), reload.Modules.Single(m => m.TypeId == 0x4029).GetData(), ext);
+            }
+            var edited = SaveAndRead();
+            var display = edited.Lines.Single(l => l.Label == "Current tRFC");
+            Check(display.Inline == inline && display.PciAddress == field.Actions[0].PciAddress &&
+                display.Shift == 8 && display.Mask == 255 && display.Hex, "live address, mask and format updated (inline=" + inline + ")");
+            var before = (byte[])sys.Clone();
+            TweaksMenu.DeleteItem(sys, item.Offset);
+            rom.RemoveField(item.CmosIndex, item.CmosMask);
+            LiveValues.Synchronize(before, sys, ref lang, ext, rom);
+            var left = SaveAndRead();
+            Check(left.Lines.Count == 1 && left.Lines[0].Label == "Current tREF" &&
+                left.Lines[0].After == neighbour.Offset - SetupItem.RecordSize, "deletion keeps neighbouring display (inline=" + inline + ")");
+            Check(left.Links.Single().Parent == parent.Offset &&
+                left.Links.Single().Children.Single() == neighbour.Offset - SetupItem.RecordSize, "link follows relocated child");
+            before = (byte[])sys.Clone();
+            rom.RemoveField(neighbour.CmosIndex, neighbour.CmosMask);
+            LiveValues.Synchronize(before, sys, ref lang, ext, rom);
+            var last = SaveAndRead();
+            Check(last.Lines.Count == 0 && last.Links.Count == 1, "last write removed, unrelated link kept");
+            LiveValues.SetLinks(sys, ref lang, ext, new ItemLink[0]);
+            Check(SaveAndRead().Block < 0, "last link removed, no stale live block");
+        }
+    }
+
+    static void TestCodec()
+    {
+        var random = new Random(17);
+        foreach (int size in new[] { 1, 2, 31, 4096, 65537 })
+        {
+            var data = new byte[size];
+            random.NextBytes(data);
+            byte[] packed = Lh5.Encode(data);
+            Check(Lh5.Decode(packed, size).SequenceEqual(data), "LH5 round trip " + size);
+            foreach (int length in new[] { 0, packed.Length - 1 })
+            {
+                bool rejected = false;
+                try { Lh5.Decode(packed, 0, length, size); }
+                catch (InvalidOperationException) { rejected = true; }
+                Check(rejected, "LH5 refuses truncated slice of length " + length);
+            }
+        }
+        var a = AwardModule.Create("ROMSIP.bin", 0x4012, 0, new byte[512]);
+        var b = AwardModule.Create("romsip.bin", 0x4013, 0, new byte[512]);
+        var exportNames = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ROMSIP.bin" };
+        string pathA = BiosModule.BatchExportPath(a.ExtractionName(), 0, exportNames);
+        string pathB = BiosModule.BatchExportPath(b.ExtractionName(), 1, exportNames);
+        Check(System.IO.Path.GetFileName(pathA) == "ROMSIP.bin" && pathA != "ROMSIP.bin" &&
+            System.IO.Path.GetFileName(pathB) == "romsip.bin" && !String.Equals(pathA, pathB, StringComparison.OrdinalIgnoreCase),
+            "Award bulk exports distinguish case variants and auxiliary files");
+    }
+
+    static void TestAmi()
+    {
+        var b = new byte[0x20000];
+        const int abc = 0xFF02, top = 0xF000, bottom = 0xE000;
+        Encoding.ASCII.GetBytes("AMIBIOSC").CopyTo(b, abc);
+        AmiModule.WriteUInt16(b, abc + 12, (65536 - bottom + 8) / 8);
+        AmiModule.WriteUInt16(b, abc + 20, 0xEF00);
+        foreach (int h in new[] { top, bottom })
+        {
+            AmiModule.WriteUInt32(b, h, h == top ? 0xEE000000u : 0xFFFFFFFFu);
+            b[h + 4] = 16;
+            b[h + 6] = 2;
+            b[h + 7] = 0x80;
+            AmiModule.WriteUInt32(b, h - 8, 16);
+            AmiModule.WriteUInt32(b, h - 4, 0u - AmiBios.DwordSum(b, h - 8, 36));
+        }
+        AmiModule.WriteUInt32(b, abc + 14, 0u - AmiBios.DwordSum(b, bottom - 8, 65536 - bottom + 8));
+        var ami = AmiBios.Load(b);
+        var exportNames = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string first = BiosModule.BatchExportPath(ami.Modules[0].ExtractionName(), 0, exportNames);
+        string second = BiosModule.BatchExportPath(ami.Modules[1].ExtractionName(), 1, exportNames);
+        Check(first == ami.Modules[0].ExtractionName() && first == System.IO.Path.GetFileName(second) &&
+            first != second, "duplicate AMI names");
+        ami.ReplaceModule(ami.Modules[1], new byte[24], null);
+        var result = ami.Build(null);
+        Check(AmiBios.DwordSum(result, top - 8, 36) == 0 && AmiBios.Load(result).AreaChecksumOk,
+            "AMI relinked record and area sums");
+
+        Encoding.ASCII.GetBytes("AMIBOOT ROM").CopyTo(b, 0x10000);
+        const int start = 0x11000;
+        new byte[] { 0xEA, 0x40, 0x10, 0, 0xF0 }.CopyTo(b, start);
+        Encoding.ASCII.GetBytes("NVDAMC/09/08/2003/v3.19").CopyTo(b, start + 5);
+        b[start + 0x40] = 0x90;
+        Bpl.EndMarker.CopyTo(b, start + 0x100);
+        b[start + 0x200] = 1;
+        AmiModule.WriteUInt32(b, 0x1FF50, 0u - AmiBios.DwordSum(b, 65536, 65536));
+        ami = AmiBios.Load(b);
+        var good = ami.ExportBpl();
+        var tiny = good.Take(28).ToArray();
+        foreach (var bad in new[] { tiny, tiny.Concat(Bpl.EndMarker).ToArray(), good.Take(128).ToArray() })
+        {
+            string message;
+            Check(!ami.CheckBpl(bad, out message), "invalid AMI entry or missing marker");
+            bool rejected = false;
+            try { ami.ReplaceBpl(bad); } catch (InvalidOperationException) { rejected = true; }
+            Check(rejected && !ami.IsModified && ami.Build(null).SequenceEqual(b), "AMI rejection preserves image");
+        }
+        good[0x41] = 0x90;
+        ami.ReplaceBpl(good);
+        var saved = AmiBios.Load(ami.Build(null));
+        Check(saved.BootChecksumOk && saved.BplStart == start && saved.ExportBpl().SequenceEqual(good),
+            "AMI BPL relocation and readback");
+    }
+}
+#endif

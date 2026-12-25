@@ -1,0 +1,955 @@
+<Window x:Class="NF2BiosTool.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:NF2BiosTool"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="nForce2 BIOS Studio"
+        Icon="Assets/app.ico"
+        Width="1280" Height="820" MinWidth="900" MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        AllowDrop="True"
+        Drop="Window_Drop"
+        Loaded="Window_Loaded"
+        Closing="Window_Closing">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="28" />
+        </Grid.RowDefinitions>
+
+        <!-- ===== Header (48 px): rail toggle, product, open file, actions. It is also the window's title bar. ===== -->
+        <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderDefaultBrush}" BorderThickness="0,0,0,1">
+            <Grid Margin="10,0,150,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="SidebarToggle" Style="{StaticResource IconButton}" Content="&#xE700;" Margin="0,0,6,0" Visibility="Collapsed"
+                            ToolTip="Collapse or expand the navigation" AutomationProperties.Name="Collapse or expand the navigation"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="SidebarToggle_Click" />
+                    <Image Source="Assets/app.ico" Width="22" Height="22" Margin="2,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="nForce2 BIOS Studio" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,10,0">
+                    <TextBlock x:Name="HeaderSlash" Text="/" Margin="0,0,10,0" VerticalAlignment="Center" Visibility="Collapsed"
+                               Foreground="{DynamicResource BorderStrongBrush}" />
+                    <Button x:Name="FileChip" Style="{StaticResource FileChip}" Visibility="Collapsed" Click="BiosInfoButton_Click"
+                            ToolTip="{Binding Text, ElementName=FilePathText}" AutomationProperties.Name="Open file: edit BIOS info">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="FileChipName" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Medium"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="260" VerticalAlignment="Center" />
+                            <TextBlock x:Name="FileChipMeta" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="OpenButton" Style="{StaticResource HeaderButton}" Tag="&#xE838;" Content="Open BIOS..." Click="OpenButton_Click"
+                            ToolTip="Open a BIOS image (or drop one on the window)" />
+                    <Button x:Name="EmulatorButton" Style="{StaticResource HeaderButton}" Tag="&#xE9D9;" Content="ROM emulator..." Click="EmulatorButton_Click"
+                            ToolTip="Run an option ROM in the emulator" />
+                    <Button x:Name="WelcomeGuideButton" Style="{StaticResource HeaderButton}" Tag="&#xE736;" Content="Guide" Click="Guide_Click"
+                            ToolTip="Open the offline user guide" />
+                    <ToggleButton x:Name="WelcomeLogToggle" Style="{StaticResource HeaderIconToggle}" Content="&#xE756;" Click="PanelToggle_Click"
+                                  IsChecked="{Binding IsChecked, ElementName=LogToggle, Mode=TwoWay}"
+                                  ToolTip="Show or hide the activity log" AutomationProperties.Name="Activity log" />
+                    <ToggleButton x:Name="ThemeToggle" Style="{StaticResource HeaderIconToggle}" Content="&#xE708;" Click="ThemeToggle_Click"
+                                  ToolTip="Switch to the dark theme" AutomationProperties.Name="Switch theme" />
+                    <Button x:Name="SaveButton" Style="{StaticResource HeaderPrimaryButton}" Tag="&#xE74E;" Content="Save" Click="SaveButton_Click"
+                            IsEnabled="False" Visibility="Collapsed" ToolTip="Save changes to the current BIOS file" />
+                    <Button x:Name="SaveAsButton" Style="{StaticResource HeaderButton}" Tag="&#xE792;" Content="Save As..." Click="SaveAsButton_Click"
+                            IsEnabled="False" Visibility="Collapsed" ToolTip="Save the modified image to a new file" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ===== Body: left rail + active view ===== -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumn" Width="228" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left rail -->
+            <Border x:Name="Sidebar" Grid.Column="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderDefaultBrush}"
+                    BorderThickness="0,0,1,0" Visibility="Collapsed" AutomationProperties.Name="Workspace sections">
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="8,8,8,6">
+                        <StackPanel>
+                            <Button x:Name="ReloadButton" Style="{StaticResource NavAction}" Tag="&#xE7A7;" Content="Discard changes"
+                                    Foreground="{DynamicResource DangerTextBrush}" Click="ReloadButton_Click" IsEnabled="False"
+                                    ToolTip="Discard all changes and reload the image as opened" />
+                            <ToggleButton x:Name="LogToggle" Style="{StaticResource NavToggle}" Tag="&#xE756;" Content="Activity log"
+                                          Click="PanelToggle_Click" ToolTip="Show or hide the activity log" />
+                        </StackPanel>
+                    </Border>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="8,10,8,8">
+                            <RadioButton x:Name="NavOverview" Style="{StaticResource NavItem}" Tag="&#xE80F;" Content="Overview" Checked="Nav_Checked" />
+
+                            <TextBlock Style="{StaticResource NavSection}" Text="MEMORY &amp; TUNING" />
+                            <RadioButton x:Name="NavRomsip" Style="{StaticResource NavItem}" Tag="&#xE81E;" Content="ROMSIP tables" Checked="Nav_Checked" />
+                            <RadioButton x:Name="NavBpl" Style="{StaticResource NavItem}" Tag="&#xE950;" Content="BPL memory init" Checked="Nav_Checked" />
+
+                            <TextBlock Style="{StaticResource NavSection}" Text="FIRMWARE STRUCTURE" />
+                            <RadioButton x:Name="NavOptionRoms" Style="{StaticResource NavItem}" Tag="&#xEA86;" Content="Option ROMs" Checked="Nav_Checked" />
+                            <RadioButton x:Name="NavModules" Style="{StaticResource NavItem}" Tag="&#xE7B8;" Content="Modules" Checked="Nav_Checked" />
+
+                            <TextBlock Style="{StaticResource NavSection}" Text="CMOS &amp; SETUP" />
+                            <RadioButton x:Name="NavCmos" Style="{StaticResource NavItem}" Tag="&#xEDA2;" Content="CMOS bit map" Checked="Nav_Checked" />
+                            <RadioButton x:Name="NavSetup" Style="{StaticResource NavItem}" Tag="&#xE9E9;" Content="Setup editor" Checked="Nav_Checked" />
+                            <RadioButton x:Name="NavPatches" Style="{StaticResource NavItem}" Tag="&#xE90F;" Content="BIOS patches" Checked="Nav_Checked" />
+
+                            <Border Height="1" Margin="2,12,2,0" Background="{DynamicResource BorderSubtleBrush}" />
+                            <TextBlock Style="{StaticResource NavSection}" Text="RESOURCES" />
+                            <Button Style="{StaticResource NavAction}" Tag="&#xE736;" Content="Modding guide" Click="Guide_Click"
+                                    ToolTip="Open the offline user guide" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+
+            <!-- Active view + activity log drawer -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" MinHeight="250" />
+                    <RowDefinition x:Name="SplitterRow" Height="0" />
+                    <RowDefinition x:Name="LogRow" Height="0" />
+                </Grid.RowDefinitions>
+
+                <!-- Welcome (no image open) -->
+                <Border x:Name="Landing" Grid.Row="0" Margin="12" Background="{DynamicResource SurfaceBrush}"
+                        BorderThickness="1" BorderBrush="{DynamicResource BorderDefaultBrush}" CornerRadius="{StaticResource CardRadius}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
+                            <Image Source="Assets/app.ico" Width="84" Height="84" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="nForce2 BIOS Studio" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,18,0,8"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="Open an Award 6.00PG or AMIBIOS 8 image to inspect and edit it."
+                                       Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                            <Button Style="{StaticResource PrimaryButton}" Content="Open BIOS..." Click="OpenButton_Click"
+                                    Margin="0,24,0,10" MinWidth="144" MinHeight="38" HorizontalAlignment="Center"/>
+                            <TextBlock Text="or drop a BIOS file anywhere in this window" HorizontalAlignment="Center"
+                                       Style="{StaticResource Hint}" />
+                            <Button Content="Read the modding workflow" Click="Guide_Click" Margin="0,16,0,0" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- Overview -->
+                <ScrollViewer x:Name="OverviewPanel" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="24,20,24,24">
+                        <DockPanel Margin="0,0,0,16">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="BiosInfoButton" Content="Edit BIOS info..." Click="BiosInfoButton_Click" IsEnabled="False" Margin="0,0,8,0"
+                                        ToolTip="POST title and copyright, BIOS message, BIOS ID string, BIOS date, default year" />
+                                <Button Content="ROM emulator..." Click="EmulatorButton_Click" Margin="0" ToolTip="Run an option ROM in the emulator" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock x:Name="OverviewTitle" Style="{StaticResource ViewTitle}" FontSize="20" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="BiosInfoText" Style="{StaticResource Mono}" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0"
+                                           TextTrimming="CharacterEllipsis" Text="-" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Border Background="{DynamicResource WarnBgBrush}" BorderBrush="{DynamicResource WarnBorderBrush}" BorderThickness="1"
+                                CornerRadius="{StaticResource CardRadius}" Padding="14,10" Margin="0,0,0,16"
+                                Visibility="{Binding Visibility, ElementName=WarningsText}">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="14" Margin="0,2,10,0"
+                                           Foreground="{DynamicResource WarnTextBrush}" />
+                                <TextBlock x:Name="WarningsText" Foreground="{DynamicResource WarnTextBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                            </DockPanel>
+                        </Border>
+
+                        <!-- KPI cards -->
+                        <Grid Margin="0,0,0,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Style="{StaticResource StatCard}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Caption}" Text="Architecture" />
+                                    <TextBlock x:Name="OverviewArchText" FontSize="16" FontWeight="SemiBold" Text="-" Margin="0,2,0,4" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="OverviewSizeText" Style="{StaticResource Hint}" Margin="0" Text="-" />
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource StatCard}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Caption}" Text="Modules" />
+                                    <TextBlock Text="{Binding Text, ElementName=ModulesText}" FontSize="16" FontWeight="SemiBold" Margin="0,2,0,4" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Packed and raw parts of the image" />
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource StatCard}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Caption}" Text="Module space free" />
+                                    <TextBlock x:Name="OverviewFreeText" FontFamily="{StaticResource MonoFont}" FontSize="16" FontWeight="SemiBold" Text="-" Margin="0,2,0,4" />
+                                    <TextBlock x:Name="OverviewFreeHint" Style="{StaticResource Hint}" Margin="0" Text="-" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="3" Style="{StaticResource StatCard}" Margin="0">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Caption}" Text="Workspace changes" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,4">
+                                        <TextBlock x:Name="OverviewChangesGlyph" FontFamily="{StaticResource IconFont}" FontSize="14" Margin="0,2,8,0"
+                                                   VerticalAlignment="Center" Text="&#xE73E;" Foreground="{DynamicResource SuccessTextBrush}" />
+                                        <TextBlock x:Name="OverviewChangesText" FontSize="16" FontWeight="SemiBold" Text="Clean" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="OverviewChangesHint" Style="{StaticResource Hint}" Margin="0" Text="Nothing to save" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Image layout -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,20">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <TextBlock x:Name="FilePathText" DockPanel.Dock="Right" Style="{StaticResource Mono}" Foreground="{DynamicResource TextMutedBrush}"
+                                               FontSize="11.5" TextTrimming="CharacterEllipsis" MaxWidth="520" Margin="16,0,0,0"
+                                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Text="" />
+                                    <TextBlock Style="{StaticResource CardTitle}" Text="Image layout" />
+                                </DockPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="24" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource Caption}" Text="Region map" />
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource Value}" x:Name="LayoutText" Text="-" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource Caption}" Text="Modules" />
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource Value}" x:Name="ModulesText" Text="-" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource Caption}" Text="Checksums" />
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource Value}" x:Name="ChecksumText" Text="-"
+                                               FontFamily="{StaticResource MonoFont}" FontSize="12" />
+
+                                    <TextBlock Grid.Row="0" Grid.Column="3" Style="{StaticResource Caption}" Text="Memory init (BPL)" />
+                                    <TextBlock Grid.Row="0" Grid.Column="4" Style="{StaticResource Value}" x:Name="BplText" Text="-" />
+                                    <TextBlock Grid.Row="1" Grid.Column="3" Style="{StaticResource Caption}" Text="ROMSIP location" />
+                                    <TextBlock Grid.Row="1" Grid.Column="4" Style="{StaticResource Value}" x:Name="RomsipText" Text="-" />
+                                    <TextBlock Grid.Row="2" Grid.Column="3" Style="{StaticResource Caption}" Text="Option ROMs" />
+                                    <TextBlock Grid.Row="2" Grid.Column="4" Style="{StaticResource Value}" x:Name="OptionRomText" Text="-" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Workbench tools -->
+                        <TextBlock Style="{StaticResource CardTitle}" Text="Workbench tools" Margin="0,0,0,10" />
+                        <UniformGrid Columns="3" Margin="0,0,-12,0">
+                            <Button Style="{StaticResource ToolTile}" Tag="0" Click="ToolTile_Click" AutomationProperties.Name="ROMSIP tables">
+                                <StackPanel>
+                                    <TextBlock Text="&#xE81E;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,10" />
+                                    <TextBlock Style="{StaticResource CardTitle}" Text="ROMSIP tables" />
+                                    <TextBlock Text="{Binding Text, ElementName=RomsipText}" Style="{StaticResource Mono}" Foreground="{DynamicResource AccentTextBrush}"
+                                               FontSize="11.5" Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Compare northbridge strap tables side by side, edit bytes with undo, apply library sets and profiles." />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource ToolTile}" Tag="1" Click="ToolTile_Click" AutomationProperties.Name="BPL memory init">
+                                <StackPanel>
+                                    <TextBlock Text="&#xE950;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,10" />
+                                    <TextBlock Style="{StaticResource CardTitle}" Text="BPL memory init" />
+                                    <TextBlock Text="{Binding Text, ElementName=BplText}" Style="{StaticResource Mono}" Foreground="{DynamicResource AccentTextBrush}"
+                                               FontSize="11.5" Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Swap the NVIDIA memory init from the library, convert it to CPC off, export it." />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource ToolTile}" Tag="2" Click="ToolTile_Click" AutomationProperties.Name="Option ROMs">
+                                <StackPanel>
+                                    <TextBlock Text="&#xEA86;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,10" />
+                                    <TextBlock Style="{StaticResource CardTitle}" Text="Option ROMs" />
+                                    <TextBlock Text="{Binding Text, ElementName=OptionRomText}" Style="{StaticResource Mono}" Foreground="{DynamicResource AccentTextBrush}"
+                                               FontSize="11.5" Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Insert, order and test legacy ISA ROMs; update RAID, LAN and boot manager PCI ROMs." />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource ToolTile}" Tag="3" Click="ToolTile_Click" AutomationProperties.Name="Modules">
+                                <StackPanel>
+                                    <TextBlock Text="&#xE7B8;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,10" />
+                                    <TextBlock Style="{StaticResource CardTitle}" Text="Modules" />
+                                    <TextBlock Text="{Binding Text, ElementName=ModulesText}" Style="{StaticResource Mono}" Foreground="{DynamicResource AccentTextBrush}"
+                                               FontSize="11.5" Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Inspect packed and raw sizes of every module, extract, replace or add modules." />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource ToolTile}" Tag="4" Click="ToolTile_Click" AutomationProperties.Name="CMOS bit map">
+                                <StackPanel>
+                                    <TextBlock Text="&#xEDA2;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,10" />
+                                    <TextBlock Style="{StaticResource CardTitle}" Text="CMOS bit map" />
+                                    <TextBlock Text="S native · E extension · M shared · R reserved" Style="{StaticResource Mono}" Foreground="{DynamicResource AccentTextBrush}"
+                                               FontSize="11.5" Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0" Text="See which CMOS bits setup items and extensions use before picking room for new settings." />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource ToolTile}" Tag="5" Click="ToolTile_Click" AutomationProperties.Name="Setup editor">
+                                <StackPanel>
+                                    <TextBlock Text="&#xE9E9;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,10" />
+                                    <TextBlock Style="{StaticResource CardTitle}" Text="Setup editor" />
+                                    <TextBlock Text="Pages, items, help texts, extensions" Style="{StaticResource Mono}" Foreground="{DynamicResource AccentTextBrush}"
+                                               FontSize="11.5" Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Navigate the Setup menus, edit labels and help, add pages and settings that program chipset registers." />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource ToolTile}" Tag="6" Click="ToolTile_Click" AutomationProperties.Name="BIOS patches">
+                                <StackPanel>
+                                    <TextBlock Text="&#xE90F;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,10" />
+                                    <TextBlock Style="{StaticResource CardTitle}" Text="BIOS patches" />
+                                    <TextBlock Text="Room, upper CMOS, boot hooks, voltages" Style="{StaticResource Mono}" Foreground="{DynamicResource AccentTextBrush}"
+                                               FontSize="11.5" Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Prepare the BIOS for new settings, Command Rate hook, Plop USB boot, voltage extensions, CPU name." />
+                                </StackPanel>
+                            </Button>
+                        </UniformGrid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Workspaces (one per rail destination) -->
+                <TabControl x:Name="Tabs" Style="{StaticResource WorkspaceTabs}" IsEnabled="False" Visibility="Collapsed">
+
+                    <!-- ROMSIP -->
+                    <TabItem Header="ROMSIP">
+                        <local:FitScrollViewer ContentMinWidth="780" ContentMinHeight="560">
+                        <ContentControl x:Name="RomsipHost" />
+                        </local:FitScrollViewer>
+                    </TabItem>
+
+                    <!-- BPL -->
+                    <TabItem Header="BPL">
+                        <local:FitScrollViewer ContentMinWidth="700" ContentMinHeight="380">
+                        <Grid Margin="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="300" />
+                            </Grid.ColumnDefinitions>
+
+                            <DockPanel Grid.Column="0">
+                                <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="0,8,0,0"
+                                           Text="NVIDIA memory init (BPL) files from the Library\BPL folder. The BPL decides things like 1T/2T and CPC. It is stored raw: after the decompression block on Award, inside the boot block on AMI." />
+                                <Border DockPanel.Dock="Top" Style="{StaticResource CommandBar}">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" x:Name="BplExportButton" Style="{StaticResource GhostButton}" Content="Export current BPL..." Click="BplExportButton_Click" />
+                                        <WrapPanel>
+                                            <Button x:Name="BplConvertButton" ToolTipService.ShowOnDisabled="True" Style="{StaticResource GhostButton}" Content="Convert current BPL to CPC off..." Click="BplConvertButton_Click" IsEnabled="False" />
+                                            <Button x:Name="BplApplyButton" Style="{StaticResource PrimaryButton}" Content="Apply selected BPL" Click="BplApplyButton_Click" IsEnabled="False" />
+                                            <Border Style="{StaticResource BarSeparator}" />
+                                            <Button x:Name="BplBrowseButton" Style="{StaticResource IconButton}" Content="&#xE8B7;" ToolTip="Browse for a BPL file..." Click="BplBrowseButton_Click" />
+                                            <Button x:Name="BplRescanButton" Style="{StaticResource IconButton}" Content="&#xE72C;" ToolTip="Rescan Library\BPL" Click="BplRescanButton_Click" />
+                                        </WrapPanel>
+                                    </DockPanel>
+                                </Border>
+                                <DataGrid x:Name="BplGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                                          HeadersVisibility="Column" SelectionChanged="BplGrid_SelectionChanged">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Apply selected BPL" Click="BplApplyButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference BplApplyButton}}" />
+                                            <Separator />
+                                            <MenuItem Header="Browse for a BPL file..." Click="BplBrowseButton_Click" />
+                                            <MenuItem Header="Rescan library" Click="BplRescanButton_Click" />
+                                            <MenuItem Header="Export current BPL..." Click="BplExportButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference BplExportButton}}" />
+                                        </ContextMenu>
+                                    </DataGrid.ContextMenu>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="File" Binding="{Binding Name}" Width="*" />
+                                        <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="222" />
+                                        <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Size" Binding="{Binding SizeText}" Width="102" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </DockPanel>
+
+                            <StackPanel Grid.Column="2">
+                                <GroupBox Header="Current">
+                                    <StackPanel>
+                                        <TextBlock x:Name="BplCurrentText" Style="{StaticResource Value}" Text="-" />
+                                    </StackPanel>
+                                </GroupBox>
+                                <GroupBox Header="Selected">
+                                    <StackPanel>
+                                        <TextBlock x:Name="BplSelectedText" Style="{StaticResource Value}" Text="-" />
+                                    </StackPanel>
+                                </GroupBox>
+                                <TextBlock Style="{StaticResource Hint}"
+                                           Text="Award: shorter files are padded with zeros and keep the AA 55 marker at the end of the area. AMI: only BPLs taken from AMI images (far jump entry) fit; the entry is relocated. BPLs from other boards may not boot; keep a way to recover (hot-flash or a second chip)." />
+                            </StackPanel>
+                        </Grid>
+                        </local:FitScrollViewer>
+                    </TabItem>
+
+                    <!-- Option ROMs -->
+                    <TabItem Header="Option ROMs">
+                        <local:FitScrollViewer ContentMinWidth="760" ContentMinHeight="520">
+                        <Grid Margin="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <GroupBox Grid.Row="0" x:Name="IsaGroup" Header="Legacy (ISA) option ROM" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <Button x:Name="IsaChooseButton" Content="Choose ROM..." Click="IsaChooseButton_Click" />
+                                        <Button x:Name="IsaApplyButton" Style="{StaticResource PrimaryButton}" Content="Insert / replace" Click="IsaApplyButton_Click" IsEnabled="False" />
+                                        <Button x:Name="IsaEmulateButton" Content="Test in emulator..." Click="IsaEmulateButton_Click" IsEnabled="False" />
+                                        <Border Style="{StaticResource BarSeparator}" />
+                                        <Button x:Name="IsaRemoveButton" Style="{StaticResource DangerOutlineButton}" Content="Remove" Click="IsaRemoveButton_Click" IsEnabled="False" />
+                                        <CheckBox x:Name="LateIsaFallback" Content="Save late writes in ISA ROM" Click="Fallback_Click"
+                                                  ToolTip="Use a table option ROM instead of the final POST hook on save. Early writes stay in the early hook."
+                                                  VerticalAlignment="Center" Margin="10,0,0,6" />
+                                        <CheckBox x:Name="IsaFixChecksum" Content="Fix the ROM checksum if it is wrong" IsChecked="True"
+                                                  VerticalAlignment="Center" Margin="10,0,0,6" />
+                                    </WrapPanel>
+                                    <Border Background="{DynamicResource SubtleBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                            CornerRadius="{StaticResource Radius}" Padding="12,10,12,4">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="90" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource Caption}" Text="In BIOS" Margin="0,7,12,4" />
+                                            <WrapPanel Grid.Row="0" Grid.Column="1" x:Name="IsaOrderPanel">
+                                                <ComboBox x:Name="IsaOrder" MinWidth="320" Margin="0,0,6,6" SelectionChanged="IsaOrderChanged"
+                                                          ToolTip="The ISA ROMs in this BIOS, in the order they run" />
+                                                <Button x:Name="IsaEarlier" Style="{StaticResource IconButton}" Content="&#xE74A;" ToolTip="Run earlier" Click="MoveIsaClick" />
+                                                <Button x:Name="IsaLater" Style="{StaticResource IconButton}" Content="&#xE74B;" ToolTip="Run later" Click="MoveIsaClick" />
+                                                <Button Style="{StaticResource GhostButton}" Content="Check conflicts..." Click="IsaConflictsClick" />
+                                            </WrapPanel>
+                                            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource Value}" x:Name="IsaCurrentText" Text="-" Margin="0,0,0,8" />
+                                            <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource Caption}" Text="New ROM" />
+                                            <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource Value}" x:Name="IsaNewText" Text="-" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock Style="{StaticResource Hint}" x:Name="IsaSlotText" Text="-" Margin="0,6,0,0" />
+                                </StackPanel>
+                            </GroupBox>
+
+                            <GroupBox Grid.Row="1" Header="PCI option ROMs: RAID, LAN, boot manager">
+                                <DockPanel>
+                                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                        <Button x:Name="PciChooseButton" Content="Choose ROM..." Click="PciChooseButton_Click" />
+                                        <Button x:Name="PciApplyButton" Style="{StaticResource PrimaryButton}" Content="Update / add" Click="PciApplyButton_Click" IsEnabled="False" />
+                                        <Button x:Name="PciBindButton" Content="Put on device..." Click="PciBindButton_Click" IsEnabled="False"
+                                                ToolTip="Gives the chosen ROM the vendor/device id of a device on the board, so the BIOS runs it for that device (e.g. Plop boot manager in place of the LAN boot ROM)." />
+                                        <Border Style="{StaticResource BarSeparator}" />
+                                        <Button x:Name="PciRemoveButton" Style="{StaticResource DangerOutlineButton}" Content="Remove selected" Click="PciRemoveButton_Click" IsEnabled="False" />
+                                        <CheckBox x:Name="PciFixChecksum" Content="Fix the ROM checksum if it is wrong" IsChecked="True"
+                                                  VerticalAlignment="Center" Margin="10,0,0,6" />
+                                    </WrapPanel>
+                                    <Border DockPanel.Dock="Top" Background="{DynamicResource SubtleBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                            CornerRadius="{StaticResource Radius}" Padding="12,8,12,4" Margin="0,0,0,8">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Caption}" Text="New ROM" Width="90" Margin="0,0,0,4" />
+                                            <TextBlock Style="{StaticResource Value}" x:Name="PciNewText" Text="-" />
+                                        </StackPanel>
+                                    </Border>
+                                    <DataGrid x:Name="PciGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                                              HeadersVisibility="Column" SelectionChanged="PciGrid_SelectionChanged">
+                                        <DataGrid.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Choose ROM..." Click="PciChooseButton_Click" />
+                                                <MenuItem Header="Update / add" Click="PciApplyButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference PciApplyButton}}" />
+                                                <MenuItem Header="Put on device..." Click="PciBindButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference PciBindButton}}" />
+                                                <Separator />
+                                                <MenuItem Header="Remove selected" Style="{StaticResource DangerMenuItem}" Click="PciRemoveButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference PciRemoveButton}}" />
+                                            </ContextMenu>
+                                        </DataGrid.ContextMenu>
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Module" Binding="{Binding Name}" Width="172" />
+                                            <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="ID" Binding="{Binding TypeIdText}" Width="72" />
+                                            <DataGridTextColumn Header="ROM" Binding="{Binding Info}" Width="*" />
+                                            <DataGridTextColumn Header="State" Binding="{Binding State}" Width="92" />
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </GroupBox>
+                        </Grid>
+                        </local:FitScrollViewer>
+                    </TabItem>
+
+                    <!-- Modules -->
+                    <TabItem Header="Modules">
+                        <local:FitScrollViewer ContentMinWidth="700" ContentMinHeight="320">
+                        <DockPanel Margin="8">
+                            <Border DockPanel.Dock="Top" Style="{StaticResource CommandBar}">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" x:Name="ModuleExtractAllButton" Style="{StaticResource GhostButton}" Content="Extract all..." Click="ModuleExtractAllButton_Click" />
+                                    <WrapPanel>
+                                        <Button x:Name="ModuleAddButton" Content="Add..." Click="ModuleAddButton_Click" />
+                                        <Button x:Name="ModuleReplaceButton" Content="Replace..." Click="ModuleReplaceButton_Click" IsEnabled="False" />
+                                        <Button x:Name="ModuleExtractButton" Content="Extract..." Click="ModuleExtractButton_Click" IsEnabled="False" />
+                                        <Button x:Name="ModuleRawButton" Content="Extract raw..." Click="ModuleRawButton_Click" Visibility="Collapsed"
+                                                ToolTip="Save the original decompressed Award bitmap without Windows BMP conversion"/>
+                                        <Border Style="{StaticResource BarSeparator}" />
+                                        <Button x:Name="ModuleRemoveButton" Style="{StaticResource DangerOutlineButton}" Content="Remove" Click="ModuleRemoveButton_Click" IsEnabled="False" />
+                                    </WrapPanel>
+                                </DockPanel>
+                            </Border>
+                            <DataGrid x:Name="ModuleGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                                      HeadersVisibility="Column" SelectionChanged="ModuleGrid_SelectionChanged"
+                                      MouseDoubleClick="ModuleGrid_MouseDoubleClick">
+                                <DataGrid.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Add..." Click="ModuleAddButton_Click" Visibility="{Binding Visibility, Source={x:Reference ModuleAddButton}}" />
+                                        <MenuItem Header="Replace..." Click="ModuleReplaceButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference ModuleReplaceButton}}" />
+                                        <MenuItem Header="Extract raw..." Click="ModuleRawButton_Click" Visibility="{Binding Visibility, Source={x:Reference ModuleRawButton}}" />
+                                        <MenuItem Header="Extract..." Click="ModuleExtractButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference ModuleExtractButton}}" />
+                                        <MenuItem Header="Extract all..." Click="ModuleExtractAllButton_Click" />
+                                        <Separator />
+                                        <MenuItem Header="Remove" Style="{StaticResource DangerMenuItem}" Click="ModuleRemoveButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference ModuleRemoveButton}}" />
+                                    </ContextMenu>
+                                </DataGrid.ContextMenu>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="42" />
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="162" />
+                                    <DataGridTextColumn Header="Type" Binding="{Binding TypeName}" Width="202" />
+                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="ID" Binding="{Binding TypeIdText}" Width="67" />
+                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Packed" Binding="{Binding Packed}" Width="82" />
+                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Size" Binding="{Binding Size}" Width="82" />
+                                    <DataGridTextColumn Header="Contents" Binding="{Binding Info}" Width="*" />
+                                    <DataGridTextColumn Header="State" Binding="{Binding State}" Width="87" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                        </local:FitScrollViewer>
+                    </TabItem>
+                    <!-- CMOS map -->
+                    <TabItem Header="CMOS map">
+                        <local:FitScrollViewer ContentMinWidth="760" ContentMinHeight="460">
+                        <DockPanel Margin="8">
+                            <Border DockPanel.Dock="Top" Style="{StaticResource CommandBar}">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" x:Name="CmosExportButton" Style="{StaticResource GhostButton}" Content="Export map..." Click="CmosExportButton_Click" IsEnabled="False" />
+                                    <WrapPanel>
+                                        <Button x:Name="SetupEditButton" Content="Edit label / help..." Click="SetupEditButton_Click" IsEnabled="False"
+                                                ToolTip="Change the label, help and option texts of the selected setup item (any page, stock items too)" />
+                                        <Button x:Name="SetupMoveButton" Content="Move / hide..." Click="SetupMoveButton_Click" IsEnabled="False"
+                                                ToolTip="Move the selected setup item to another page, or hide it (the record, its value and code links stay)" />
+                                        <Button x:Name="SetupOptionsButton" Content="Options shown..." Click="SetupOptionsButton_Click" IsEnabled="False"
+                                                ToolTip="Show or hide option values of the selected item (like the x23/x24 multipliers stock D27 hides)" />
+                                        <Button x:Name="SetupDefaultsButton" Content="Defaults..." Click="SetupDefaultsButton_Click" IsEnabled="False"
+                                                ToolTip="Change the fail-safe and optimized defaults of the selected setup item" />
+                                        <Button x:Name="SetupRemoveButton" Style="{StaticResource DangerOutlineButton}" Content="Remove..." Click="SetupRemoveButton_Click" IsEnabled="False"
+                                                ToolTip="Remove the selected item for good where that is safe (items added to the relocated range, like mod items); otherwise offers to hide it" />
+                                        <Border Style="{StaticResource BarSeparator}" />
+                                        <Button x:Name="SetupScreenButton" Content="Setup screen..." Click="SetupScreenButton_Click" IsEnabled="False"
+                                                ToolTip="Opens a window that shows the BIOS setup screens built from the item records, with every menu and page" />
+                                    </WrapPanel>
+                                </DockPanel>
+                            </Border>
+                            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,2">
+                                <CheckBox x:Name="CmosFreeOnly" Content="Only bytes with free bits" VerticalAlignment="Center" Margin="0,0,12,6"
+                                          Checked="CmosFilter_Changed" Unchecked="CmosFilter_Changed" />
+                                <CheckBox x:Name="CmosAllItems" Content="List all setup items" VerticalAlignment="Center" Margin="0,0,16,6"
+                                          Checked="CmosFilter_Changed" Unchecked="CmosFilter_Changed" />
+                                <Border Background="{DynamicResource BitFreeBgBrush}" BorderBrush="{DynamicResource BitFreeBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitFreeBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                <TextBlock Text="free" VerticalAlignment="Center" Margin="0,0,12,6" />
+                                <Border Background="{DynamicResource BitNativeBgBrush}" BorderBrush="{DynamicResource BitNativeBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="S" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitNativeTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                <TextBlock Text="native Award item" VerticalAlignment="Center" Margin="0,0,12,6" />
+                                <Border Background="{DynamicResource BitExtBgBrush}" BorderBrush="{DynamicResource BitExtBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="E" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitExtTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                <TextBlock Text="extension setting" VerticalAlignment="Center" Margin="0,0,12,6" />
+                                <Border Background="{DynamicResource BitSharedBgBrush}" BorderBrush="{DynamicResource BitSharedBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="M" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitSharedTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                <TextBlock Text="shared by items" VerticalAlignment="Center" Margin="0,0,12,6" />
+                                <Border Background="{DynamicResource BitReservedBgBrush}" BorderBrush="{DynamicResource BitReservedBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="R" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitReservedTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                <TextBlock Text="reserved" VerticalAlignment="Center" Margin="0,0,10,6" />
+                            </WrapPanel>
+                            <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}"
+                                       Text="CMOS bits used by native Award items and applied extension settings. Edit EXT rows in the Setup editor. Free means no setup item and no known BIOS location uses the bit; bits that BIOS code uses on its own are not detected, so check a bit before using it in an option ROM." />
+                            <TextBlock DockPanel.Dock="Top" x:Name="CmosSummaryText" Style="{StaticResource Value}" Margin="0,0,0,6" Text="-" />
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" MinHeight="80" />
+                                    <RowDefinition Height="5" />
+                                    <RowDefinition Height="150" MinHeight="50" />
+                                </Grid.RowDefinitions>
+                                <DataGrid Grid.Row="0" x:Name="CmosGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                                          HeadersVisibility="Column" CanUserSortColumns="False" CanUserReorderColumns="False"
+                                          SelectionChanged="CmosGrid_SelectionChanged">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="CMOS" Binding="{Binding IndexText}" Width="62" FontFamily="{StaticResource MonoFont}" />
+                                        <!-- bit 7..0 columns are added in code -->
+                                        <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Used" Binding="{Binding UsedText}" Width="57" FontFamily="{StaticResource MonoFont}" />
+                                        <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Free" Binding="{Binding FreeText}" Width="57" FontFamily="{StaticResource MonoFont}" />
+                                        <DataGridTextColumn Header="Setup items [mask, page] / notes" Binding="{Binding Description}" Width="*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                              Background="Transparent" ResizeDirection="Rows" />
+                                <DataGrid Grid.Row="2" x:Name="SetupItemGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                                          SelectionChanged="SetupItemGrid_SelectionChanged" MouseDoubleClick="SetupItemGrid_MouseDoubleClick"
+                                          HeadersVisibility="Column">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Edit label / help..." Click="SetupEditButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference SetupEditButton}}" />
+                                            <MenuItem Header="Move / hide..." Click="SetupMoveButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference SetupMoveButton}}" />
+                                            <MenuItem Header="Options shown..." Click="SetupOptionsButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference SetupOptionsButton}}" />
+                                            <MenuItem Header="Defaults..." Click="SetupDefaultsButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference SetupDefaultsButton}}" />
+                                            <MenuItem Header="Show in setup screen" Click="SetupScreenButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference SetupScreenButton}}" />
+                                            <Separator />
+                                            <MenuItem Header="Remove..." Style="{StaticResource DangerMenuItem}" Click="SetupRemoveButton_Click" IsEnabled="{Binding IsEnabled, Source={x:Reference SetupRemoveButton}}" />
+                                        </ContextMenu>
+                                    </DataGrid.ContextMenu>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="F000" Binding="{Binding OffsetText}" Width="62" FontFamily="{StaticResource MonoFont}" />
+                                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" />
+                                        <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="CMOS / mask" Binding="{Binding CmosText}" Width="122" FontFamily="{StaticResource MonoFont}" />
+                                        <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Min-max" Binding="{Binding RangeText}" Width="92" />
+                                        <DataGridTextColumn Header="Page" Binding="{Binding PageText}" Width="82" />
+                                        <DataGridTextColumn Header="First option" Binding="{Binding FirstOption}" Width="152" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </DockPanel>
+                        </local:FitScrollViewer>
+                    </TabItem>
+                    <!-- Setup editor: every setup item, built in code (SetupEditorView) -->
+                    <TabItem Header="Setup editor">
+                        <local:FitScrollViewer ContentMinWidth="780" ContentMinHeight="460">
+                        <ContentControl x:Name="SetupEditorHost" Margin="8" />
+                        </local:FitScrollViewer>
+                    </TabItem>
+                    <!-- Setup Tweaks: setup items and what they program at POST -->
+                    <TabItem Header="BIOS patches">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                        <DockPanel Margin="8">
+                            <!-- the patches everything else builds on: highlighted, always first -->
+                            <Border DockPanel.Dock="Top" Margin="0,0,0,8" Padding="16,14,16,16" CornerRadius="{StaticResource CardRadius}" BorderThickness="1"
+                                    Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource CardTitle}" FontSize="15" Text="Start here: prepare the BIOS" />
+                                    <TextBlock Style="{StaticResource Hint}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,10"
+                                               Text="These two make space for new settings. Pages and settings are then added on the Setup editor tab." />
+                                    <local:CardGrid MaxColumns="2" MinCardWidth="330">
+                                        <local:PatchCard x:Name="RoomCard" Header="Make room" StateMaxHeight="Infinity"
+                                            Summary="Frees space in the setup menus for new settings, label lines and pages."
+                                            Details="Moves the main menu's item range to free F000 space, leaving room for new records (settings, label lines, pages, current values). Adds no page.">
+                                            <StackPanel Margin="0,0,0,-6">
+                                                <WrapPanel>
+                                                    <Button x:Name="TweaksRoomButton" Content="Make room..." Click="TweaksRoomButton_Click" IsEnabled="False" Style="{StaticResource PrimaryButton}" />
+                                                </WrapPanel>
+                                            </StackPanel>
+                                        </local:PatchCard>
+                                        <local:PatchCard x:Name="UpperCmosCard" Header="Upper CMOS" StateMaxHeight="Infinity"
+                                            Summary="Adds storage for more settings than the free CMOS bits can hold."
+                                            Details="Opens the upper CMOS bank (90h and up, ports 72h/73h) for settings: setup loads, saves and checksums it. More room than the free bits of 40h-79h.&#10;&#10;After flashing, enter setup and save once so the new checksum is written.">
+                                            <StackPanel Margin="0,0,0,-6">
+                                                <WrapPanel>
+                                                    <Button x:Name="TweaksUpperButton" Content="Enable upper CMOS..." Click="TweaksUpperButton_Click" IsEnabled="False" Style="{StaticResource PrimaryButton}" />
+                                                </WrapPanel>
+                                            </StackPanel>
+                                        </local:PatchCard>
+                                    </local:CardGrid>
+                                </StackPanel>
+                            </Border>
+                            <!-- first-page creation moved to the Setup editor (Add page runs this Prepare); kept hidden for the code that drives it -->
+                            <WrapPanel DockPanel.Dock="Top" Visibility="Collapsed">
+                            <TextBlock Text="Entry on" VerticalAlignment="Center" Margin="6,0,4,6" />
+                            <ComboBox x:Name="TweaksHostBox" Width="210" Margin="0,0,10,6" IsEnabled="False"
+                                      ToolTip="The setup menu (or another custom page) that gets the '[Press Enter]' entry opening the page" />
+                            <TextBlock Text="Label" VerticalAlignment="Center" Margin="0,0,4,6" />
+                            <TextBox x:Name="TweaksLabelBox" Width="160" Margin="0,0,10,6" MaxLength="30" IsEnabled="False"
+                                     ToolTip="Text of the submenu entry; also the title of the page" />
+                            <TextBlock Text="Settings" VerticalAlignment="Center" Margin="0,0,4,6" />
+                            <ComboBox x:Name="TweaksSetBox" Width="230" Margin="0,0,10,6" IsEnabled="False"
+                                      ToolTip="Setting set (Library\Tweaks) to put on the first page; (none) starts it with a DUMMY label line" />
+                            <Button x:Name="TweaksPrepareButton" Content="Prepare BIOS..." Click="TweaksPrepareButton_Click" IsEnabled="False"
+                                    ToolTip="All in one: makes room (if not done yet), adds the first page's entry on the chosen menu and puts the chosen settings on it. Once prepared: applies a new entry menu or label to the selected page." />
+                            </WrapPanel>
+                            <!-- page handling moved to the Setup editor tab; kept for the code that still drives it -->
+                            <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Visibility="Collapsed">
+                                <TextBlock Text="Page" VerticalAlignment="Center" Margin="0,0,4,6" />
+                                <ComboBox x:Name="TweaksPageBox" Width="260" Margin="0,0,10,6" IsEnabled="False" SelectionChanged="TweaksPageBox_SelectionChanged"
+                                          ToolTip="The custom page edited below. Each custom page has its own settings; one option ROM programs them all." />
+                                <Button x:Name="TweaksAddPageButton" Content="Add page..." Click="TweaksAddPageButton_Click" IsEnabled="False"
+                                        ToolTip="Adds another custom page with its own '[Press Enter]' entry on any menu or custom page, empty (DUMMY label line) or with a set" />
+                                <Button x:Name="TweaksRemovePageButton" Content="Remove page..." Click="TweaksRemovePageButton_Click" IsEnabled="False"
+                                        ToolTip="Removes the selected custom page: its settings, their register writes, its label lines and its entry" />
+                                <Button x:Name="TweaksScreenButton" Content="Setup screen..." Click="SetupScreenButton_Click" IsEnabled="False"
+                                        ToolTip="Shows the BIOS setup screens as the BIOS draws them, including the custom pages; add label lines, reorder, move items there" />
+                            </WrapPanel>
+
+                            <local:CardGrid DockPanel.Dock="Top">
+                                <StackPanel local:CardGrid.FullRow="True" Margin="2,8,0,2">
+                                    <TextBlock Style="{StaticResource CardTitle}" FontSize="15" Text="General patches" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,8" Text="Not tied to one board. Each card shows whether the open BIOS supports it." />
+                                </StackPanel>
+                                <local:PatchCard x:Name="CrCard" Header="Command Rate hook"
+                                    Summary="Makes Command Rate selectable in setup. Experimental."
+                                    Details="Choose CPC on for fixed 1T or CPC off for fixed 2T on the BPL tab. To make Command Rate selectable, use CPC off and apply this hook manually. Memory initializes at 2T, then Auto switches to 1T and 2T leaves it unchanged. A greyed-out setting uses Auto and retains its saved choice. Removing the hook keeps the selected BPL. Remove conflicting register writes first.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <DockPanel Margin="0,0,6,0">
+                                            <TextBlock Text="2T when set:" VerticalAlignment="Center" Margin="0,0,6,6" />
+                                            <ComboBox x:Name="TweaksCrItemBox" Margin="0,0,0,6" IsEnabled="False"
+                                                      ToolTip="A setting on the custom page with a one-bit CMOS slot (option 0 = Auto/1T, option 1 = 2T)" />
+                                        </DockPanel>
+                                        <WrapPanel>
+                                            <Button x:Name="TweaksCrApplyButton" Content="Apply hook..." Click="TweaksCrApplyButton_Click" IsEnabled="False" />
+                                            <Button x:Name="TweaksCrRemoveButton" Content="Remove hook" Click="TweaksCrRemoveButton_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                                <local:PatchCard x:Name="MultiplierCard" Header="CPU multiplier change"
+                                    Summary="Lets the nForce2 tweaker change the multiplier from Windows, optionally also Setup."
+                                    Details="Adds a BIOS command (SMI) that changes the CPU multiplier while the system runs, without a Windows driver of its own. The nForce2 tweaker finds and uses it. Once Windows runs, at the latest when the tweaker starts, it lifts the CPU's own maximum multiplier and opens the multiplier registers of locked CPUs, so nothing stops a value that is too high for the CPU. A small microcode update makes locked CPUs report multiplier control like mobile ones, so programs such as CPU-Z can read the current multiplier; that part works on an Abit AN7. A multiplier-locked Sempron went from 9x to 10x this way; other locked CPUs are untested and could hang. Windows doesn't switch by itself, because the ACPI tables stay as they are. Works on Award nForce2 BIOSes with room for it; only tested on the Abit AN7 so far. 'Add and set from Setup' is a second variant: the BIOS switches to the multiplier chosen in Setup during startup, before Windows, also on a locked CPU. It uses the BIOS's own multiplier setting on Abit AN7 and NF7, ASUS, DFI, EPoX and MSI boards. A BIOS without a known one gets 'CPU Multiplier' (Auto, 5x to 24x). If a start hangs right after the switch, the next one skips it. That part was tested on an AN7 and only simulated on other boards.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,10">Credits: StaAVK (Stallman) found out how to do this first and fixed the main problem, the synchronization. <Hyperlink NavigateUri="https://github.com/StaAVK/nf2-fidchg" RequestNavigate="Link_RequestNavigate" Foreground="{DynamicResource AccentTextBrush}" ToolTip="https://github.com/StaAVK/nf2-fidchg">nf2-fidchg on GitHub</Hyperlink></TextBlock>
+                                        <WrapPanel>
+                                            <Button x:Name="MultiplierButton" Content="Add multiplier patch" Click="MultiplierButton_Click" IsEnabled="False" />
+                                            <Button x:Name="MultiplierSetupButton" Content="Add and set from Setup" Click="MultiplierSetupButton_Click" IsEnabled="False"
+                                                    ToolTip="The same patch, and the BIOS switches to the multiplier chosen in Setup during startup, also on a locked CPU." />
+                                            <Button x:Name="MultiplierRemoveButton" Content="Remove patch" Click="MultiplierRemoveButton_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                                <local:PatchCard x:Name="ClkCtlCard" Header="CPU clock control"
+                                    Summary="Edits the CLK_CTL values POST sets for each CPU. Experimental."
+                                    Details="The per-CPU values the BIOS writes to MSR C001001Bh at POST. AMD asks for 6007_9263h before an on-the-fly multiplier change; stock PowerNow values have bit 15 clear (mobile Barton 2007_1263h). Edit the table, with presets for bit 15 and the AMD value. Experimental, in place in the system BIOS.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <WrapPanel>
+                                            <Button x:Name="ClkCtlButton" Content="Edit CLK__CTL table..." Click="ClkCtlButton_Click" IsEnabled="False" />
+                                            <Button x:Name="ClkCtlRestoreButton" Content="Restore stock" Click="ClkCtlRestoreButton_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                                <local:PatchCard x:Name="CpuNameCard" Header="CPU name"
+                                    Summary="The name POST and setup show for a CPU the BIOS does not know."
+                                    Details="Unknown CPU name: what POST and setup show for a CPU the BIOS has no name for (stock 'Unknown CPU Type'), e.g. 'AMD Athlon XP-M' for mobile Bartons. 16 characters, in place in the system BIOS.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <DockPanel Margin="0,0,0,0">
+                                            <Button x:Name="CpuNameButton" DockPanel.Dock="Right" Content="Apply" Click="CpuNameButton_Click" IsEnabled="False" Margin="6,0,0,6" />
+                                            <TextBox x:Name="CpuNameBox" MaxLength="16" IsEnabled="False" Margin="0,0,0,6" />
+                                        </DockPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                                <local:PatchCard x:Name="PlopCard" Header="Plop USB boot"
+                                    Summary="Adds the Plop Boot Manager, for a BIOS without native USB boot."
+                                    Details="Plop adds USB boot support to BIOSes without native USB boot. The tool builds an option ROM from Library\Plop. Replacing the LAN PXE ROM lets you boot Plop by enabling the LAN controller and its boot ROM, then selecting LAN in the boot order. You can rename the LAN entries when present.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <WrapPanel>
+                                            <Button x:Name="PlopButton" Content="Add Plop..." Click="PlopButton_Click" IsEnabled="False" />
+                                            <Button x:Name="PlopLabelButton" Content="Labels: LAN -&gt; Plop" Click="PlopLabelButton_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                                <local:PatchCard x:Name="SettingsRomCard" Header="Settings option ROM"
+                                    Summary="The ROM that programs your custom settings at boot."
+                                    Details="Settings with register writes need code that programs the chipset at boot. The tool keeps it in the image and updates it when you edit settings on the Setup editor tab. Here you can save a copy to a file or test it in the emulator.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <WrapPanel>
+                                            <Button x:Name="TweaksSaveRomButton" Content="Save ROM..." Click="TweaksSaveRomButton_Click" IsEnabled="False" />
+                                            <Button x:Name="TweaksEmulateButton" Content="Test in emulator..." Click="TweaksEmulateButton_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                                <StackPanel local:CardGrid.FullRow="True" Margin="2,8,0,2">
+                                    <TextBlock Style="{StaticResource CardTitle}" FontSize="15" Text="Board-specific patches" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,8" Text="Made for the code of certain boards. They only turn on when the open BIOS matches." />
+                                </StackPanel>
+                                <local:PatchCard x:Name="VoltChipsetCard" Header="Chipset voltage"
+                                    Summary="Abit NF7 v2.0 and AN7: eight steps instead of four."
+                                    Details="Extends chipset voltage from four to eight steps on supported layouts only. Requires a matching setup item at CMOS 55h bits 5-3 and a recognized awardext.rom voltage routine. The board's voltage controller determines the available range.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <WrapPanel>
+                                            <Button x:Name="VoltChipsetButton" Content="Extend chipset voltage..." Click="VoltChipsetButton_Click" IsEnabled="False" />
+                                            <Button x:Name="VoltChipsetRestoreButton" Content="Restore stock" Click="VoltChipsetRestoreButton_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                                <local:PatchCard x:Name="VoltDdrCard" Header="DDR voltage"
+                                    Summary="Abit NF7: seven steps instead of four."
+                                    Details="Extends DDR voltage from four to seven steps on supported layouts only. Requires a matching setup item at CMOS 55h bits 2-0 and a recognized awardext.rom routine. The actual voltages depend on the board's circuitry.&#10;&#10;The three added steps are predicted, not measured. Measure VDIMM before running memory on them.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <WrapPanel>
+                                            <Button x:Name="VoltDdrButton" Content="Extend DDR voltage..." Click="VoltDdrButton_Click" IsEnabled="False" />
+                                            <Button x:Name="VoltDdrRestoreButton" Content="Restore stock" Click="VoltDdrRestoreButton_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                                <local:PatchCard x:Name="VoltAsusVcoreCard" Header="CPU Vcore range"
+                                    Summary="ASUS A7N8X series: shows all 31 Vcore steps for any CPU."
+                                    Details="ASUS A7N8X series CPU Vcore: setup hides the steps below the CPU's own VID and those more than 250 mV above it. The patch shows all 31 steps (1.100v-1.850v) for any CPU (2 bytes of awardext.rom, module sum kept). 1.850v is the top of the regulator's VID table, so it can't go higher from the BIOS.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <WrapPanel>
+                                            <Button x:Name="VoltAsusVcoreButton" Content="Unlock CPU Vcore range" Click="VoltAsusVcoreButton_Click" IsEnabled="False" />
+                                            <Button x:Name="VoltAsusVcoreRestoreButton" Content="Restore stock" Click="VoltAsusVcoreRestoreButton_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                                <local:PatchCard x:Name="PostFrequencyCard" Header="POST memory frequency"
+                                    Summary="ASUS-style POST: corrects the frequency shown from 256 MHz FSB."
+                                    Details="Corrects the memory frequency displayed at POST when the FSB reaches 256 MHz. Assumes a 64–319 MHz FSB. Clock settings stay unchanged.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <WrapPanel>
+                                            <Button x:Name="PostFrequencyButton" Content="Apply fix..." Click="PostFrequency_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
+                            </local:CardGrid>
+
+                            <TextBlock DockPanel.Dock="Top" x:Name="TweaksMessagesText" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" Margin="2,12,0,0" Visibility="Collapsed" />
+                            <!-- the old settings list and form: replaced by the Setup editor tab, kept hidden for the code that fills it -->
+                            <Grid x:Name="TweaksEditor" IsEnabled="False" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="360" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <DockPanel Grid.Column="0">
+                                    <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                                        <TextBlock Style="{StaticResource Caption}" Text="Settings" />
+                                        <WrapPanel Orientation="Horizontal">
+                                            <Button x:Name="TweaksNewButton" Content="New setting" Click="TweaksNewButton_Click" />
+                                            <Button x:Name="TweaksDeleteButton" Content="Delete" MinWidth="60" Click="TweaksDeleteButton_Click" />
+                                            <Button x:Name="TweaksUpButton" Content="Up" MinWidth="40" Click="TweaksUpButton_Click" />
+                                            <Button x:Name="TweaksDownButton" Content="Down" MinWidth="40" Click="TweaksDownButton_Click" />
+                                        </WrapPanel>
+                                        <TextBlock Style="{StaticResource Caption}" Text="Sets and extras" />
+                                        <WrapPanel Orientation="Horizontal">
+                                            <Button x:Name="TweaksImportButton" Content="Add set to page..." Click="TweaksImportButton_Click"
+                                                    ToolTip="Add a saved set of settings to this page (next to the ones already there; clashing CMOS bits move to free ones), update matching settings, or replace the page" />
+                                            <Button x:Name="TweaksExportButton" Content="Export set..." Click="TweaksExportButton_Click"
+                                                    ToolTip="Save all settings on this page to a file, to apply them to another BIOS" />
+                                            <Button x:Name="TweaksLiveButton" Content="Current values..." Click="TweaksLiveButton_Click" IsEnabled="False"
+                                                    ToolTip="Show the value each chipset register has now, next to the setting or on its own read-only line" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                    <DataGrid x:Name="TweaksItemGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                                              HeadersVisibility="Column" CanUserSortColumns="False" SelectionChanged="TweaksItemGrid_SelectionChanged">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Setting" Binding="{Binding Name}" Width="*" />
+                                            <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="CMOS" Binding="{Binding CmosText}" Width="82" FontFamily="{StaticResource MonoFont}" />
+                                            <DataGridTextColumn Header="Writes" Binding="{Binding RomText}" Width="62" />
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+
+                                <GroupBox Grid.Column="2" x:Name="TweaksForm" Header="Setting">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <Grid Grid.Row="0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="50" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="50" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Style="{StaticResource Caption}" Text="Label" VerticalAlignment="Center" />
+                                            <TextBox Grid.Column="1" x:Name="TweaksNameBox" MaxLength="28" Margin="0,0,10,4" />
+                                            <TextBlock Grid.Column="2" Style="{StaticResource Caption}" Text="CMOS" VerticalAlignment="Center" />
+                                            <TextBox Grid.Column="3" x:Name="TweaksCmosBox" FontFamily="{StaticResource MonoFont}" Margin="0,0,10,4" ToolTip="CMOS index, hex (00-7F)" />
+                                            <TextBlock Grid.Column="4" Style="{StaticResource Caption}" Text="Mask" VerticalAlignment="Center" />
+                                            <TextBox Grid.Column="5" x:Name="TweaksMaskBox" FontFamily="{StaticResource MonoFont}" Margin="0,0,10,4" ToolTip="Bits of that byte, hex, contiguous (e.g. 0F, 70)" />
+                                            <Button Grid.Column="6" x:Name="TweaksPickBitsButton" Content="Pick free bits" Click="TweaksPickBitsButton_Click" Margin="0,0,0,4" />
+                                        </Grid>
+                                        <DockPanel Grid.Row="1" Margin="0,0,0,4">
+                                            <TextBlock DockPanel.Dock="Left" Style="{StaticResource Caption}" Text="Item help" VerticalAlignment="Top" Margin="0,2,8,0" />
+                                            <TextBox x:Name="TweaksHelpBox" Height="48" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                                                     ToolTip="Shown in the Item Help box on the right of the setup screen. Keep lines short (about 20 characters)." />
+                                        </DockPanel>
+                                        <TextBlock Grid.Row="2" Style="{StaticResource Caption}"
+                                                   Text="First row is Auto. Register values are hex. Blank uses the input number. Use skip for trailing options. Typed inputs beyond a lookup table skip writes." />
+                                        <Grid Grid.Row="3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="2*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="3*" />
+                                            </Grid.ColumnDefinitions>
+                                            <DataGrid Grid.Column="0" x:Name="TweaksOptionGrid" AutoGenerateColumns="False" CanUserAddRows="True" CanUserDeleteRows="True"
+                                                      CanUserSortColumns="False" HeadersVisibility="Column" SelectionUnit="FullRow">
+                                                <DataGrid.Columns>
+                                                    <DataGridTextColumn Header="Option label" Binding="{Binding Label}" Width="*" />
+                                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Register value" Binding="{Binding Value}" Width="107" FontFamily="{StaticResource MonoFont}" />
+                                                </DataGrid.Columns>
+                                            </DataGrid>
+                                            <DataGrid Grid.Column="2" x:Name="TweaksWriteGrid" AutoGenerateColumns="False" CanUserAddRows="True" CanUserDeleteRows="True"
+                                                      CanUserSortColumns="False" HeadersVisibility="Column" SelectionUnit="FullRow">
+                                                <DataGrid.Columns>
+                                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Bus" Binding="{Binding Bus}" Width="47" FontFamily="{StaticResource MonoFont}" />
+                                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Dev" Binding="{Binding Device}" Width="47" FontFamily="{StaticResource MonoFont}" />
+                                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Fn" Binding="{Binding Function}" Width="42" FontFamily="{StaticResource MonoFont}" />
+                                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Reg" Binding="{Binding Register}" Width="52" FontFamily="{StaticResource MonoFont}" />
+                                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Write mask" Binding="{Binding WriteMask}" Width="*" FontFamily="{StaticResource MonoFont}" />
+                                                    <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Multiplier" Binding="{Binding Multiplier}" Width="*" FontFamily="{StaticResource MonoFont}" />
+                                                </DataGrid.Columns>
+                                            </DataGrid>
+                                        </Grid>
+                                        <StackPanel Grid.Row="4" Margin="0,6,0,0">
+                                            <TextBlock x:Name="TweaksWriteHint" Style="{StaticResource Hint}"
+                                                       Text="Each write: register = (register AND NOT mask) OR ((value x multiplier) AND mask), on PCI bus/device/function, dword register (hex). The multiplier shifts the value into place (100 = shift left 8) and can repeat it (11 = both nibbles)." />
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                                <CheckBox x:Name="TweaksKeyInCheck" VerticalAlignment="Center" Content="Typed number instead of options, 0 (Auto) to"
+                                                          ToolTip="Setup shows a number the user types (like PCI Latency Timer) instead of a list; the register writes use that number. 0 stays Auto (the BIOS's own value)." />
+                                                <TextBox x:Name="TweaksKeyInBox" Width="60" Margin="6,0,0,0" FontFamily="{StaticResource MonoFont}" ToolTip="Highest value, decimal (at most what the mask holds, e.g. 255 for FF)" />
+                                            </StackPanel>
+                                            <CheckBox x:Name="TweaksEarlyCheck" Margin="0,0,0,6"
+                                                      Content="Early: write right after memory init (default). Clear for Late: at the end of POST, just before boot"
+                                                      ToolTip="Early: the tool hooks the two post-memory-init spots (as the Command Rate hook does), so the value is in place before Setup and the rest of POST; Setup's live values show it. Late: the system BIOS writes it as its last POST task, after Setup and the option ROM scan; use it for registers that POST reprograms after memory init. Neither needs an option ROM." />
+                                            <CheckBox x:Name="TweaksRelativeCheck" Margin="0,0,0,6"
+                                                      Content="Relative: add value x multiplier to what the BIOS set (a negative multiplier, e.g. E0000000, subtracts)"
+                                                      ToolTip="$NFT v2: register = (register AND NOT mask) OR ((register + value x multiplier) AND mask). For settings like Command Rate that adjust what memory init computed." />
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button x:Name="TweaksApplyButton" Content="Apply" Click="TweaksApplyButton_Click" />
+                                                <Button x:Name="TweaksRevertButton" Content="Revert" Click="TweaksRevertButton_Click" />
+                                                <TextBlock x:Name="TweaksPreviewText" VerticalAlignment="Center" Margin="6,0,0,6" FontFamily="{StaticResource MonoFont}"
+                                                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMutedBrush}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </GroupBox>
+                            </Grid>
+                        </DockPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                </TabControl>
+
+                <GridSplitter x:Name="LogSplitter" Visibility="Collapsed" Grid.Row="1" Height="5" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                              Background="{DynamicResource BorderDefaultBrush}" ResizeDirection="Rows" />
+
+                <DockPanel Grid.Row="2" Background="{DynamicResource SurfaceBrush}">
+                    <TextBlock DockPanel.Dock="Top" Text="ACTIVITY LOG" FontSize="10.5" FontWeight="SemiBold" Margin="14,8,0,2"
+                               Foreground="{DynamicResource TextMutedBrush}" Visibility="{Binding Visibility, ElementName=LogBox}" />
+                    <TextBox x:Name="LogBox" Visibility="Collapsed" IsReadOnly="True" FontFamily="{StaticResource MonoFont}" FontSize="11.5"
+                             Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextSecondaryBrush}" BorderThickness="0" Padding="8,2,8,6"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" />
+                </DockPanel>
+            </Grid>
+        </Grid>
+
+        <!-- ===== Status bar (28 px) ===== -->
+        <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderDefaultBrush}" BorderThickness="0,1,0,0" Padding="14,0">
+            <DockPanel VerticalAlignment="Center">
+                <TextBlock x:Name="FreeSpaceText" DockPanel.Dock="Right" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                <TextBlock x:Name="StatusText" Text="Ready" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

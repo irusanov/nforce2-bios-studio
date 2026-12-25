@@ -1,0 +1,33 @@
+nForce2 BIOS Studio
+Copyright (C) 2026 irusanov
+
+This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public
+License, version 2 only, as published by the Free Software Foundation. It is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+PURPOSE. See the file LICENSE (LICENSE.txt in the release package) for the full text.
+
+SPDX-License-Identifier: GPL-2.0-only
+Source code: [ADD THE REPOSITORY ADDRESS HERE]
+
+
+Code this program is based on
+-----------------------------
+
+plpbtrom 0.6 and plpcfgbt 0.11, by Elmar Hanlhofer (http://www.plop.at), released under GPL v2.
+  Core/PlopRom.cs is a C# port of both, made in December 2026. The LZARI compression in it comes from LZARI.C by
+  Haruhiko Okumura (1989, "Use, distribute, and modify this program freely"), as modified by Elmar Hanlhofer.
+
+nf2-fidchg, by StaAVK (https://github.com/StaAVK/nf2-fidchg), GPL-2.0-only.
+  The CPU multiplier patch (Tests/MultiplierSmi.asm, Core/MultiplierSmi.cs and Core/MultiplierSmi.g.cs) follows its
+  switching sequence.
+
+ar002, by Haruhiko Okumura, public domain.
+  The -lh5- codec (Core/Lh5.cs) is based on it.
+
+
+Separate files in Library
+-------------------------
+
+Library/Plop: the Plop Boot Manager binaries (plpbtrom.bin), by Elmar Hanlhofer. They are not covered by the GPL. They
+  are free to use and may not be sold; see Library/Plop/plpbt-5.0.15/licence.txt. plpbtrom.c is GPL v2; see
+  Library/Plop/plpbtrom-0.6/src/COPYING.

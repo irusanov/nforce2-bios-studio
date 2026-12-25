@@ -1,0 +1,27 @@
+<NF2Tweaks version="2" name="Parity test" extensionLayout="Tabbed">
+  <ExtensionPage path="Main" />
+  <Setting label="-- Timings --" cmos="00" mask="00" extensionPage="Main"><Help>Label line with help</Help></Setting>
+  <Setting label="Memory Tweaks" cmos="6A" mask="01" extensionPage="Main"><Option label="Auto" /><Option label="1" /></Setting>
+  <Setting label="tRC" cmos="6A" mask="0E" extensionPage="Main" subItem="1" dependsOn="Memory Tweaks" dependsOnPage="Main" dependsRule="editableWhen" dependsValue="1"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /><Option label="4" /><Option label="5" /><Option label="6" /><Option label="7" /><Write bus="00" dev="00" fn="1" reg="90" mask="0000001F" multiplier="00000001" /></Setting>
+  <Setting label="Shown only" cmos="6A" mask="30" extensionPage="Main" status="ShowOnly"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Hidden one" cmos="6A" mask="C0" extensionPage="Main" status="Hidden"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="hidden label" cmos="00" mask="00" extensionPage="Main" status="Hidden"></Setting>
+  <Setting label="Some options" cmos="6B" mask="07" extensionPage="Main" hiddenOptions="00101101"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /><Option label="4" /><Option label="5" /><Option label="6" /><Option label="7" /></Setting>
+  <Setting label="Filler 0" cmos="6C" mask="03" extensionPage="Main"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 1" cmos="6C" mask="0C" extensionPage="Main" blankLineAbove="1"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 2" cmos="6C" mask="30" extensionPage="Main" status="Hidden"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 3" cmos="6C" mask="C0" extensionPage="Main"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 4" cmos="6D" mask="03" extensionPage="Main"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 5" cmos="6D" mask="0C" extensionPage="Main" blankLineAbove="1"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 6" cmos="6D" mask="30" extensionPage="Main"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 7" cmos="6D" mask="C0" extensionPage="Main" status="Hidden"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 8" cmos="6E" mask="03" extensionPage="Main"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 9" cmos="6E" mask="0C" extensionPage="Main" blankLineAbove="1"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 10" cmos="6E" mask="30" extensionPage="Main"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 11" cmos="6E" mask="C0" extensionPage="Main"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 12" cmos="6F" mask="03" extensionPage="Main" status="Hidden"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="Filler 13" cmos="6F" mask="0C" extensionPage="Main" blankLineAbove="1"><Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /></Setting>
+  <Setting label="-- end --" cmos="00" mask="00" extensionPage="Main"></Setting>
+  <Setting label="Only labels here" cmos="00" mask="00" extensionPage="Main/More"></Setting>
+  <Setting label="second label" cmos="00" mask="00" extensionPage="Main/More"></Setting>
+</NF2Tweaks>

@@ -1,0 +1,63 @@
+<!-- Setup Tweaks settings for the nForce2 BIOS Tool. Numbers are hex. Input 0 is Auto. Lookup entries start at input 1. Inputs past the table skip writes. Without Lookup the input is used directly. early="1": written right after memory init (boot hook) instead of by the option ROM. keyin="max": a typed number 0..max instead of options (0 = Auto). -->
+<NF2Tweaks version="2" name="nForce2 ROMSIP bytes (from Nforce2TWKR; written after memory init; EXPERIMENTAL, not tested on a board)">
+  <Setting label="ROMSIP 48h" cmos="6F" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 48h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="48" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 4Ch" cmos="71" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 4Ch after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="4C" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 4Dh" cmos="72" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 4Dh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="4C" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 50h" cmos="73" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 50h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="50" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 65h" cmos="A4" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 65h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 66h" cmos="A5" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 66h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 67h" cmos="A6" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 67h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 68h" cmos="A7" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 68h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 69h" cmos="A8" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 69h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 6Ah" cmos="A9" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Ah after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 6Bh" cmos="AA" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Bh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 6Ch" cmos="AB" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Ch after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="6C" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 6Dh" cmos="AC" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Dh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="6C" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 6Fh" cmos="AD" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Fh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="6C" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 74h" cmos="74" mask="FF" early="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 74h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="74" mask="000000FF" multiplier="00000001" />
+  </Setting>
+</NF2Tweaks>

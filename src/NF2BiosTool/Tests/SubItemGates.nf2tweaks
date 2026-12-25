@@ -1,0 +1,24 @@
+<NF2Tweaks version="2" name="Gate test">
+  <Setting label="Memory Tweaks" cmos="6A" mask="01">
+    <Option label="Auto" /><Option label="Manual" />
+  </Setting>
+  <Setting label="tRC" cmos="6A" mask="0E" subItem="1" dependsOn="Memory Tweaks" dependsRule="editableWhen" dependsValue="1">
+    <Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /><Option label="4" /><Option label="5" /><Option label="6" /><Option label="7" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="0000001F" multiplier="00000001" />
+  </Setting>
+  <Setting label="Advanced" cmos="6A" mask="10" subItem="1" dependsOn="Memory Tweaks" dependsRule="editableWhen" dependsValue="1">
+    <Option label="Disabled" /><Option label="Enabled" />
+  </Setting>
+  <Setting label="tRFC" cmos="6B" mask="07" subItem="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" /><Option label="4" /><Option label="5" /><Option label="6" /><Option label="7" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="00001F00" multiplier="00000100" />
+  </Setting>
+  <Setting label="Early knob" cmos="6B" mask="38" early="1" dependsOn="Memory Tweaks" dependsRule="greyedWhen" dependsValue="0">
+    <Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="00070000" multiplier="00010000" />
+  </Setting>
+  <Setting label="Independent" cmos="6C" mask="03">
+    <Option label="Auto" /><Option label="1" /><Option label="2" /><Option label="3" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="03000000" multiplier="01000000" />
+  </Setting>
+</NF2Tweaks>

@@ -1,0 +1,646 @@
+<!-- Setup Tweaks settings for nForce2 BIOS Studio. Numbers are hex. Option 0 is Auto; Lookup entries map inputs starting at 1. Inputs past the last entry skip writes. Without Lookup the input is used directly. early="1": written right after memory init (boot hook) instead of by the option ROM. Write romsip="offset": changes the ROMSIP table instead of a register (rows="all": every multiplier row from there). keyin="max": a typed number 0..max instead of options (0 = Auto). -->
+<NF2Tweaks version="2" name="Chipset Settings">
+  <Setting label="ROMSIP Table" cmos="43" mask="E0" failSafe="0" optimized="0">
+    <RomsipProfile label="ED-55 T6">ZdAWKwIAAxADAwMDDBAUFAAAYQBVfnR3UAVmAAYAB2MAAAAAHz9i9wAAAACGqBAADQzdAAAAAAAAAAAA//////////8AAAAAAAAAAAAAAAADgIBLBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA9AAAAAAAAIAAAAAAAAAABpQSQAAO0VGGlBJQAA7RUYaUElAADtFRhpQSYAAO0VGGlBIwAA7SYgaUEkAADtJiBpQSUAAO0mGGlBJgAA7SYYaUEgAADtFhhpQSEAAO0WGGlBIQAA7RYYaUEiAADtFhhpQSIAAO0VGGlBIwAA7RUYaUEjAADtFRhpQSQAAO0VGA==</RomsipProfile>
+    <RomsipProfile label="TaiPan EB-ED T6">ZdAWKwIAAxADAwMDDBAUFABAaQBmfvTvZgZmZjADB2MAAAAAHz9i9wAAAACGqBAADQzdAAAAAAAAAAAA//////////8AAAAAAAAAAAAAAAADgIBLBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8AAAAAAAAIAAAAAAAAAABpQSQAAO0VGGlBJQAA7RUYaUElAADtFRhpQSYAAO0VGGlBIwAA6yYgaUEkAADrJiBpQSUAAO0mGGlBJgAA6yYYaUEgAADrFhhpQSEAAOsWGGlBIQAA7RYYaUEiAADrFhhpQSIAAOsVGGlBIwAA6xUYaUEjAADtFRhpQSQAAO0VGA==</RomsipProfile>
+    <RomsipProfile label="DD-E4 T6">ZdAWKwIAAxADAwMDDBAUFABAaQBmfvTvZgZmZgYAB2MAAAAAHz9i9wAAAACGqBAADQzdAAAAAAAAAAAA//////////8AAAAAAAAAAAAAAAADgIBLBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8AAAAAAAAIAAAAAAAAAABpQSQAAOQVGGlBJQAA5BUYaUElAADkFRhpQSYAAOQVGGlBIwAA5CYgaUEkAADkJiBpQSUAAOQmGGlBJgAA5CYYaUEgAADkFhhpQSEAAOQWGGlBIQAA5BYYaUEiAADkFhhpQSIAAOQVGGlBIwAA5BUYaUEjAADkFRhpQSQAAOQVGA==</RomsipProfile>
+    <RomsipProfile label="DFI-12-31 T6">ZdAWKwIAAxADAwMDDBAUFABAaQBmfvTvZgZmZjADB2MAAAAAHz9i9wAAAACGqBAADQzdAAAAAAAAAAAA//////////8AAAAAAAAAAAAAAAADgIBLBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8AAAAAAAAIAAAAAAAAAABpQSQAAO0VEGlBJQAA7RUQaUElAADtFRBpQSYAAO0VEGlBIwAA7SYgaUEkAADtJiBpQSUAAO0mGGlBJgAA7SYYaUEgAADtFhhpQSEAAO0WGGlBIQAA7RYYaUEiAADtFhhpQSIAAO0VGGlBIwAA7RUYaUEjAADtFRBpQSQAAO0VEA==</RomsipProfile>
+    <Help>Loads a whole ROMSIP table. Auto = BIOS default</Help>
+    <Option label="Auto" />
+    <Option label="ED-55 T6" />
+    <Option label="TaiPan EB-ED T6" />
+    <Option label="DD-E4 T6" />
+    <Option label="DFI-12-31 T6" />
+  </Setting>
+  <Setting label="Advanced" cmos="40" mask="10" failSafe="1" optimized="1">
+    <Help>Manual enables the
+ROMSIP, S2K and SIP
+items below.
+Auto ignores them all
+and keeps the values
+of the loaded ROMSIP
+table.
+ROMSIP 48h-74h are
+chipset registers,
+the other ROMSIP,
+S2K delays and SIP
+are table bytes.
+Typed numbers are hex</Help>
+    <Option label="Auto" />
+    <Option label="Manual" />
+  </Setting>
+  <Setting label="ROMSIP Settings" cmos="00" mask="00" blankLineAbove="1" />
+  <Setting label="ROMSIP 48h" cmos="4F" mask="FF" extensionWriteOrder="0" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 48h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="48" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 4Ch" cmos="97" mask="FF" extensionWriteOrder="1" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 4Ch after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="4C" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 4Dh" cmos="9A" mask="FF" extensionWriteOrder="2" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 4Dh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="4C" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 50h" cmos="9B" mask="FF" extensionWriteOrder="3" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 50h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="50" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 65h" cmos="A4" mask="FF" extensionWriteOrder="32" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 65h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 27 (66h)" cmos="A5" mask="FF" extensionWriteOrder="29" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 27h (hex),
+likely chipset 66h.
+Seen: 00 F7
+00 = Auto
+01 = write 00
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="24" rows="one" oneIsZero="1" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 67h" cmos="A6" mask="FF" extensionWriteOrder="4" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 67h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 14 (68h)" cmos="A7" mask="FF" extensionWriteOrder="25" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 14h, sets chipset reg 68h (hex).
+100/133: FF
+166: 00
+200: AD AE 22 33 55 AA DD
+Mixed: 22 33 55 66 75
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="14" rows="one" oneIsZero="1" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 69h" cmos="A8" mask="FF" extensionWriteOrder="33" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 69h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 6Ah" cmos="A9" mask="FF" extensionWriteOrder="34" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Ah after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 23 (6Bh)" cmos="AA" mask="FF" extensionWriteOrder="28" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 23h (hex),
+likely chipset 6Bh.
+Seen: 00 56 77 88 A4
+ AA
+00 = Auto
+01 = write 00
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="20" rows="one" oneIsZero="1" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 1A (6Ch)" cmos="AB" mask="FF" extensionWriteOrder="26" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 1Ah (hex),
+likely chipset 6Ch.
+Seen: 00 55 66 88
+00 = Auto
+01 = write 00
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="18" rows="one" oneIsZero="1" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 1B (6Dh)" cmos="AC" mask="FF" extensionWriteOrder="27" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 1Bh (hex),
+sets chipset 6Dh.
+Seen: 00 55 66 87 88
+ BA
+00 = Auto
+01 = write 00
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="18" rows="one" oneIsZero="1" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 6Fh" cmos="AD" mask="FF" extensionWriteOrder="35" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Fh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="6C" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 74h" cmos="9C" mask="FF" extensionWriteOrder="5" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 74h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="74" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 11-12" cmos="B0" mask="18" extensionWriteOrder="24" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>Table bytes 11h 12h,
+D0F0 90h-97h. Maybe
+clock related: change
+this one last.
+00 61: ED-55
+40 69: TaiPan, DD-E4,
+ DFI-12-31
+Known pairs only.
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="00 61" />
+    <Option label="40 69" />
+    <Option label="E0 5C" />
+    <Lookup>
+      <Entry value="6100" />
+      <Entry value="6940" />
+      <Entry value="5CE0" />
+    </Lookup>
+    <Write romsip="10" rows="one" mask="00FFFF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 32" cmos="B2" mask="FF" extensionWriteOrder="30" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 32h (hex).
+Seen: 88 AA CC DD FF
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="30" rows="one" oneIsZero="1" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 33" cmos="B1" mask="FF" extensionWriteOrder="31" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 33h (hex).
+Seen: 00 88 CC FF
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="30" rows="one" oneIsZero="1" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="S2K Settings" cmos="00" mask="00" blankLineAbove="1" />
+  <Setting label="S2K WRCOUNT" cmos="A2" mask="F0" extensionWriteOrder="6" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>EXPERIMENTAL. S2K arbiter write count (D0F0 E4h bits 22-24, XCAARB_WRCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="01C00000" multiplier="00400000" />
+  </Setting>
+  <Setting label="S2K RDCOUNT" cmos="96" mask="0F" extensionWriteOrder="7" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>EXPERIMENTAL. S2K arbiter read count (D0F0 E4h bits 19-21, XCAARB_RDCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00380000" multiplier="00080000" />
+  </Setting>
+  <Setting label="S2K PRCOUNT" cmos="A1" mask="F0" extensionWriteOrder="8" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>EXPERIMENTAL. S2K arbiter PR count (D0F0 E4h bits 16-18, XCAARB_PRCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00070000" multiplier="00010000" />
+  </Setting>
+  <Setting label="S2K WRDATA Delay" cmos="A1" mask="0F" extensionWriteOrder="9" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>Write data delay (D0F0 E4h bits 12-14). Loaded from the ROMSIP table at reset, so this changes byte 7 bits 5-3 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="38000000" multiplier="08000000" />
+  </Setting>
+  <Setting label="S2K WRTORD Delay" cmos="B3" mask="60" extensionWriteOrder="10" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>Write to read delay (D0F0 E4h bit 10). Loaded from the ROMSIP table at reset, so this changes byte 7 bit 2 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="04000000" multiplier="04000000" />
+  </Setting>
+  <Setting label="S2K RDTOWR Delay" cmos="9E" mask="E0" extensionWriteOrder="11" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>Read to write delay (D0F0 E4h bits 7-8). Loaded from the ROMSIP table at reset, so this changes byte 7 bits 1-0 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="03000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="S2K SYSDCOUT Delay" cmos="9F" mask="E0" extensionWriteOrder="12" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>D0F0 E4h bits 4-5. Loaded from the ROMSIP table at reset, so this changes byte 6 bits 5-4 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="00300000" multiplier="00100000" />
+  </Setting>
+  <Setting label="S2K SYSDCIN Delay" cmos="9F" mask="1F" extensionWriteOrder="13" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>D0F0 E4h bits 0-3. Loaded from the ROMSIP table at reset, so this changes byte 6 bits 3-0 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+      <Entry value="8" />
+      <Entry value="9" />
+      <Entry value="A" />
+      <Entry value="B" />
+      <Entry value="C" />
+      <Entry value="D" />
+      <Entry value="E" />
+      <Entry value="F" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="000F0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="SIP Delays" cmos="00" mask="00" blankLineAbove="1" />
+  <Setting label="SIP Addr Mux Preload" cmos="A2" mask="0F" extensionWriteOrder="14" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>CPU receive preload for addresses.
+Bytes 0-1, Addr/Data:
+D9 40 = 3/3
+21 41 = 4/4
+69 41 = 5/5
+Clock Delay adds to byte 1.
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="00000038" multiplier="00000008" />
+  </Setting>
+  <Setting label="SIP Data Mux Preload" cmos="9E" mask="0F" extensionWriteOrder="15" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>CPU receive preload for data.
+Bytes 0-1, Addr/Data:
+D9 40 = 3/3
+21 41 = 4/4
+69 41 = 5/5
+Clock Delay adds to byte 1.
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="000001C0" multiplier="00000040" />
+  </Setting>
+  <Setting label="SIP Addr Clock Delay" cmos="9D" mask="0F" extensionWriteOrder="16" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>CPU address clock delay. Byte 1 bits 5-3.
+Byte 0: byte 1=delay
+21: 41=0 49=1
+    61=4 69=5
+69: 41=0 61=4
+D9: 40=0 48=1
+    68=5
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="00003800" multiplier="00000800" />
+  </Setting>
+  <Setting label="SIP Addr Delay" cmos="AF" mask="07" extensionWriteOrder="19" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>CPU address launch.
+Seen: 0, 2
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+AN7 at 200 FSB:
+11x: 0 or 1, not 2
+6x: only 0
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="00C00000" multiplier="00400000" />
+  </Setting>
+  <Setting label="SIP Data Odd Delay" cmos="AF" mask="38" extensionWriteOrder="20" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>CPU odd data launch.
+Seen: 0, 2
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="03000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="SIP Data Even Delay" cmos="B0" mask="07" extensionWriteOrder="21" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>CPU even data launch.
+Seen: 0, 2
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="0C000000" multiplier="04000000" />
+  </Setting>
+  <Setting label="SIP Odd Clock Delay" cmos="A3" mask="0F" extensionWriteOrder="22" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>CPU odd data clock.
+Seen: 0, 3, 4
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="70000000" multiplier="10000000" />
+  </Setting>
+  <Setting label="SIP Even Clock Delay" cmos="A3" mask="F0" extensionWriteOrder="23" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>CPU even data clock.
+Seen: 0, 4, 5
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="4" />
+      <Entry value="1" />
+      <Entry value="5" />
+      <Entry value="2" />
+      <Entry value="6" />
+      <Entry value="3" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="00000003" multiplier="00000001" />
+    <Write romsip="80" rows="all" mask="80000000" multiplier="20000000" />
+  </Setting>
+  <Setting label="Row Byte 5 High" cmos="9D" mask="F0" extensionWriteOrder="17" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>Byte 5 bits 5-3, meaning unknown.
+High/Low:
+DB = 3/3
+E4 = 4/4
+ED = 5/5
+EB = 5/3
+DD = 3/5
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="00003800" multiplier="00000800" />
+  </Setting>
+  <Setting label="Row Byte 5 Low" cmos="A0" mask="0F" extensionWriteOrder="18" early="1" subItem="1" extensionCurrent="1" dependsOn="Advanced" dependsRule="editableWhen" dependsValue="1">
+    <Help>Byte 5 bits 2-0, meaning unknown.
+High/Low:
+DB = 3/3
+E4 = 4/4
+ED = 5/5
+EB = 5/3
+DD = 3/5
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="00000700" multiplier="00000100" />
+  </Setting>
+</NF2Tweaks>
