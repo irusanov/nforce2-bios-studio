@@ -7,7 +7,7 @@ useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTA
 PURPOSE. See the file LICENSE (LICENSE.txt in the release package) for the full text.
 
 SPDX-License-Identifier: GPL-2.0-only
-Source code: [ADD THE REPOSITORY ADDRESS HERE]
+Source code: https://github.com/irusanov/nforce2-bios-studio
 
 
 Code this program is based on
