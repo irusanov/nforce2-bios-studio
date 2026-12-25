@@ -47,7 +47,9 @@ App icon: `src/NF2BiosTool/Assets/app.ico` (16–256 px), a green Socket A CPU w
 It is the exe icon (`ApplicationIcon`) and, through `App.AppIcon`, every window's icon; the themed title bar shows it at
 16 px.
 
-`package.bat` makes the release zip: it builds Release and packs only the files the app needs into `package\`.
+`package.bat` makes the release zip: it builds Release and packs the app and its Library files into `package\`:
+everything in `Library\BPL`, `Library\ROMSIP` and `Library\BIOS`, the setting sets (not `an7_*`), our two option ROMs and
+the Plop files the app reads. Keep private test files out of those three folders.
 
 ## Look and feel
 Light theme in `src/NF2BiosTool/Themes/Light.xaml` (Tailwind-like: slate neutrals, blue-600 primary, rounded corners,
@@ -106,9 +108,8 @@ Only the system and awardext modules are rebuilt, and only when something change
 Edits stay in the editor until applied, also across tab changes; changes made elsewhere in the tool keep them unless the
 image's tables changed.
 
-`Library\ROMSIP` and `Library\BPL` next to the exe are scanned on start (and on *Rescan*). The release package and the
-public source leave both empty, because BPL files and ROMSIP tables are other people's code and data. The app works
-without them. To use your own:
+`Library\ROMSIP` and `Library\BPL` next to the exe are scanned on start (and on *Rescan*). The release package has
+the files from the source's folders. The app works without them. To use your own:
 
 - Put the files in `Library\ROMSIP` or `Library\BPL` and press *Rescan*, or pick a file elsewhere with *Browse...*.
 - Export them from a BIOS you have: *Export current BPL* and *Export current set...*.

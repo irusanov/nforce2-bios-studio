@@ -42,8 +42,18 @@ if (Select-String -LiteralPath (Join-Path $root 'NOTICE.txt') -SimpleMatch 'ADD 
     Write-Warning 'NOTICE.txt still needs the address of the source code. Add it before releasing.'
 }
 
-# Our own option ROMs; the table-driven one is the app's template. The other ROMs, the BPL files and the ROMSIP tables
-# are other people's work and stay out: the zip has empty BPL and ROMSIP folders for the user's own files.
+# Everything in these Library folders goes in, subfolders too: BPL files, ROMSIP sets and the example BIOS
+$folders = 'BPL', 'ROMSIP', 'BIOS'
+foreach ($folder in $folders) {
+    $dir = Join-Path $library $folder
+    if (-not (Test-Path -LiteralPath $dir)) { continue }
+    $base = (Get-Item -LiteralPath $dir).FullName
+    $found = @(Get-ChildItem -LiteralPath $base -File -Recurse | Where-Object { $_.Name -ne '.gitkeep' } | Sort-Object FullName)
+    foreach ($f in $found) { Add-One $f.FullName ("Library/$folder" + $f.FullName.Substring($base.Length).Replace('\', '/')) }
+    Write-Host "Library\${folder}: $($found.Count) files"
+}
+
+# Our own option ROMs; the table-driven one is the app's template. Other ROMs in the folder stay out.
 foreach ($rom in 'NF2_OROM_v2.0_table.bin', 'NF2_ISA_OROM_v1.10.bin') { Add-One (Join-Path $library "ROM/$rom") "Library/ROM/$rom" }
 foreach ($f in Get-ChildItem -LiteralPath $tweaks -File) {
     if (($f.Extension -eq '.nf2tweaks' -or ($f.Extension -eq '.nf7tweaks' -and -not (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($f.FullName, '.nf2tweaks'))))) -and $f.Name -notlike 'an7_*') { Add-One $f.FullName "Library/Tweaks/$($f.Name)" }
@@ -69,7 +79,7 @@ $stream = [IO.File]::Open($zip, [IO.FileMode]::CreateNew)
 try {
     $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
     try {
-        foreach ($dir in 'Library/BPL/', 'Library/ROMSIP/') { [void]$archive.CreateEntry($dir) }
+        foreach ($folder in $folders) { [void]$archive.CreateEntry("Library/$folder/") }   # there even when empty
         foreach ($f in $files) {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $f.Source, $f.Name, [IO.Compression.CompressionLevel]::Optimal)
         }
