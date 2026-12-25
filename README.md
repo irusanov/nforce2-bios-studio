@@ -1,35 +1,41 @@
 # nForce2 BIOS Studio
 
-[User guide and Award modding workflow](src/NF2BiosTool/UserGuide.html) · Open **Guide** in Studio to read it offline.
+[User guide and Award modding workflow](src/NF2BiosTool/UserGuide.html) · In Studio, *Guide* on the start screen or *Modding guide* in the
+left menu opens it offline.
 
 nForce2 BIOS Studio (formerly NF2BiosTool) is a Windows (.NET Framework 4.8, WPF) tool for modding nForce2 BIOS images. It handles both
 **Award 6.00PG** (Abit NF7/AN7, Asus A7N8X, MSI K7N2 Delta2/Delta-L, Epox, DFI...) and
 **AMIBIOS 8** (ASRock K7NF2-RAID and similar) images. It does what used to take modbin, cbrom,
 MMTool, AMIBCP and a hex editor:
 
-- **ROMSIP**: edit the ROMSIP tables byte by byte, or take a library set (ED, ED-55/X1, EBED, DDED, 619XT...)
+- **ROMSIP tables**: edit the ROMSIP tables byte by byte, or take a library set (ED, ED-55/X1, EBED, DDED, 619XT...)
   whole, per table or per byte, with the differences coloured. Export the current set, and on Award boards the raw
   MCP strap tables too.
 - **BIOS info** (Award): edit the POST title and copyright lines, the BIOS message, the BIOS ID string, the BIOS date
   and the setup's fallback year.
-- **BPL**: replace or export the NVIDIA memory init code (NVDAMC 3.xx / NVMM 4.xx, 1T/2T, CPC on/off).
-- **Legacy option ROM**: insert or replace the custom option ROM, fixing its checksum.
+- **BPL memory init**: replace or export the NVIDIA memory init code (NVDAMC 3.xx / NVMM 4.xx, 1T/2T, CPC on/off), or
+  convert a recognized CPC-on Award BPL to CPC off.
+- **Option ROMs, legacy (ISA)**: insert or replace a custom option ROM, fixing its checksum, and set the order the ROMs run in.
   - Award: `cbrom /isa` module.
   - AMI: AMI has no ISA slot, so the ROM goes in place of the onboard LAN PXE ROM, as in digitalbath's
     K7NF2 mods. LAN and LAN boot must be enabled in setup.
-- **PCI option ROMs**: update RAID/LAN/boot manager ROMs. A new ROM replaces the module for the same
+- **Option ROMs, PCI**: update RAID/LAN/boot manager ROMs. A new ROM replaces the module for the same
   device, or is added as a new module/part.
   *Put on device...* binds a ROM to another device by rewriting its PCIR vendor/device id (checksum fixed): e.g. a
-  ready-made Plop ROM (the BIOS patches tab builds one; see "USB boot: Plop Boot Manager") in place of the onboard LAN boot ROM (setup's Onboard LAN Boot ROM item then switches Plop; rename it
+  ready-made Plop ROM (the *BIOS patches* page builds one; see "USB boot: Plop Boot Manager") in place of the onboard LAN boot ROM (setup's Onboard LAN Boot ROM item then switches Plop; rename it
   in the Setup editor), or, experimental, as an extra module for an nForce2 device without a ROM (USB, SMBus, IDE) so
   the LAN boot ROM stays; whether the BIOS runs a ROM for such a device is up to its POST code, so test it.
 - **Modules**: extract, replace or remove modules, add to available Award slots, and export everything at once. Supported Award logos convert to editable Windows BMPs with a separate raw extraction option.
-- **CMOS map** (Award): read the BIOS setup items and show which CMOS bits they use and which are free,
+- **CMOS bit map** (Award): read the BIOS setup items and show which CMOS bits they use and which are free,
   e.g. to pick bits for an option ROM's own setup values.
-- **Setup Tweaks** (nForce2 Award 6.00PG): add a custom setup page (on the menu and with the label you pick)
-  to a stock or modded BIOS, then add, edit and delete its settings: label, help text, options, the CMOS bits they are
-  saved in, and the chipset registers the option ROM programs for each choice. Settings can be saved as sets and put on
-  another BIOS in one step.
+- **Setup editor** (Award): every setup page and item in one tree. Edit labels, help, options, defaults and status, move,
+  hide and link items. On nForce2 Award 6.00PG BIOSes also add pages and settings of your own: label, help text, options,
+  the CMOS bits they are saved in, and the chipset registers the BIOS programs for each choice. Settings can be saved as
+  sets and put on another BIOS in one step. A preview window draws the setup screens as the BIOS does.
+- **Setup extension**: one menu entry that opens settings pages drawn by the tool's own code, classic or tabbed, for more
+  settings than the BIOS's own setup tables have room for.
+- **BIOS patches** (Award): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, Plop USB
+  boot, chipset/DDR/CPU voltage ranges and the POST memory frequency display.
 - **Option ROM emulator**: run a legacy option ROM (the one in the BIOS, the one you are about to insert, or a file)
   on a model of an nForce2 PC and see what it does to the chipset registers, CMOS and screen.
 
@@ -52,28 +58,55 @@ everything in `Library\BPL`, `Library\ROMSIP` and `Library\BIOS`, the setting se
 the Plop files the app reads. Keep private test files out of those three folders.
 
 ## Look and feel
-Light theme in `src/NF2BiosTool/Themes/Light.xaml` (Tailwind-like: slate neutrals, blue-600 primary, rounded corners,
-white cards on a slate-50 window), merged in `App.xaml`. Implicit styles cover buttons (a dialog's default button is the
-primary one; keyed `PrimaryButton`, `DangerButton`, `GhostButton`, `ChoiceButton`), text boxes, combo boxes, check
-boxes, group boxes (cards), tabs (underline), lists, data grids, scrollbars and tooltips; colours and fonts are
-resources (`PrimaryBrush`, `TextMutedBrush`, `UiFont`, ...). Every window, also the code-built dialogs, gets the
-window background and font at load (`App.ThemeWindow`). Messages, questions and errors use `Dialogs` (`Dialogs.cs`)
-instead of `MessageBox`: a card with a coloured badge, selectable text, buttons named after the action (red for
-removing or discarding), option cards with descriptions for choices, and collapsible details with Copy for
-unexpected errors. Enter = default button, Esc = cancel, Ctrl+C copies the message.
+
+Light and dark theme: the sun/moon button in the header switches, and the choice is kept in `settings.xml` next to the exe.
+Colours are named tokens in `src/NF2BiosTool/Theme.cs`, each with a light and a dark value. The styles are in
+`src/NF2BiosTool/Themes/Controls.xaml`, merged in `App.xaml`: implicit styles for the standard controls, and keyed ones such
+as `PrimaryButton`, `DangerButton`, `GhostButton`, `CommandBar`, `NavItem`, `ToolTile` and the `PatchCard` template. Use
+`DynamicResource` for brushes in XAML and `Theme.Brush("Token")` in code, so they follow a theme change. Fonts are Segoe UI,
+and Consolas for hex.
+
+The main window draws its own header (`ShellWindowTemplate`), and all other windows get a themed title bar (`App.ApplyChrome`).
+Messages, questions and errors use `Dialogs` (`Dialogs.cs`) instead of `MessageBox`: a card with a coloured badge, selectable
+text, buttons named after the action (red for removing or discarding), option cards with descriptions for choices, and
+collapsible details with Copy for unexpected errors. Enter = default button, Esc = cancel, Ctrl+C copies the message.
 
 ## Using it
 
-1. **Open BIOS...** (or drop the file on the window). The *Image* box shows the detected format,
-   layout, checksums, BPL version, ROMSIP location and option ROMs.
-2. Make changes in the tabs. Nothing touches the file until you save.
-3. **Save As...** writes a new image; the log lists what was written and the new checksums.
-   Work then continues on the saved file. **Discard changes** goes back to the last opened/saved image.
+1. **Open BIOS...** (or drop the file on the window). The *Overview* page opens with the detected format, layout, checksums,
+   BPL version, ROMSIP location, option ROMs and any warnings.
+2. Pick a page in the menu on the left and make changes. Nothing touches the file until you save.
+3. **Save** overwrites the open file, **Save As...** writes a new one. The activity log lists what was written and the new
+   checksums. Work then continues on the saved file. **Discard changes** goes back to the last opened or saved image.
+
+If the *ROMSIP tables* page or a Setup extension has edits that are not in the image yet, saving asks whether to apply them
+first (*Apply and save*) or leave them out (*Save without them*). Closing with unsaved changes also asks.
+
+### The window
+
+- **Header:** the button that collapses the left menu to icons, the open file (click it for *BIOS info*), *Open BIOS...*,
+  *ROM emulator...*, the theme button, *Save* and *Save As...*. Before a BIOS is open it has *Guide* and the log button instead.
+- **Left menu:** the pages in the table below, *Modding guide* (the offline user guide), and at the bottom *Discard changes*
+  and *Activity log*, which shows or hides the log. The bar above the log resizes it.
+- **Status bar:** *No changes* or *Modified, not saved*, and the free module space. When the image can't be saved it says why.
+
+| Group | Page | What it does |
+|---|---|---|
+| | Overview | Architecture, module count, free module space and unsaved changes, the image layout, and a tile for each page. *Edit BIOS info...* and *ROM emulator...* are at the top |
+| Memory & tuning | ROMSIP tables | [ROMSIP editor](#romsip-editor) |
+| | BPL memory init | [Replace, convert or export the BPL](#bpl-memory-init) |
+| Firmware structure | Option ROMs | [Legacy (ISA) and PCI option ROMs](#option-roms) |
+| | Modules | [Extract, add, replace and remove modules](#modules) |
+| CMOS & Setup | CMOS bit map | [Used and free CMOS bits, and the list of setup items](#cmos-bit-map-award) |
+| | Setup editor | [Setup pages, items, settings and the Setup extension](#setup-editor) |
+| | BIOS patches | [One card per patch](#bios-patches) |
+
+*CMOS bit map*, *Setup editor* and *BIOS patches* need an Award BIOS.
 
 ### BIOS info (Award)
 
-The *BIOS* row of the *Image* box shows the BIOS message, ID string and date. **Edit BIOS info...** opens a dialog
-with every field it found; each shows where it is stored and how long it may be. All edits are made in place
+The line under the file name on the *Overview* page shows the BIOS message, ID string and date. **Edit BIOS info...** next to it
+opens a dialog with two tabs. *Texts and dates* has every field it found; each shows where it is stored and how long it may be. All edits are made in place
 (no field can grow past its room):
 
 | Field | Where | Notes |
@@ -84,38 +117,101 @@ with every field it found; each shows where it is stored and how long it may be.
 | BIOS ID string | F000:EC71 (length byte at EC70), 37 characters | Shown at the bottom of POST. Keep the part number (e.g. `6A61BA1BC`): flash tools compare it with the board's |
 | BIOS date | F000:FFF5, MM/DD/YY | Only in the system module (compressed), so a hex search of the file doesn't find it |
 | Default year | awardext setup date check | The year setup falls back to when the RTC year is invalid (stock 1999), e.g. after a CMOS clear |
-| Unknown CPU name (BIOS patches tab, "CPU name" card) | E000 CPU name table (NF7 v27 E000:9758), 16 characters | Shown for a CPU the BIOS has no name for (stock "Unknown CPU Type"), e.g. "AMD Athlon XP-M" for mobile Bartons, as on X1. Padded with spaces |
+| Unknown CPU name (*BIOS patches* page, *CPU name* card) | E000 CPU name table (NF7 v27 E000:9758), 16 characters | Shown for a CPU the BIOS has no name for (stock "Unknown CPU Type"), e.g. "AMD Athlon XP-M" for mobile Bartons, as on X1. Padded with spaces |
 
 The locations are found by pattern, so they also work on AN7, older NF7 BIOSes and DFI (DFI only has ID, date and year).
 Only the system and awardext modules are rebuilt, and only when something changed.
 
+*Set dates and year to today* fills in the date fields. *Update dates and year on every BIOS save* does the same at each
+save, for all Award images, and is remembered in `settings.xml`.
+
+*Setup colors* changes the text and background colours of the BIOS setup by role (*Normal*, *Highlight*, *Selection*,
+*Warning*, *Menu bar*, *Help*, *Read-only*, *Active tab*), with a sample of each. The setup preview and new extension pages use
+them. An extension made before the change needs *Manage set...* > *Validate and apply* once. POST and some fixed parts of the
+screen have colours of their own.
+
 ### ROMSIP editor
 
-- **Left:** the `Library\ROMSIP` sets with a name filter, *Browse...* for a file elsewhere, *Rescan*, and
-  *Save edits as set...* (writes the tables as edited into the library). The selected set is the comparison;
-  *No comparison* clears it.
-- **Tables:** every table of the image with its offset, FSB codes (0C-0F), bytes edited / different from the file as
-  opened, and bytes different from the comparison set.
-- **Byte grid:** the selected table as 16 x 16 hex cells. Click a byte and type two hex digits (the cursor moves on); arrows, Tab, Home/End and
-  Enter move. Amber background: edited, not applied yet. Blue: differs from the file as opened. Red: differs from the
-  comparison set (its value is in the tooltip). The line below shows the byte in hex, decimal and binary, with the file
-  and set values.
-- **Actions:** *Apply edits to image* (checks the signatures first, then rebuilds the system module), *Revert edits*,
-  *Take byte / table / whole set from set* (a set with a different table count can still give single tables),
-  *Copy table to...* (keeps each target's FSB codes 0C-0F), *Restore table from file*, *Export current set...*,
-  *Export MCP strap tables...*.
+- **Menu bar:** *Edit*, *Table*, *Compare*, *S2K*, *Library*, *Profiles* and *Export*, with undo, redo and *Apply to image* on the
+  right. The table list, the byte grid and the set list have right-click menus with the same commands.
+- **Comparison set** (left): the `Library\ROMSIP` sets with a name filter and icons for browsing for a file elsewhere, rescanning
+  the folder and *Save edits as set...* (writes the tables as edited into the library). The selected set is the comparison;
+  *Compare* > *No comparison* clears it. *Apply set to image* below the list, or a double-click, writes the whole set into the image.
+- **Tables:** every table of the image with its offset, CPU group, FSB codes (0C-0F), when the BIOS uses it, bytes edited / different
+  from the file as opened, and bytes different from the comparison set. *Table* > *All tables...* (Ctrl+Shift+A) shows all of them
+  in one window, where bytes can be selected, copied and taken into the editor.
+- **Byte grid:** the *Working copy* as 16 x 16 hex cells. Click a byte and type two hex digits (the cursor moves on); arrows, Tab,
+  Home/End and Enter move, Shift extends the selection. The list next to it picks what the second grid shows: *Comparison set*,
+  *File as opened*, *Image before edits* or *Hidden*. The colours for edited bytes, differences from the opened file, differences
+  from the set and the selection are in the legend above. The line at the bottom shows the byte in hex, decimal and binary,
+  with the file and set values.
 
-Edits stay in the editor until applied, also across tab changes; changes made elsewhere in the tool keep them unless the
+| Menu | Commands |
+|---|---|
+| Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Copy hex, Paste hex, Fill selection, Edit byte bits (Ctrl+B), Edit FID entry bits (Ctrl+E), Restore from image (Del), Select all, Go to offset (Ctrl+G), Take selection from set (Ctrl+T), Copy FID entry to tables, Edit S2K timings (F2), Revert all edits |
+| Table | Next and previous table (Ctrl+PgDn / PgUp), All tables, Copy table to (all bytes except FSB codes 0C-0F), Take table from set (Ctrl+Shift+T), Restore table from file |
+| Compare | Take a selection, table or whole set, Apply set to image, Map set to tables, Next and previous difference (F8 / Shift+F8), No comparison |
+| S2K | Edit S2K timings, Compare FIDs / S2K |
+| Library | Apply, map or show the selected set, Browse for a set, Rescan library, Save edits as set, No comparison |
+| Profiles | Setup profiles |
+| Export | Export the image's set, Export MCP strap tables, Copy table as hex |
+
+A set with another number of tables than the BIOS goes in through *Map set to tables...*: pick a set table for each image
+table, or fill them *By role*, *By position*, with *Repeat set* or *One table or pair for all*. Then *Stage as edits* or
+*Apply to image*.
+
+Edits stay in the editor until *Apply to image*, also when you go to another page. Applying checks the table signatures first,
+then rebuilds the system module (Award) or the boot block (AMI). Changes made elsewhere in the tool keep the edits unless the
 image's tables changed.
 
-`Library\ROMSIP` and `Library\BPL` next to the exe are scanned on start (and on *Rescan*). The release package has
+#### ROMSIP profiles in Setup (Award)
+
+*Profiles* > *Setup profiles...* puts up to 15 whole tables into the BIOS (fewer when it has less room) and lets a setup item choose one. Pick the *Setup field*
+(value 0 is Auto, the BIOS's own table, then one value per profile), choose tables from the image, the opened file or a set, or
+use *From file...*, give each a label and press *Apply to image*. The setup item gets the profile names as its options.
+*Remove profiles* takes them out again. After a change in Setup, the next boot writes the chosen table to the flash slot and
+resets, as the BIOS does for a CPU Interface change.
+
+### BPL memory init
+
+The list shows the files in `Library\BPL` with their version and size. *Current* and *Selected* on the page show the BPL in the
+image and the picked one, and whether it fits.
+
+- **Apply selected BPL** puts it into the image. The icons next to it browse for a file elsewhere and rescan the folder.
+- **Convert current BPL to CPC off...** changes a recognized CPC-on (1T) Award BPL in place, so memory starts at 2T. The Command
+  Rate hook needs this.
+- **Export current BPL...** saves the BPL in the image as a file.
+
+If the Command Rate hook is installed, a BPL change asks whether to upgrade or disconnect it.
+
+### Option ROMs
+
+- **Legacy (ISA) option ROM:** *Choose ROM...*, then *Insert / replace*. On Award you pick a free slot or a ROM to replace. *In BIOS*
+  lists the ROMs in the order they run; the arrows move the selected one and *Check conflicts...* looks for ISA ROMs that write
+  the same registers as another ROM or a boot hook. *Test in emulator...* runs the ROM in the emulator, *Remove* takes it out. *Save late
+  writes in ISA ROM* is explained under [Early and Late register writes](#early-and-late-register-writes-experimental). AMI
+  images have no ISA slot, so there the ROM takes the place of a PCI ROM part.
+- **PCI option ROMs:** *Choose ROM...*, then *Update / add* or *Put on device...*. *Remove selected* removes the ROM selected in the list.
+
+Both can fix a wrong ROM checksum when inserting.
+
+### Modules
+
+The list shows each module's name, type, ID, packed size, size, contents and state. *Add...* (Award: pick a free module slot),
+*Replace...*, *Extract...*, *Remove* and *Extract all...* are above it and in the right-click menu. *Extract all...* also saves the
+BPL and the ROMSIP tables. For an Award logo *Extract...* saves a Windows BMP and *Extract raw...* the original data.
+
+### Library files
+
+`Library\ROMSIP` and `Library\BPL` next to the exe are scanned on start (and when you rescan). The release package has
 the files from the source's folders. The app works without them. To use your own:
 
-- Put the files in `Library\ROMSIP` or `Library\BPL` and press *Rescan*, or pick a file elsewhere with *Browse...*.
-- Export them from a BIOS you have: *Export current BPL* and *Export current set...*.
-- A ROMSIP set must have as many tables as the BIOS: 6 on most Award boards, 10 or 16 on DFI, 4 on AMI.
+- Put the files in `Library\ROMSIP` or `Library\BPL` and rescan with the icon on the page, or browse for a file elsewhere with the icon next to it.
+- Export them from a BIOS you have: *Export current BPL...* and, on the ROMSIP page, *Export* > *Export the image's set...*.
+- To apply a ROMSIP set as it is, it must have as many tables as the BIOS: 6 on most Award boards, 10 or 16 on DFI, 4 on AMI.
+  Otherwise use *Map set to tables...*.
 
-`Library\ROM` holds `NF2_OROM_v2.0_table.bin`, the template the app needs for Setup Tweaks (keep it), and the older fixed ISA
+`Library\ROM` holds `NF2_OROM_v2.0_table.bin`, the template the app needs for settings with register writes (keep it), and the older fixed ISA
 option ROM v1.10. Other option ROMs can be loaded from any folder.
 
 ## Award 6.00PG
@@ -162,7 +258,7 @@ On images with exactly 15 FF bytes followed by a single zero and otherwise erase
 the decompression block, the tool treats these 16 bytes as a suffix and moves them with the
 module chain. Other non-empty gap data still limits available space.
 
-When normal relocation cannot fit, **Make room** can offer an experimental four-record range
+When normal relocation cannot fit, **Make room...** (*BIOS patches* page) can offer an experimental four-record range
 on layouts with an empty range descriptor and blank space immediately before the Phoenix header.
 This keeps the stock records in place. Add up to four settings on existing pages, or one
 submenu and three settings. The first setting replaces the temporary DUMMY line.
@@ -191,7 +287,8 @@ Layout of the 512 KB ASRock K7NF2-RAID 1.30 image:
 
 ## Option ROM emulator
 
-*ROM emulator...* in the toolbar, or *Test in emulator...* in the Option ROMs tab, opens the emulator window.
+*ROM emulator...* in the header or on the *Overview* page opens the emulator window. *Test in emulator...* on the *Option ROMs*
+page and on the *Settings option ROM* card of *BIOS patches* opens it with that ROM. *Load ROM file...* loads another one, *Run* starts it.
 It does what the POST does with a legacy option ROM: checks the 55AAh header, copies the ROM to C000:0000 and
 far-calls offset 3, then runs until the ROM returns.
 
@@ -219,14 +316,17 @@ last instructions' addresses and bytes. Whether the chipset *accepts* the values
 differences left. The fixed v1.10 ROM was run with CMOS values and the resulting registers match the values the
 source code computes (tRC, tRFC, tREF table entry, slew rate and drive strength).
 
-## Setup Tweaks (nForce2 Award 6.00PG)
+## Setup pages and settings (nForce2 Award 6.00PG)
 
-One tab for each setting's two halves: what BIOS setup shows and saves (label, help, options, CMOS bits), and what the
-option ROM does with the choice at boot (register writes). Select a setting to edit it, *New setting* to add one,
-*Delete*, *Up*/*Down* to reorder. *Apply* writes the setup record, the strings and the option ROM table together into
-the open image; *Save As* writes the BIOS.
+Pages and settings are made on the *Setup editor* page (see [Setup editor](#setup-editor)), after *Make room...* on the *BIOS
+patches* page. The activity log calls them *Setup Tweaks*.
 
-- **Options:** the first row is value 0 (Auto): the option ROM leaves the registers alone. Option n saves n in the
+A setting has two halves: what BIOS setup shows and saves (label, help, options, CMOS bits), and what the BIOS does with the
+choice at boot (register writes). Both are edited in one dialog: *Add setting...* makes a new one, *Edit setting (CMOS, options,
+register writes)...* opens an existing one. Saving writes the setup record, the strings and the register writes together into
+the open image; *Save* or *Save As...* in the header writes the BIOS file.
+
+- **Options:** the first row is value 0 (Auto), which leaves the registers alone. Option n saves n in the
   CMOS bits. *Register value* is what the writes use for that option; empty means the option number itself. Any value
   given turns the column into the ROM's lookup table. Enter `skip` for trailing options that should leave the
   registers unchanged. Typed settings can also have a table, with one row per mapped input starting at 1.
@@ -237,7 +337,7 @@ the open image; *Save As* writes the BIOS.
   replacing the masked bits; a two's complement multiplier subtracts (E0000000 = -20000000h). For settings that adjust
   what memory init computed, such as DFI's Command Rate (D0F1 84h -= 20000000h, 98h -= 01111100h for 1T). A BIOS
   prepared with the v1 ROM gets the v2 code from the Library template the next time the ROM is written; its settings stay.
-- **CMOS bits:** *Pick free bits* finds a free run in 40h-79h big enough for the options (from the CMOS map).
+- **CMOS bits:** *Pick free bits* finds a free run in 40h-79h big enough for the options (from the CMOS bit map).
   Bits used by another setting or reserved need a confirmation.
 
 ### Setting sets
@@ -251,10 +351,9 @@ The `blankLineAbove` and `subItem` flags preserve spacing and the short line bef
 The sub-item marker is visual only. It does not create a parent link.
 Templates can omit these attributes to keep the destination's existing settings on merge when they still fit.
 
-*Export set...* saves every setting on the page (label, help, options with their register values, CMOS slot, register
-writes) to a `.nf2tweaks` file (XML, numbers in hex). Files saved as `.nf7tweaks` by older versions still open; older versions can't open the new files. *Add set to page...* applies one to the open image (see More custom pages): **add**, **replace** the
-page's settings with the set, or **merge** (a setting with the same label or CMOS bits is updated, the rest are added).
-Replace keeps existing section headings in their display positions. Headings beyond the end of a shorter set follow the last setting.
+*Export page's settings as set...* (*Page* menu of the Setup editor) saves every setting on the page (label, help, options with their register values, CMOS slot, register
+writes) to a `.nf2tweaks` file (XML, numbers in hex). Files saved as `.nf7tweaks` by older versions still open; older versions can't open the new files. *Add set to page...* applies one to the open image (see [Adding pages and sets](#adding-pages-and-sets)).
+Replacing a page keeps existing section headings in their display positions. Headings beyond the end of a shorter set follow the last setting.
 If a standalone Command Rate hook already uses a bit without a setup entry, remove the hook before assigning that bit to a setting. Reapply it to the intended Command Rate setting afterwards.
 The Command Rate hook reserves its selected CMOS bit for the timing adjustment. Early and option ROM register writes can use other bits in the same byte. Remove conflicting writes before installing the hook, or remove the hook before importing those writes.
 CMOS clashes with the BIOS's own items are listed first. `Library\Tweaks\nForce2 memory tweaks.nf2tweaks` holds
@@ -311,7 +410,7 @@ changes. One table setting without that parent brings the condition back into ev
 A value whose bits run from one table dword into the next takes two writes, such as SIP Even Clock Delay (byte 3 bit 7 and byte 4
 bits 1:0). Its current value can be shown too.
 
-- They need the ROMSIP profile selector (ROMSIP tab, *Profiles*, *Setup profiles...*). With a profile selected its table is
+- They need the ROMSIP profile selector (*ROMSIP tables* page, *Profiles* > *Setup profiles...*). With a profile selected its table is
   patched; with the profile on Auto, the BIOS's own table is. Without the selector they do nothing, and the save log says so.
 - Save & Exit compares the flash slot with the selected table plus the settings. On a difference the next boot writes the
   slot and resets, as a profile change does. Auto in a setting keeps the table's own value.
@@ -362,16 +461,17 @@ bits 24-31) and PCI Bridge Latency (device 08h, 18h bits 24-31), latencies as li
 4Eh/C0, 44h/C0, 50h/1C, 60h/1C, 76h/E0, clear of every other Library set. CPU Disconnect, AGP Fast Write, PCI Latency
 Timer and thermal throttling are left out: stock setup already has them.
 
-### More custom pages
-*Add page...* and *Prepare BIOS* show the same preview when a set is chosen for the new page, before anything changes
-(extension pages and tabs too). In *Prepare BIOS*, a BIOS item that uses the CMOS bits of a ticked setting moves onto the
-page and is updated; the item of an unticked one stays where it is.
+### Adding pages and sets
 
-*Add page...* adds another custom page with its own '[Press Enter]' entry on any menu, the main menu or another custom
-page included, and can put a setting set on it at once (clashing CMOS bits are offered a move to free bits). The
-*Page* box picks the page the editor works on; each page has its own settings, and the one option ROM programs
-the settings of all pages (entries are dropped only when no page uses them). *Remove page...* deletes the page's
-settings, their option ROM entries, its label lines and its entry; stock items moved onto it must be moved off first.
+*Add page here ([Press Enter] entry on this page)...* in the Setup editor adds a custom page with its own '[Press Enter]' entry on
+the selected page. The first one asks only for its *Label*. For the next ones the dialog also has *Entry on* (any menu, the main
+menu or another custom page) and *Settings*, to put a set on the page at once (clashing CMOS bits are offered a move to free
+bits). To add a set to the first page, use *Add set to page...* afterwards. To rename an entry later edit its label (F2), to put it
+on another menu move it (F3). On tabbed setups (ASUS) *Add setup tab...* adds a tab instead (experimental).
+
+Each page has its own settings, and one table programs the registers for all pages (entries are dropped only when no page uses
+them). *Remove page...* deletes the page's settings, their register writes, its label lines and its entry; stock items moved onto
+it must be moved off first.
 Setup pages scroll when they have more lines than fit (the arrows at the list edge). The main menu is drawn in two
 fixed columns: an entry past its last slot may not show, so check it in the setup screen and on the board. A custom
 page is an entry in the relocated range that the original range does not have, opening a page no other entry opens.
@@ -385,8 +485,8 @@ imports with all settings hidden, and pages whose last visible item was hidden, 
 Importing a visible setting removes the placeholder or hides it when a later record cannot move.
 Pages can be nested, even on a custom page that only holds its `DUMMY` line.
 
-*Add set to page...* puts a saved set, or only some of its settings, on the selected BIOS or extension page. After the
-set is picked, a preview (`AddSetDialog.cs`) lists its settings with a tick box, the shared table columns and what each
+*Add set to page...* puts a saved set, or only some of its settings, on the selected BIOS or extension page. Pick one of the sets
+in `Library\Tweaks` or *Browse for another file...*. A preview (`AddSetDialog.cs`) lists its settings with a tick box, the shared table columns and what each
 one will do on the page (*added*, *updates 'tRC'*, *skipped, already there*...). Nothing changes until you confirm. Space
 ticks or unticks the selected rows; the box below the table shows the selected setting's options and help. Ticking a
 sub-item also ticks the parent it depends on, unless the page already has that parent: then it depends on the page's own.
@@ -396,17 +496,15 @@ list above the table chooses how the settings are added:
   settings or the BIOS are moved to free bits first (all or nothing: if one setting finds no room, nothing changes).
 - **Add new only**: labels already on the page and repeated labels in the set are skipped. The preview starts with this
   on an extension page that already has some of the labels, since an extension page takes each label once.
-- **Update matching**: a setting with the same label or CMOS bits is updated, the others are added (the old Merge).
+- **Update matching**: a setting with the same label or CMOS bits is updated, the others are added.
 - **Replace the page**: the page's settings are deleted first.
 
-Tab layout: *1. BIOS and pages* (Make room, the first page's entry menu, label and set, Prepare BIOS; then the page
-box, Add page, Remove page, Setup screen), the settings list with its buttons (settings, sets and current values,
-option ROM) beside the setting form, and the Command Rate hook and voltage extensions in the collapsed *Boot hooks
-and voltages* section at the bottom.
-
 ### Voltage extensions
-*Extend chipset voltage...* gives the chipset voltage item (CMOS 55h bits 5-3) 8 steps instead of 4; the labels are
-editable and *Restore stock* undoes it. It is applied only when the item and the awardext.rom routine match the stock
+
+These are cards under *Board-specific patches* on the *BIOS patches* page.
+
+*Extend chipset voltage...* (card *Chipset voltage*) gives the chipset voltage item (CMOS 55h bits 5-3) 8 steps instead of 4; the labels can
+be changed later with *Edit labels...* and *Restore stock* undoes it. It is applied only when the item and the awardext.rom routine match the stock
 code, and module sums are kept.
 - **Abit NF7-S v2.0** (NF7DVDD3 port): Chipset Voltage goes up to 2.15 V (1.4v 1.5v 1.6v 1.7v 1.84 1.90 2.00 2.15).
   Three places change: the item's max (3 to 7), its option labels (a new string entry, the item's entry repointed to
@@ -417,7 +515,7 @@ code, and module sums are kept.
   a 4-entry identity table; the lookup becomes `mov dl, al` (5 bytes), so steps 4-7 reach the uGuru too. The uGuru
   firmware sets the voltage for each step; the default labels continue the 50 mV steps (1.80v-1.95v).
 
-*Extend DDR voltage...* (Abit NF7 v1.x/v2.0 d17 and later, X1 and the other d27 mods) gives DDR SDRAM Voltage
+*Extend DDR voltage...* (card *DDR voltage*, Abit NF7 v1.x/v2.0 d17 and later, X1 and the other d27 mods) gives DDR SDRAM Voltage
 (CMOS 55h bits 2-0) 7 steps instead of 4. awardext.rom turns the step into bits 2-0 of the voltage register byte
 (sent to register 8Dh) through the table 03 01 07 02 (2.4v-2.7v), so the codes 0, 4, 5 and 6 are never used. Read as a
 3-bit weighted divider (-0.3, -0.1, +0.2 V per bit) the known points put code 0 at 2.8v, 6 at 2.9v, 4 at 3.0v and 5 at
@@ -427,16 +525,22 @@ so *Restore stock* rebuilds the original bytes exactly); the item's max goes 3 t
 2.50v-3.20v. Tested by simulation on NF7 d17-d27, X1, the I.nfraR.ed/trats mods and NF7 v1.x 23 (d10-d16 store their
 option labels differently and are refused).
 
-*Unlock CPU Vcore range* (ASUS A7N8X series): CPU Vcore (CMOS 59h bits 5-1) is a 5-bit index into the
+*Unlock CPU Vcore range* (card *CPU Vcore range*, ASUS A7N8X series): CPU Vcore (CMOS 59h bits 5-1) is a 5-bit index into the
 AMD VID table, 1.850v down to 1.100v, sent to the voltage controller (SMBus 5Ah register 89h). On setup entry awardext
 reads the CPU's own VID (register 88h) and hides the steps below it and those more than 10 steps (250 mV) above it, so
 the list changes with the CPU. The patch jumps over that (2 bytes; a byte of the skipped code keeps the module sum), so
 all 31 steps show for any CPU; *Restore stock* puts the bytes back. Auto still uses the CPU's VID. 1.850v is the top of
 the VID table the regulator takes, so the BIOS can't go higher (that needs a hardware Vcore mod).
 
+### POST memory frequency
+
+*Apply fix...* on the card *POST memory frequency* corrects the memory frequency that ASUS-style BIOSes show at POST from 256 MHz FSB
+up, where the stock text wraps around. It assumes an FSB of 64-319 MHz and changes only the text, not the clocks. *Remove fix...*
+undoes it.
+
 ### Current values (experimental)
-*Current values...* adds a read-only line below the ticked settings of the selected page, e.g.
-`Current tRC : 12`, showing what the chipset register holds while setup is open (the first register field the setting
+*Current values...* in the *Page* menu of the Setup editor lists the settings of the page. For the ticked ones it shows the live value
+either *Inline, next to the option* or on *Separate lines*, a read-only line below the setting, e.g. `Current tRC : 12`, showing what the chipset register holds while setup is open (the first register field the setting
 writes; byte-wide fields in hex). It is built like the PC Health lines:
 - a display-only record per line (flags 0004h, CMOS FDh), its label in `_EN_CODE.BIN`;
 - a new `$ml$` block in free F000 space holding the main range's handler lists (the setup engine collects the second
@@ -447,6 +551,9 @@ writes; byte-wide fields in hex). It is built like the PC Health lines:
   handler in the free E000 area (stock setup handlers far-call E000 the same way) that reads the register through
   CF8h/CFCh, shifts, masks and prints with the BIOS's number routines (F000:28ACh.., 2-5 digits) or as hex through its
   string routine. Older images with 13/16-byte stubs per line are still read and get the compact form on the next change.
+*Map stock item...* in the same dialog adds a reading to a stock item: pick the record, then a preset (*tRAS*, *tRCD Read*, *tRP*, *CAS
+Latency*) or enter a PCI device, function, register and mask by hand.
+
 Each page that holds settings (custom or stock) has its own current values: *Current values...* on a page changes only
 that page's lines, the lines of other pages stay where they are (all pages share one block, rebuilt together). Limits: the
 setup engine's handler table (127 entries for all items, about 59 used by stock items on NF7) and the free F000 space
@@ -467,7 +574,7 @@ Existing readouts have priority when the 127-pair table fills. Studio reports an
 it omitted. Those settings remain editable and their register writes still apply. The AN7 X1
 test imports all 54 settings with 45 readouts and two native records left.
 
-**Inline** (the Yes answer after ticking): no line of its own; the value is shown in the setting's own line, right-aligned
+**Inline, next to the option**: no line of its own; the value is shown in the setting's own line, right-aligned
 just left of its option, e.g. `tRFC                   (14) [Auto]`. The setup engine draws an item as label, then
 value column = label column + 29 (awardext 63BEh), then calls the item's handler with AL = AAh, draws the option, and
 calls it again with AL = 55h (awardext 62A4h; the same routine redraws the item after +/-). The inline handler prints
@@ -481,28 +588,40 @@ writes); the value is D0F1 84h bit 29 + 1, shown inline as `(1T)`/`(2T)` (as a s
 separate lines, re-apply after deleting a setting); not on a board.
 
 ### Command Rate boot hook (experimental)
-For BIOSes whose memory init sets 1T (see below). *Apply hook...* patches both post-memory-init boot
-paths of the 512 KB image (NF7 v2.0: file 6D6CDh in the E000 block, 75A47h in the F000 block, found by pattern; DFI
-LanParty N24LDC31 does its 1T step at the same spots). Each `mov si,ret / jmp next` becomes `jmp stub`; the 88-byte stub
-(6FE00h in FFh padding, 7DE00h in the zero padding below the boot block) reads the chosen setting's CMOS bit through ports
-72h/73h and, when it is set, does D0F1 84h |= 20000000h, 98h += 01111100h, 94h += 10000000h (TDOE), then continues as
-before. The boot block itself is not touched.
-- The setting is picked in the box (a one-bit setting on the custom page, *Command Rate* by default); *Re-apply* moves the
-  hook to another bit, *Remove hook* puts the original code back byte for byte.
+
+Card *Command Rate hook* on the *BIOS patches* page. It makes Command Rate selectable in setup. Memory is initialized at 2T, then
+the hook switches to 1T unless the setting asks for 2T.
+
+1. On the *BPL memory init* page choose a CPC-off BPL, or use *Convert current BPL to CPC off...*. *Apply hook...* stays greyed until
+   the image starts at 2T.
+2. In the Setup editor add a setting with a one-bit CMOS slot and the options Auto and 2T, without register writes. The
+   Command Rate item of the per-DIMM drive set in `Library\Tweaks` fits.
+3. On the card pick the setting in the *2T when set* box and press *Apply hook...*. *Re-apply hook...* moves the hook to another
+   setting, *Remove hook* puts the original code back.
+
+Without the hook the BPL decides: CPC on is 1T, CPC off is 2T.
+
+The hook patches both post-memory-init boot paths of the 512 KB image (NF7 v2.0: file 6D6CDh in the E000 block, 75A47h in the F000
+block, found by pattern; DFI LanParty N24LDC31 does its 1T step at the same spots). Each `mov si,ret / jmp next` becomes `jmp stub`.
+The stub (6FE00h in FFh padding, 7DE00h in the zero padding below the boot block) reads the setting's CMOS bit through ports
+72h/73h. When it is clear, it clears D0F1 84h bit 29 and lowers five timing fields in 98h and tDOE in 94h by one, each only when it is
+above 0. When it is set, nothing changes. Then it continues as before. A wrong CMOS checksum counts as Auto (1T), and so does a setting greyed out by
+its parent. The boot block itself is not touched.
 - Before the patch is kept, the tool's emulator runs each spot to its original jump target 1000 times with random CMOS and
   PCI values and checks SI, the registers written and their values; any failure leaves the image unchanged.
 - The E000 spot and stub lie inside the Award modules checksum, so Save As recomputes it (the earlier standalone
   `make_cr_hook_patch.py` left it stale; otherwise the tool's patch is byte-identical to it).
-- The deltas assume memory init leaves Command Rate at 1T: the D0F1 84h base constant in its tables (030F13F2h; 230F13F2h
-  = 2T, as in DFI's) must have bit 29 clear. An image that sets 2T there is refused; if the constant isn't found the tool
-  warns. Stock NF7 v2.0, AN7, NF7-S2G and X1 all have the 1T constant.
+- The D0F1 84h base constant in memory init's tables tells 1T from 2T (030F13F2h = 1T, 230F13F2h = 2T). Stock NF7 v2.0, AN7,
+  NF7-S2G and X1 all have the 1T constant, so they need the CPC-off BPL first.
+- Hooks made by earlier versions work the other way round (memory starts at 1T, the hook adds the 2T values). They are still
+  recognized; remove them before changing the BPL.
 - Refused when the spots or stub areas look different, e.g. DFI BIOSes that already have their own code there. Applies to
   NF7 v2.0 d14-d27 and mods, AN7 and NF7-S2G.
 - Not tested on a board.
 
 ### CPU clock control (CLK_CTL)
 
-BIOS patches tab, card "CPU clock control". At POST every Award nForce2 BIOS writes MSR C001001Bh (CLK_CTL) from a
+*BIOS patches* page, card *CPU clock control*. At POST every Award nForce2 BIOS writes MSR C001001Bh (CLK_CTL) from a
 per-CPU table in E000 of the system BIOS (NF7 v27 at E000:3AABh). Each 14-byte entry is the CPUID (family/model; stepping
 681h has its own entry) and three values:
 
@@ -514,14 +633,14 @@ per-CPU table in E000 of the system BIOS (NF7 v27 at E000:3AABh). Each 14-byte e
 
 The table is the same in all 38 Award nForce2 images checked (Abit NF7/NF7-S2G/AN7, ASUS A7N8X-E, DFI LanParty, MSI K7N2
 Delta2). AMD's mobile documents ask for 6007_9263h before a multiplier (FID) change; the stock PowerNow values have bit 15
-clear (Barton: 2007_1263h). "Edit CLK_CTL table..." shows the table with hex fields (amber = changed from stock) and presets
-"Set bit 15 (PowerNow columns)" (Barton 2007_9263h, the first test value) and "AMD 6007_9263h". "Restore stock" writes the
+clear (Barton: 2007_1263h). *Edit CLK_CTL table...* shows the table with hex fields (amber = changed from stock) and the presets
+*Set bit 15 (PowerNow columns)* (Barton 2007_9263h, the first test value) and *AMD 6007_9263h (PowerNow, 660h+)*. *Restore stock* writes the
 known stock table back. Values are changed in place (12 bytes for the bit 15 preset). Experimental and untested on hardware:
 whether this lets nForce2 change the multiplier on the fly is what the test is for.
 
 ### CPU multiplier change from Windows
 
-BIOS patches tab, card "CPU multiplier change". *Add multiplier patch* appends a handler to the BIOS's SMM
+*BIOS patches* page, card *CPU multiplier change*. *Add multiplier patch* appends a handler to the BIOS's SMM
 module (awardeyt.rom) that changes the CPU multiplier (FID) when a program writes to the SMI command port, so no Windows
 driver of its own is needed for the switch. The sequence follows [nf2-fidchg](https://github.com/StaAVK/nf2-fidchg). *Remove patch* puts
 the original module contents back.
@@ -551,7 +670,7 @@ instead of assuming 442Eh.
   all modules tighter for more free space, or cancel. It shows how much each choice leaves free. Only the compression changes, the unpacked contents stay the same.
 - A CPU without multiplier control (locked desktop parts, CPUID 8000_0007h EDX bit 1 clear) gets FCh for queries and normal switches.
   The first version of the patch read the CPU's FID registers without this check and hung the system on such a CPU. Images with that
-  version show "A different version" and *Update multiplier patch* replaces it. Programs should make the same CPUID check before
+  version show the badge *Update* and *Update multiplier patch* replaces it. Programs should make the same CPUID check before
   they use the ports, for BIOSes that still have the old version. A safe way to detect any version on such a CPU is 50h: FFh = old, FCh = new.
 - The forced attempt catches the fault from the CPU's FID registers. If the CPU has the registers but ignores the change, the chipset
   has already been told to expect it, so the system can still hang. The catch was only tested in an emulator.
@@ -603,7 +722,7 @@ startup, before Setup opens and before the OS loads, also on a locked CPU. On an
 
 ### USB boot: Plop Boot Manager
 
-*BIOS patches* tab, card "Plop USB boot". Plop Boot Manager (www.plop.at, Elmar Hanlhofer, free, not for
+*BIOS patches* page, card *Plop USB boot*. Plop Boot Manager (www.plop.at, Elmar Hanlhofer, free, not for
 sale) boots USB sticks and disks with its own USB 1.1/2.0 drivers on boards whose BIOS can't: the NF7's boot order has
 no USB devices. AN7, A7N8X-E and LanParty BIOSes list USB-FDD/ZIP/CDROM/HDD themselves (Award's USB 1.1 code), so
 Plop is optional there.
@@ -611,14 +730,15 @@ Plop is optional there.
 - The tool builds the ROM itself, a port of plpbtrom 0.6 (ROM header, ids, flags, LZARI compression, size, checksum) and
   plpcfgbt 0.11 (settings). Output is byte-identical to Plop's own tools: the X1 bootmngr.rom is plpbtrom-0.6's
   plpbtrom.bin with `plpcfgbt vm=text dbt=usb cnt=on cntval=5 stf=off fnt=bios zan=off` and
-  `plpbtrom -vendorid 0x10de -deviceid 0x0066 -compress`, and the tool rebuilds it exactly ("Settings like X1").
+  `plpbtrom -vendorid 0x10de -deviceid 0x0066 -compress`, and the tool rebuilds it exactly (*Settings like X1*).
 - The release package includes the Plop files the tool reads. With another copy, unzip Plop's downloads into `Library\Plop`: plpbtrom-0.6.zip is needed
   (plpbtrom.bin, and plpbtrom.c for the ROM header and decoder); plpbt-5.0.15.zip adds newer boot manager builds
   (plpbtrom.bin, pcmcia, usb4ksector). An existing Plop ROM in the BIOS can be edited without them only if plpbtrom.c is
   there (its decoder marks where the packed boot manager starts).
 - *Add Plop... / Edit Plop...*: boot manager file, device, start mode (BIOS boot device = the PnP way X1 uses; or hook
   INT 19h before all boot devices / INT 18h after they fail), video mode, default boot (USB/CD-ROM/...), countdown,
-  hidden start, font, force USB 1.1, starfield/zoom/hotkey, POST message, "press D to disable", compression.
+  hidden start, font, force USB 1.1, starfield/zoom/hotkey, POST message, *Allow 'press D to disable' at POST (3 s)*, compression, and the
+  presets *Settings like X1* and *Plop defaults*.
   *Save ROM...* writes the ROM to a file, *Put in BIOS* replaces the chosen PCI ROM (the LAN PXE ROM is the tested way;
   the nForce2 USB/SMBus/IDE ids are experimental adds).
 - The ROM's PnP header says it is a network boot device, so on the LAN chip the BIOS boots it as "LAN": enable Onboard LAN
@@ -631,7 +751,8 @@ Plop is optional there.
 
 ### Early and Late register writes (experimental)
 Every setting with register writes is either **Early** or **Late**; neither needs an ISA option ROM. New settings are
-Early when the BIOS has the early hook spots (the form's *Early* checkbox, `early="1"` in a set); settings from older
+Early when the BIOS has the early hook spots (*Write right after memory init (boot hook), not from the option ROM* in the setting
+dialog, `early="1"` in a set); settings from older
 sets and option ROMs load as Late.
 - **Early**: written at the very end of the BIOS's memory init, on both boot paths. The value is in place before Setup and
   the rest of POST, so Setup's live values show it. Use it for what memory init programs (DRAM timings, S2K bus, ROMSIP
@@ -661,17 +782,17 @@ sets and option ROMs load as Late.
 - While editing, Late settings still live in the table ROMs (NF2_OROM_TABLE.BIN, the extension's NF2SETUP.BIN), so all
   editors work as before. Save As moves them into the system BIOS and leaves the ROMs out of the flash; opening such an
   image brings them back in memory (Library\ROM\NF2_OROM_v2.0_table.bin is used for their code). Images with a real
-  table ROM migrate on their next save. Select **Save late writes in ISA ROM** under Option ROMs to
+  table ROM migrate on their next save. Select *Save late writes in ISA ROM* on the *Option ROMs* page to
   force the fallback. The tool also uses it automatically when the hook does not fit. Allow enough space
   for the ROM in the module area and keep the v2 template installed.
 - Each change is emulated: early 1000 cases per spot (writes, SI, untouched EBX/ECX/EDI/EBP/ESP and segments), late 1000
   cases (writes, every register, segment, flag and the caller's stack); any failure leaves the image unchanged.
-- **Typed numbers**: a setting can be a typed number 0..max (like PCI Latency Timer) instead of an option list (form
-  checkbox, or `keyin="FF"` in a set); the register writes use the number.
+- **Typed numbers**: a setting can be a typed number 0..max (like PCI Latency Timer) instead of an option list (*Typed number,
+  maximum (decimal)* in the setting dialog, or `keyin="FF"` in a set); the register writes use the number.
 - Simulated on all images above; not tested on a board.
 
 ### Upper CMOS bank (experimental)
-**Enable upper CMOS...** (group 1 of Setup Tweaks) opens the upper CMOS bank (ports 72h/73h) for settings, for when the
+*Enable upper CMOS...* (card *Upper CMOS* on the *BIOS patches* page) opens the upper CMOS bank (ports 72h/73h) for settings, for when the
 free bits of 40h-79h run out. New settings, sets and clash moves then also use **90h-EDh** (checksum in EEh/EFh).
 - NF7 v2.0 setup only loads and saves CMOS 00h-7Fh. The tool patches the system BIOS so setup also loads and saves
   90h-EFh into its RAM copy (bp+index, 256 bytes; F0h and up hold setup's own hard disk and date fields), and its F5
@@ -686,44 +807,44 @@ free bits of 40h-79h run out. New settings, sets and clash moves then also use *
   90h-93h after observed conflicts. Older patches keep their checksum span on reload. New patches also stop
   before recognized direct system BIOS accesses to ports 72h/73h. Indirect accesses and other modules may
   still use apparently free bytes. Treat these as candidates until tested on the board.
-- Code and data ("$NFC") go into the FFh padding at the end of the E000 half of the system BIOS; Disable puts every
+- Code and data ("$NFC") go into the FFh padding at the end of the E000 half of the system BIOS; *Disable upper CMOS...* puts every
   patched byte back. NF7 d20 has no such padding (not available). Emulated (load, save, checksum, F5, the ROM's and the
   hook's checksum check) on NF7 v27, X1 and AN7 19; not tested on a board.
 
-### Prepare BIOS
-Pick the menu that gets the entry (*Submenu on*), its *Label* (also the page title) and optionally a setting set
-(*Settings*, from `Library\Tweaks`), then *Prepare BIOS*. It works on stock and modded images: the setup tables are
-found by structure, not by fixed addresses, and it stops without changing anything when something is not as expected.
-*Make room...* does only step 1 (no page, no set, no option ROM; setup looks the same), for using the free records on
-stock pages (label lines, moves, removals, current values) or adding a page later with *Prepare BIOS*.
+### Make room and the first page
+
+*Make room...* (card *Make room* on the *BIOS patches* page, also *Make room for new items...* in the *Page* menu of the Setup editor)
+does step 1 below. It adds no page, set or option ROM and setup looks the same. The free records are for settings, label lines,
+pages and current values. Adding the first page in the Setup editor does all the steps, *Make room* included when it was not done
+yet, and lists them for you to confirm.
+
+It works on stock and modded images: the setup tables are found by structure, not by fixed addresses, and it stops without
+changing anything when something is not as expected.
 1. **Relocation:** the item range holding the main menu entries (NF7 v27: F000:01EB-03AD) is copied to the largest
    free zero area of the F000 segment (NF7 v27: F000:6D90-77C0, room for about 85 records). Also moved: its range table
    entry, the sub-range copy after the table (NF7: F000:223B), item pointers in `$ml$`/`$SpeCR`/`$SpeXY` lists (NF7: the
    5 at F000:01A0-01B0) and `mov bx` references to those items in `awardext.rom` (NF7: 52A3h, 52B7h). The old records
    stay in place, so a reference that was not found still reads a valid record.
-2. **Submenu:** a *Label [Press Enter]* record on the chosen menu opens a page ID no item uses (NF7: 19). Items in the
-   main range bound to the same CMOS bits as a setting of the chosen set move onto the new page (the X1 mod's
-   tRC..Slew Rate), and the entry takes the first row they free; otherwise it goes below the menu's last row. Its record is copied from an existing
-   *[Press Enter]* entry.
-3. **Option ROM:** the table-driven v2.0 ROM (`Library\ROM\NF2_OROM_v2.0_table.bin`) is added, or replaces the ISA ROM
-   already in the BIOS (an Award image holds one). For a ROM that is not the fixed v1.x ROM the confirmation says so.
-4. **Settings:** the chosen set is merged onto the page. If its CMOS bits clash with the BIOS's own items, you choose:
-   move the clashing settings to the first free run of the same width in 40h-79h (the option ROM entry moves with
-   the setup item, since the ROM reads each setting from the slot in its own table), keep the slots, or skip the set.
-   *Add set to page...* offers the same. Option ROM entries no setting on the page uses are dropped.
+2. **Submenu:** a *Label [Press Enter]* record on the chosen page opens a page ID no item uses (NF7: 19). It goes below the
+   last row. Its record is copied from an existing *[Press Enter]* entry.
+3. **Register writes:** the write table is made from the v2.0 template (`Library\ROM\NF2_OROM_v2.0_table.bin`). It takes no ISA slot:
+   the writes are saved as Early and Late hooks (see [Early and Late register writes](#early-and-late-register-writes-experimental)).
 
-Once prepared, the same row changes the label or moves the entry to another menu (*Apply menu changes*). The main
-menu has two columns with a fixed number of slots, so a submenu such as the overclocking page is the safer host.
+When a set goes onto a page and its CMOS bits clash with the BIOS's own items, you choose: move the clashing settings to the
+first free run of the same width in 40h-79h (their register writes move with them), keep the slots, or cancel. Register writes
+no setting uses are dropped.
+
+The main menu has two columns with a fixed number of slots, so a submenu such as the overclocking page is the safer host.
 
 ### Which BIOSes work
-Checked by simulation on images from the BIOS archive (prepare with the X1 set, rebuild, verify, read back):
+Checked by simulation on images from the BIOS archive (make room, add a page with the X1 set, rebuild, verify, read back):
 - **Abit NF7 / NF7-S v2.0:** official 10 and 17-27, and the X1, infrared and trats mods. Room for 22 (v10) to 85 settings.
 - **Abit NF7 v1.x** 23 (tictac): works.
 - **DFI LanParty NF2 B:** 6/19 and the 619XT mod work (host *Genie BIOS Setting*, room for 16).
 - **ASUS A7N8X-E Deluxe** (1013 based mods): the tables are found and it builds, but the menus are tabbed and have no
-  titles to show, and the board's own ISA ROM (a memory tweak ROM using CMOS 75h/76h) is replaced. Not recommended yet.
+  titles to show, and the board has its own ISA ROM (a memory tweak ROM using CMOS 75h/76h). Not recommended yet.
 - **No room** (the F000 segment has no free area big enough): NF7 v2.0 11, 12, 14, 16; DFI LanParty B27, C31 and
-  6A61BD4E. Prepare refuses.
+  6A61BD4E. *Make room...* is not available there.
 - **Abit AN7 (uGuru):** official 12, 16, 19 and the AN7 X1 mod work (host *SoftMenu Setup*, room for 62-79). Its setup
   engine uses a different layout word (6 page bits, 4 sort-key bits, 6 target bits), read from `awardext.rom`.
 - **No room** also: NF7-S2G 15 and MSI K7N2 (W6570) beta 72 (their tables are recognised).
@@ -743,7 +864,7 @@ move the records themselves; a page holds at most 64 (AN7) or 128 items.
   writes and an optional lookup table. The code before the table is kept byte for byte; the table, size byte and
   checksum are rebuilt (the template round-trips byte-identically).
 
-Tested by simulation on the official NF7 v27 BIOS and on NF7 X1: prepare, put the X1 set on the page, rebuild the image
+Tested by simulation on the official NF7 v27 BIOS and on NF7 X1: make room, add a page, put the X1 set on the page, rebuild the image
 (all modules verify, checksum OK) and read the set back unchanged; the X1 result has the same page layout as the earlier
 reference patch. Editing, adding, moving to other CMOS bits, deleting, changing the label and moving the entry to another
 menu all read back correctly. **Not tested on a board:** before flashing, boot the current BIOS to DOS and check that
@@ -751,12 +872,16 @@ menu all read back correctly. **Not tested on a board:** before flashing, boot t
 writer into that area can't be ruled out statically. The submenu page title, the Item Help text on the new page and
 the growth of `_EN_CODE.BIN` are also unverified on hardware.
 
-## CMOS map (Award)
+## CMOS bit map (Award)
 
-The *CMOS map* tab reads the setup item records from the system BIOS and shows, for CMOS 00h-7Fh (00h-EFh when the BIOS
-loads the upper bank, see Upper CMOS bank), which bits
-setup items store values in, which are reserved and which are free. Select a byte to list its items; *Export map...*
-writes the map and the full item list as text.
+The *CMOS bit map* page reads the setup item records from the system BIOS and shows, for CMOS 00h-7Fh (00h-EFh when the BIOS
+loads the upper bank, see Upper CMOS bank), which bits are taken: **S** native Award item, **E** extension setting, **M** shared by
+several items, **R** reserved, blank = free. Select a byte to list its items below, or tick *List all setup items*. *Only bytes with
+free bits* hides the full ones. *Export map...* writes the map and the full item list as text.
+
+The buttons above the map work on the item selected in the list: *Edit label / help...*, *Move / hide...*, *Options shown...*,
+*Defaults...* and *Remove...*. *Setup screen...* opens the preview. The same commands are in the list's right-click menu. Extension
+settings can only be edited in the Setup editor.
 
 - **Item records:** 25 bytes each, in the F000 segment (10000h-1FFFFh of the decompressed system BIOS). They are found
   through the range table, (start, end) word pairs each followed by 0000h and ended by FFFFh (NF7 v27: F000:2203).
@@ -785,10 +910,10 @@ writes the map and the full item list as text.
   BIOSes use the same engine but were not checked.
 
 ### Setup editor
-The *Setup editor* tab shows every setup item of the image, stock and custom, in one place:
+The *Setup editor* page shows every setup item of the image, stock and custom, in one place:
 
 - **Pages** on the left as a tree: the main menu, the submenus each entry opens, custom pages, pages nothing opens,
-  and *Hidden items*. A search box above it finds items on all pages by label, by F000 offset (`1EF3`) or by CMOS
+  and *Hidden items*. The box *Search all pages* above it finds items on all pages by label, by F000 offset (`1EF3`) or by CMOS
   index (`52h`).
 - **Items** of the page in the middle, in screen order, with type (list, number, [Press Enter], label line), CMOS bits,
   optimized / fail-safe defaults, status, what applies the setting at boot (BIOS, Early hook, Late hook, ISA ROM, Command
@@ -803,37 +928,84 @@ The *Setup editor* tab shows every setup item of the image, stock and custom, in
   items selected it changes them all at once: move to one page, hide, sub-item mark on/off, blank line on/off, status.
   Batch changes are all or nothing.
 - **Right-click** shows the same actions for the selection, with their keys. The keys are the setup screen window's: F2 texts, F3 move to page, F4 defaults, F8 options shown, F9 status/type, Ins blank line above, Ctrl+Ins label line below, Ctrl+- sub-item mark, Ctrl+D depends on, Ctrl+Up/Down reorder, Del hide, Shift+Del remove, Enter opens the item in the setup screen. Ins, Ctrl+-, Ctrl+D, Del, Shift+Del, F3 and Ctrl+Up/Down work on several selected items at once.
-- **Pages and settings:** right-click a page in the tree (or use the buttons above the items) to add a setting, add a
-  set from Library\Tweaks, add a label line, add a page under it ([Press Enter] entry on that page), set up current
-  values, export the page as a set or remove it. Custom settings open in a setting dialog (label, help, CMOS slot with
-  Pick free bits, options with register values, register writes, typed number, early write, relative). Prev and
-  Next (Alt+Left/Right) go through the page's settings, Save (Ctrl+S) keeps the dialog open and Save & Close ends it.
+- **Pages and settings:** the buttons above the items and the *Page* menu next to them act on the selected page; a right-click on
+  the page in the tree shows the same list. A command that does not fit the page is left out:
+
+  | Command | |
+  |---|---|
+  | Add setting... | New setting, in the setting dialog |
+  | Add set to page... | A set from `Library\Tweaks` or a file |
+  | Setup extension... / Insert extension from file... | Make a [Setup extension](#setup-extension) on this page (one per BIOS) |
+  | Preview extension... | Open the extension in the setup screen |
+  | Add label line... | A text line or an empty line |
+  | Add page here ([Press Enter] entry on this page)... | A new page under this one |
+  | Add setup tab... | Tabbed setups only, experimental |
+  | Current values... | Show live register values |
+  | Export page's settings as set... | Save the page as a `.nf2tweaks` file |
+  | Remove page... | Custom pages only |
+  | Make room for new items... | Shown until room is made |
+  | Show in setup screen | Open the page in the preview |
+
+  Custom settings open in a setting dialog (label, help, CMOS slot with
+  *Pick free bits*, options with register values, register writes, typed number, early write, relative). *Prev* and
+  *Next* (Alt+Left/Right) go through the page's settings, *Save* (Ctrl+S) keeps the dialog open and *Save & Close* ends it.
   Extension settings use the same dialog; there Save goes to the extension, which *Validate and apply* builds into the image. Ctrl+Up/Down
   (or Move up/down) moves the selected lines as a block.
 - **Save as set...** (right-click on one or several selected lines, BIOS or extension page) writes only those settings to a
   `.nf2tweaks` file, with options, defaults, marks and register writes. The image does not change. On BIOS pages the BIOS's own
   items and label lines stay out, on extension pages label lines go in too. When a setting depends on one you did not select,
   the file keeps the parent's label: added to a page that has a setting of that label it links to it, elsewhere it loses the rule.
-- **Any page takes settings:** after *Make room* (BIOS patches tab), every page except the main menu, stock ones like
+- **Any page takes settings:** after *Make room...*, every page except the main menu, stock ones like
   Xtreme Tweaker or Frequency/Voltage Control included, takes *Add setting* and *Add set to page*. New lines go after
-  the page's last line; reorder them with Ctrl+Up/Down. The option ROM that writes the registers is added to the image
-  the first time a setting needs it (you are asked before another legacy ROM is replaced). No custom page and no
-  Prepare BIOS are needed. *Add page here* makes the first custom page itself (Make room, entry, page, option ROM) and
-  asks only for its label. Stock items stay stock: settings can be moved between any pages, stock items moved onto a
+  the page's last line; reorder them with Ctrl+Up/Down. The register writes are added to the image the first time a setting needs them.
+  No custom page is needed. Stock items stay stock: settings can be moved between any pages, stock items moved onto a
   custom page keep their own handling.
 
-The former Setup Tweaks tab is now *BIOS patches*: Make room, upper CMOS, Prepare BIOS (optional all-in-one: room, first page, option ROM), the option ROM
-(save, test in the emulator), the Command Rate and early boot hooks, and voltage extensions.
+Changes to BIOS pages go into the loaded image at once and refresh all pages; the setup screen window is the preview.
 
-The page shows one patch per card. *Make room* and *Upper CMOS* come first in a highlighted block, then the general
-patches, then the board-specific ones (chipset and DDR voltage, ASUS Vcore, POST memory frequency). The badge says whether
-the patch is available, applied, not ready or not supported for the open BIOS. The info button opens the full description
-and the full state.
+### Setup extension
 
-Every change goes into the loaded image at once and refreshes all tabs; the setup screen window stays as the preview.
+An extension is one menu entry that opens pages drawn by the tool's own code instead of the BIOS's setup engine. It needs much
+less room in the setup tables than separate settings. A BIOS holds one extension, with up to 255 settings and page links,
+subpages and, in the tabbed layout, tabs.
+
+1. Select the page that gets the entry and choose *Setup extension...*, or *Insert extension from file...* for a saved one.
+2. In the window set the *Menu label* and the *Layout* (*Classic Award*, *Automatic* or *Tabbed Award*). Fill it with *Add set to
+   page...*, *Add setting...* and *Add [Press Enter]...* (a subpage). The buttons after them move, edit, link or remove the
+   selected rows.
+3. *Validate and apply* builds the pages, tests them in the emulator and puts them into the image after you confirm.
+
+After that the extension's pages are in the Setup editor's tree and work like BIOS pages, with the same commands and keys. The
+difference is that changes wait: a bar above the items says they are not in the image yet, with *Validate and apply* (F10) to
+build them all at once and *Discard* to drop them. *Manage set...* opens the window of step 2 again, *Export whole extension...*
+saves the extension as a set, and *Remove extension page...* on its menu entry removes it.
+
+*Move to extension...* on selected settings of a BIOS page moves them into the extension, or into a new one, and frees their
+records.
+
+### BIOS patches
+
+One card per patch. The highlighted block *Start here: prepare the BIOS* comes first, then the general patches, then the
+board-specific ones. The badge says *Available*, *Applied*, *Update* (an older version is installed), *Not ready* or *Not supported*
+for the open BIOS. The info button opens the full description and state. Pages and settings are not made here but in the
+Setup editor.
+
+| Section | Card | See |
+|---|---|---|
+| Start here | Make room | [Make room and the first page](#make-room-and-the-first-page) |
+| | Upper CMOS | [Upper CMOS bank](#upper-cmos-bank-experimental) |
+| General patches | Command Rate hook | [Command Rate boot hook](#command-rate-boot-hook-experimental) |
+| | CPU multiplier change | [CPU multiplier change from Windows](#cpu-multiplier-change-from-windows) |
+| | CPU clock control | [CLK_CTL](#cpu-clock-control-clk_ctl) |
+| | CPU name | The name shown for a CPU the BIOS does not know, 16 characters |
+| | Plop USB boot | [Plop Boot Manager](#usb-boot-plop-boot-manager) |
+| | Settings option ROM | *Save ROM...* saves a copy of the ROM that programs your settings, *Test in emulator...* runs it |
+| Board-specific patches | Chipset voltage, DDR voltage, CPU Vcore range | [Voltage extensions](#voltage-extensions) |
+| | POST memory frequency | [POST memory frequency](#post-memory-frequency) |
 
 ### Editing labels and help
-*Edit label / help...* (or a double-click on an item in the list below the map) changes the label, help text and option
+*Texts and options...* in the Setup editor (F2), or *Edit label / help...* on the *CMOS bit map* page (also a double-click on an item in
+its list), changes the label, help text and option
 texts of any setup item, stock ones too, on any page. The new texts are appended to the last string group of
 `_EN_CODE.BIN` and only that item's record points to them, so other items that shared a string (many share
 "Disabled/Enabled") keep theirs; editing the same item again reuses its entries. CMOS slot, values, defaults and the
@@ -842,12 +1014,16 @@ labels made of control codes (the date and time fields) cannot be edited. Checke
 60 items each edited, rebuilt (checksums verified) and read back, with no other byte of the system BIOS changed.
 
 ### Setup screen
-*Setup screen...* (CMOS map and Setup Tweaks tabs) opens a window that draws the BIOS setup the way Award 6.00PG does:
+*Show in setup screen* in the Setup editor (Enter or a double-click on an item), or *Setup screen...* on the *CMOS bit map* page, opens a window that draws the BIOS setup the way Award 6.00PG does:
 the blue main menu with its two columns, the grey pages with Item Help and menu level, `[Press Enter]` submenus, option
 pop-ups (hidden options left out), number entry, and the Y/N prompts. Keys work as in the BIOS (arrows, Enter, Esc, +/-,
-PgUp/PgDn, F6/F7 defaults); lines can also be clicked. The page list jumps to any page, including the custom Memory
-Tweaks page and pages that only a submenu opens. F2 edits the selected item's texts and redraws. Values start at the
-optimized defaults and live only in the window.
+PgUp/PgDn, F6/F7 defaults); lines can also be clicked. The *Page* list jumps to any page, custom pages and pages that only a submenu opens included.
+Values start at the optimized defaults and live only in the window.
+
+The sidebar on the right has the edit commands for the selected line, with their keys: *Edit label / help...*, *Move up*, *Move
+down*, *Move to page...*, *Defaults...*, *Options shown...*, *Status / type...*, *Depends on...*, *Blank line above*, *Sub-item mark*,
+*Add label line...*, *Mark line* and *Clear marks*, *Hide* and *Remove...*. On an extension page it shows the extension's commands
+instead. *Full screen* (F11) leaves only the BIOS screen, and *Keys and notes* at the bottom lists all keys.
 
 Tabbed setups (ASUS A7N8X-E and its mods) have no blue main menu: awardext loads a tab table from F000 (3-byte
 entries: page, pointer to the tab label; FFh = empty slot), e.g. Main (page 2), Advanced (8), Security (11),
@@ -860,13 +1036,13 @@ they are, so nothing that points to them breaks. The engine sorts a page by that
 keys; with 6 key bits (NF7, DFI) every item gets its own key, with 4 (AN7) equal keys are used where table order already
 gives the wanted order, and an order that would need more than 16 keys is refused. A hidden record moves with the line
 before it, a section's blank line moves with its first item, and the date and time lines stay where they are. Checked on
-NF7 v27, X1, AN7 19, DFI C31 and the Setup Tweaks test image: over 2000 random moves, each read back in the engine's order,
+NF7 v27, X1, AN7 19, DFI C31 and a test image with added settings: over 2000 random moves, each read back in the engine's order,
 no byte but row keys changed, images rebuilt and verified. It is built from the item records, so order, help and options are the
 BIOS's own; lines the BIOS draws by code (date, time, CPU name, memory size, hardware monitor values) are approximated, and
 items the BIOS hides at run time (by CPU or board state) are shown.
 
 ### Moving, hiding and defaults
-*Move / hide...* (CMOS map tab; F3 in the setup screen) moves any item to another page, or hides it. *Defaults...* (F4)
+*Move to page...* (F3 in the Setup editor and the setup screen, *Move / hide...* on the *CMOS bit map* page) moves any item to another page, or hides it. *Defaults...* (F4)
 sets an item's fail-safe and optimized defaults. All of them change the loaded image at once.
 
 - **Records stay where they are.** BIOS code finds items by record address (presets, Load Defaults, boot code), so a
@@ -883,7 +1059,7 @@ sets an item's fail-safe and optimized defaults. All of them change the loaded i
   keeps its CMOS value, loads its defaults and runs any code tied to it; it is just not shown. The setup screen's page
   list has a "Hidden items" page, and hidden items can be moved back. Records are never removed.
 - **Remove** (*Remove...*, Shift+Del) takes a record out for good where that is safe: only in the relocated main range
-  (after Prepare), and only when no code or list refers to it or to any record after it, because the records after
+  (after *Make room...*), and only when no code or list refers to it or to any record after it, because the records after
   it move down one slot. That covers mod items added to the main range, like the X1 mod's old DIMM Drive Strength and
   Slew Rate, and custom items. Its CMOS bits become free, option ROM entries on those bits that no other item uses are
   dropped, and its texts stay in `_EN_CODE.BIN` unused. Stock records sit in ranges that BIOS code points into: for those
@@ -899,7 +1075,7 @@ sets an item's fail-safe and optimized defaults. All of them change the loaded i
 - **Label lines** (*Add label line...*, Ctrl+Ins in the setup screen): a text line with no value, for headings such as
   "--- DRAM timings ---", or an empty line when the text is empty. Built like stock text lines (Award "CPU Name Is", AN7
   "Press F8 to OC on the Fly"): CMOS FDh, flags 0044h, no help. The record is appended to the relocated main range (so
-  the BIOS must be prepared), goes below the selected line, works on any page except the main menu, and can be edited
+  *Make room...* comes first), goes below the selected line, works on any page except the main menu, and can be edited
   (F2), moved (Ctrl+arrows, F3) and removed (Shift+Del). Empty lines made with *Blank line above* go with Ins again.
 - **Status / type** (F9): modbin's Enable / Show-Only / Disable. Show-only is flag 0004h (shown, greyed), hidden is
   0008h; Normal clears both, which forces a stock show-only or hidden item to show and be changeable (the BIOS may still
@@ -907,9 +1083,9 @@ sets an item's fail-safe and optimized defaults. All of them change the loaded i
   The setup screen's *Editor view* (on by default) lists flag-hidden items in grey and lets the cursor stop on
   show-only and label lines, so they can be selected and changed. **Type** turns an option list into a typed number
   and back: the high flag byte is the item kind (00h list, 03h two-digit number as Delay IDE Initial, 0Bh three-digit
-  typed number as PCI Latency Timer and AGP Frequency); a typed number has no option texts and shows the stored value
+  typed number as PCI Latency Timer and AGP Frequency, 07h two-digit hexadecimal input); a typed number has no option texts and shows the stored value
   itself, and going back writes texts min..max (at most 64). Experimental: modelled on the stock items, not tested on
-  a board. Setup Tweaks settings stay lists.
+  a board. For your own settings choose the input type in the setting dialog instead.
 - **Sub-item mark** (Ctrl+- in the setup screen) puts Award's short line in front of a label, or takes it away, like
   "─ tRAS" under Memory Timings. It is only label text (bytes C4h 20h in `_EN_CODE.BIN`); the padded width is kept.
 - **Depends on** (*Depends on...*, Ctrl+D) makes an item greyed by another setting of its page: "editable only when
@@ -927,7 +1103,7 @@ sets an item's fail-safe and optimized defaults. All of them change the loaded i
   calculations. Disconnecting alone needs no extra space. Linking to a new parent uses the usual custom link space.
   Keep the original BIOS to restore the stock rule. Children go by record, so they stay
   linked after a move, but the engine redraws a child where it is drawn, so a child must be on its parent's page (the
-  tool refuses other pages and warns on a move). Needs Make room or Prepare. The setup screen greys children as the
+  tool refuses other pages and warns on a move). Needs *Make room...*. The setup screen greys children as the
   BIOS does (no brackets; in the editor view they can still be opened). Checked by emulation on NF7 v27, X1 and AN7 19 (each stub calls the right
   routine with the right value and list, keeps the registers, chains to the stock handler or the inline value;
   removing records keeps the lists right; adding and removing links gives back the same bytes). Not tested on a board.
@@ -942,23 +1118,23 @@ sets an item's fail-safe and optimized defaults. All of them change the loaded i
   (70h/71h, 72h/73h above 7Fh). Checked by emulation (Tests/SubItemGateTest.cs: 6000 ROM cases with and without the
   upper bank, 2000 early-hook cases, stock NF7 v27 links, an extension built from Tests/SubItemGates.nf2tweaks). Not
   tested on a board.
-- **Extension pages: Depends on** (*Depends on...* in the extension editor's row tools or the setup screen's
-  extension sidebar, Ctrl+D) makes a setting depend on another setting of the extension (any of its pages): editable
+- **Extension pages: Depends on** (*Depends on...*, Ctrl+D, in the Setup editor, the setup screen or the extension's
+  *Manage set...* window) makes a setting depend on another setting of the extension (any of its pages): editable
   only when, greyed when, greyed below or greyed above a value. The page draws it in the show-only colour and ignores
   +/-, PgUp/PgDn and Enter on it while the parent (or the parent's own parent) disables it; the cursor can still stop
   there. Stored in the descriptor (+12 parent descriptor, +14 rule, +15 value) and in sets as `dependsOn`,
   `dependsOnPage`, `dependsRule` (editableWhen, greyedWhen, greyedBelow, greyedAbove) and `dependsValue` (hex option
   number). Renamed or moved parents keep their children; removing a parent frees them.
 - Items move freely into, out of and between custom pages (stock items too, e.g. Memory Timings onto your own page).
-  A Setup Tweaks setting can go to another custom page but not to a stock page or off screen, since its option ROM
-  entry is kept only while a custom page shows it. The main menu takes only menu entries; a submenu entry cannot go
+  Your own settings can go to any page except the main menu. A BIOS item that a set took over as a setting can only go to another
+  custom page. The main menu takes only menu entries; a submenu entry cannot go
   into the pages it opens.
 - **Defaults:** fail-safe is record word +13h, stored under the +06h mask (the CMOS mask where +06h is a single state
   bit), optimized is +15h under the CMOS mask; this matches the setup code at F000:2572/25F6 on NF7 v27 and the values
   (fail-safe turns off Quick POST, UDMA, prefetch and the like). The BIOS writes them on Load Fail-Safe / Load Optimized
   Defaults and when CMOS is cleared; the value saved in CMOS now does not change.
-- Checked on NF7 v27, X1, AN7 19, DFI C31 and the Setup Tweaks test image: 150 random moves, hides, reorders and
-  default changes each, every result read back after rebuilding (checksums verified), and the Setup Tweaks state
+- Checked on NF7 v27, X1, AN7 19, DFI C31 and a test image with added settings: 150 random moves, hides, reorders and
+  default changes each, every result read back after rebuilding (checksums verified), and the added settings
   (relocated range, custom page) unchanged throughout. Not tested on a board.
 
 ## Verification
