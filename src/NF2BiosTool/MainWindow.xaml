@@ -939,7 +939,7 @@
                 <DockPanel Grid.Row="2" Background="{DynamicResource SurfaceBrush}">
                     <TextBlock DockPanel.Dock="Top" Text="ACTIVITY LOG" FontSize="10.5" FontWeight="SemiBold" Margin="14,8,0,2"
                                Foreground="{DynamicResource TextMutedBrush}" Visibility="{Binding Visibility, ElementName=LogBox}" />
-                    <TextBox x:Name="LogBox" Visibility="Collapsed" IsReadOnly="True" FontFamily="{StaticResource MonoFont}" FontSize="11.5"
+                    <TextBox x:Name="LogBox" Visibility="Collapsed" IsReadOnly="True" AcceptsReturn="True" FontFamily="{StaticResource MonoFont}" FontSize="11.5"
                              Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextSecondaryBrush}" BorderThickness="0" Padding="8,2,8,6"
                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" />
                 </DockPanel>

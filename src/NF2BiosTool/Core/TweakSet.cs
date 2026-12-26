@@ -163,6 +163,42 @@ namespace NF2BiosTool.Core
             }
         }
 
+        /// <summary>
+        /// Changes the layout. A single tab holds everything only because tabs need one (PrepareTabs), so without tabs its
+        /// lines go straight on the extension's page. Several tabs stay as [Press Enter] pages.
+        /// </summary>
+        public void ChangeLayout(ExtensionLayout layout, bool hostTabbed)
+        {
+            bool tabs=UsesTabs(hostTabbed);
+            Layout=layout;
+            if (!tabs || UsesTabs(hostTabbed)) return;
+            var top=ExtensionPages.Concat(Settings.Select(s=>s.ExtensionPage)).Select(p=>p.Split('/')[0]).Distinct().ToList();
+            if (top.Count==1 && top[0].Length>0) DissolvePage(top[0]);
+        }
+
+        /// <summary>Removes a page but keeps its lines: its settings and subpages move to the page above it.</summary>
+        public void DissolvePage(string path)
+        {
+            int slash=path.LastIndexOf('/');
+            string parent=slash<0 ? "" : path.Substring(0,slash), below=path+"/";
+            string Up(string p) => p==path ? parent : p.StartsWith(below,StringComparison.Ordinal) ?
+                (parent.Length==0 ? "" : parent+"/")+p.Substring(below.Length) : p;
+            var pages=ExtensionPages.Concat(Settings.Select(s=>s.ExtensionPage)).Distinct().ToList();
+            var taken=new HashSet<string>(pages.Where(p=>Up(p)==p),StringComparer.OrdinalIgnoreCase);
+            string clash=pages.FirstOrDefault(p=>p.StartsWith(below,StringComparison.Ordinal) && taken.Contains(Up(p)));
+            if (clash!=null) throw new InvalidOperationException("The page above already has a page called "+clash.Substring(below.Length)+". Rename one of them first.");
+            // checks for equal labels before it changes anything
+            MoveSettings(Settings.Where(s=>s.ExtensionPage==path).ToList(),parent);
+            foreach (var s in Settings)
+            {
+                s.ExtensionPage=Up(s.ExtensionPage);
+                if (s.DependsOn!=null) s.DependsOnPage=Up(s.DependsOnPage ?? "");
+            }
+            var kept=ExtensionPages.Where(p=>p!=path).Select(Up).ToList();
+            ExtensionPages.Clear();
+            ExtensionPages.AddRange(kept);
+        }
+
         public void RemoveSettings(IEnumerable<TweakSetting> selected)
         {
             var gone = new HashSet<TweakSetting>(selected);

@@ -205,7 +205,7 @@ namespace NF2BiosTool
                 {
                     var detailBox = new TextBox
                     {
-                        Text = details, IsReadOnly = true, FontFamily = Res<FontFamily>("MonoFont", Theme.MonoFont), FontSize = 11.5,
+                        Text = details, IsReadOnly = true, AcceptsReturn = true, FontFamily = Res<FontFamily>("MonoFont", Theme.MonoFont), FontSize = 11.5,
                         TextWrapping = TextWrapping.NoWrap, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 220, Margin = new Thickness(0, 6, 0, 0),
                         VerticalContentAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed,

@@ -28,7 +28,7 @@ namespace NF2BiosTool
             {
                 target.Items.Add(new KeyValuePair<int,string>(-1, "Automatic (page with space)"));
                 target.Items.AddRange(screen.Pages().Where(p => p.Key > 0));
-                var mode = new PickDialog.Choice { Label = "Layout", Selected = (int)ExtensionLayout.Automatic };
+                var mode = new PickDialog.Choice { Label = "Layout", Selected = (int)ExtensionLayout.Classic };
                 foreach (ExtensionLayout layout in Enum.GetValues(typeof(ExtensionLayout)))
                     mode.Items.Add(new KeyValuePair<int,string>((int)layout, layout.ToString()));
                 choices.Add(mode);
@@ -562,8 +562,10 @@ namespace NF2BiosTool
             var snapshot=BusyWindow.Run("Setup extension","Reading the extension...",() => award.Build(null));
             bool quick = command!=null && command!="Manage";
             var set = editing ? (pendingExtension!=null ? TweakSet.FromXml(pendingExtension.ToXml()) : TweakSet.ReadExtension(award,installed)) :
-                importedExtension!=null ? TweakSet.FromXml(importedExtension.ToXml()) : new TweakSet { Layout=ExtensionLayout.Automatic };
+                importedExtension!=null ? TweakSet.FromXml(importedExtension.ToXml()) : new TweakSet();
             bool imported = !editing && importedExtension!=null;
+            // Automatic would put a set without pages on a tab of its own, one level more than the set has.
+            if (imported && set.Layout==ExtensionLayout.Automatic && !HasPages(set)) set.Layout=ExtensionLayout.Classic;
             importedExtension = null;
             string current = folder?.ExtensionPath ?? "";
             bool Tabbed() => set.UsesTabs(hostScreen.Tabbed);
@@ -576,6 +578,7 @@ namespace NF2BiosTool
             var tabList=new ComboBox { Width=140,ToolTip="Active extension tab" };
             tabTools.Children.Add(tabList);
             bool updatingTabs=false;
+            bool HasPages(TweakSet s) => s.ExtensionPages.Count>0 || s.Settings.Any(x=>x.ExtensionPage.Length>0);
             string[] Tabs() => Paths().Where(p=>p.Length>0 && !p.Contains("/")).ToArray();
             string Destination(string path) => Tabbed() && path=="" ? (string)tabList.SelectedItem : path;
             int selectedIndex=-1;
@@ -612,6 +615,7 @@ namespace NF2BiosTool
                     tabList.SelectedItem=current.Split('/')[0];
                     updatingTabs=false;
                 }
+                else if (!Paths().Contains(current)) current="";
                 var links=Paths().Skip(1).ToList();
                 pageColumn.Visibility=links.Count==0 ? Visibility.Collapsed : Visibility.Visible;
                 bootSteps=bootSteps ?? BootSteps(award);
@@ -629,7 +633,7 @@ namespace NF2BiosTool
                 if (list.SelectedItem!=null) list.ScrollIntoView(list.SelectedItem);
                 status.Text = $"{set.Settings.Count} settings   •   {links.Count} page links   •   {rows.Count} / 255 rows, subject to available BIOS space";
             }
-            void Button(Panel bar,string label,Action action)
+            Button Button(Panel bar,string label,Action action)
             {
                 var b = new Button { Content = label, Margin = bar==exports ? new Thickness(0) : bar==tabTools ? new Thickness(4,0,0,0) : new Thickness(0,8,6,0) };
                 b.Click += (sender,args) => {
@@ -637,6 +641,7 @@ namespace NF2BiosTool
                     catch (Exception ex) { Dialogs.Error(win,"Setup extension",ex.Message); }
                 };
                 bar.Children.Add(b);
+                return b;
             }
             bool Edit(int index)
             {
@@ -764,17 +769,18 @@ namespace NF2BiosTool
                 return true;
             }
 
-            bool EditLink(string tab=null)
+            bool EditLink(string old)
             {
-                string old=tab ?? item.ExtensionPath;
+                int oldSlash=old.LastIndexOf('/');
+                string oldParent=oldSlash<0 ? "" : old.Substring(0,oldSlash);
                 bool isTab=Tabbed() && !old.Contains("/");
                 var parents=Paths().Where(p=>p!=old && !p.StartsWith(old+"/",StringComparison.Ordinal)).ToList();
                 if (Tabbed() && !isTab) parents.Remove("");
-                var host=new PickDialog.Choice { Label="Entry on",Selected=parents.IndexOf(current) };
+                var host=new PickDialog.Choice { Label="Entry on",Selected=parents.IndexOf(oldParent) };
                 for (int i=0;i<parents.Count;i++) host.Items.Add(new System.Collections.Generic.KeyValuePair<int,string>(i,parents[i]=="" ? name.Text : parents[i]));
                 var prompt=isTab ? new PickDialog("Rename extension tab","Choose a label for this tab.",new PickDialog.Choice[0],"Rename","Label",old,41) { Owner=win } :
                     new PickDialog("Edit [Press Enter]","Move the entry or rename its page. All nested settings follow it.",
-                    new[]{host},"Apply","Label",item.Name,41) { Owner=win };
+                    new[]{host},"Apply","Label",old.Substring(oldSlash+1),41) { Owner=win };
                 if (prompt.ShowDialog()!=true) return false;
                 string label=prompt.TextResult.Trim();
                 string parent=isTab ? "" : parents[prompt.Result[0]];
@@ -793,7 +799,32 @@ namespace NF2BiosTool
                     x.ExtensionPage=path+x.ExtensionPage.Substring(old.Length);
                 foreach (var x in set.Settings.Where(x=>x.DependsOn!=null && (x.DependsOnPage==old || (x.DependsOnPage ?? "").StartsWith(old+"/",StringComparison.Ordinal))))
                     x.DependsOnPage=path+x.DependsOnPage.Substring(old.Length);
-                if (isTab) current=path;
+                if (current==old || current.StartsWith(old+"/",StringComparison.Ordinal)) current=path+current.Substring(old.Length);
+                return true;
+            }
+            // Takes a [Press Enter] page or a tab away, with its lines or without them.
+            bool RemoveLink(string path)
+            {
+                int slash=path.LastIndexOf('/');
+                string label=path.Substring(slash+1);
+                bool isTab=Tabbed() && slash<0;
+                if (isTab && Tabs().Length==1)
+                    throw new InvalidOperationException("The tabbed layout needs at least one tab. To put the settings straight on the extension's page, set Layout to Classic Award (Manage set...).");
+                bool empty=!Paths().Any(p=>p.StartsWith(path+"/",StringComparison.Ordinal)) && set.Settings.All(x=>x.ExtensionPage!=path);
+                if (isTab || empty)
+                {
+                    if (!Dialogs.Confirm(win,isTab ? "Remove tab" : "Remove page","Remove "+label+(empty ? "?" : " and all its settings and subpages?"),"Remove","Cancel",true)) return false;
+                    set.RemoveExtensionPage(path);
+                    return true;
+                }
+                string above=slash<0 ? name.Text.Trim() : path.Substring(0,slash);
+                var answer=Dialogs.Ask(win,DialogKind.Question,"Remove page","What should happen to the settings and subpages of "+label+"?",null,
+                    new DialogChoice("Keep them",MessageBoxResult.Yes,ChoiceStyle.Primary) { Description="Remove only the [Press Enter] entry. Its settings and subpages move to "+above+"." },
+                    new DialogChoice("Remove them too",MessageBoxResult.No,ChoiceStyle.Danger) { Description="Remove the entry with all its settings, register writes and subpages." },
+                    DialogChoice.Cancel());
+                if (answer==MessageBoxResult.Yes) set.DissolvePage(path);
+                else if (answer==MessageBoxResult.No) set.RemoveExtensionPage(path);
+                else return false;
                 return true;
             }
             bool MoveTo(int index, int[] group=null)
@@ -821,7 +852,7 @@ namespace NF2BiosTool
                 // restore its tab structure instead of nesting it under Main.
                 if (set.Settings.Count==0 && (set.ExtensionPages.Count==0 ||
                     (set.ExtensionPages.Count==1 && set.ExtensionPages[0]=="Main")) &&
-                    added.Layout!=ExtensionLayout.Classic)
+                    added.Layout!=ExtensionLayout.Classic && HasPages(added))
                 {
                     set=added;
                     layout.SelectedIndex=(int)set.Layout;
@@ -833,7 +864,8 @@ namespace NF2BiosTool
             }
             layout.SelectionChanged+=(sender,args)=>{
                 if (layout.SelectedIndex<0) return;
-                set.Layout=(ExtensionLayout)layout.SelectedIndex;
+                try { set.ChangeLayout((ExtensionLayout)layout.SelectedIndex,hostScreen.Tabbed); }
+                catch (Exception ex) { Dialogs.Error(win,"Setup extension",ex.Message); }
                 if (!Tabbed()) current="";
                 Refresh(-1);
             };
@@ -861,9 +893,7 @@ namespace NF2BiosTool
             Button(tabTools,"←",()=>ShiftTab(-1));
             Button(tabTools,"→",()=>ShiftTab(1));
             Button(tabTools,"Remove tab",()=>{
-                string path=(string)tabList.SelectedItem;
-                if (!Dialogs.Confirm(win,"Remove tab","Remove "+path+" and all its settings and subpages?","Remove","Cancel",true)) return;
-                set.RemoveExtensionPage(path);
+                if (!RemoveLink((string)tabList.SelectedItem)) return;
                 current="";
                 Refresh(-1);
             });
@@ -871,10 +901,13 @@ namespace NF2BiosTool
                 int i=list.SelectedIndex;
                 AddSet(i<0 ? current : i<set.Settings.Count ? set.Settings[i].ExtensionPage : Paths()[1+i-set.Settings.Count]);
             });
+            // the page of the selected [Press Enter] row, null for anything else
+            string SelectedLink() => list.SelectedItems.Count==1 && list.SelectedIndex>=set.Settings.Count ?
+                Paths()[1+list.SelectedIndex-set.Settings.Count] : null;
             int SelectedSetting()
             {
                 if (list.SelectedIndex>=set.Settings.Count)
-                    throw new ArgumentException("Select a setting. Page links can be changed from the Setup editor after applying.");
+                    throw new ArgumentException("Select a setting.");
                 return list.SelectedIndex;
             }
             Button(tools,"Add setting...",() => {
@@ -891,7 +924,7 @@ namespace NF2BiosTool
             int[] SelectedSettings()
             {
                 var picked=list.SelectedItems.OfType<ExtensionRow>().Select(r=>r.Number-1).Where(i=>i>=0 && i<set.Settings.Count).OrderBy(i=>i).ToArray();
-                if (picked.Length==0) throw new ArgumentException("Select a setting. Page links can be changed from the Setup editor after applying.");
+                if (picked.Length==0) throw new ArgumentException("Select a setting. A [Press Enter] page has only Edit and Remove here.");
                 return picked;
             }
             void Reselect(System.Collections.Generic.IEnumerable<TweakSetting> keep)
@@ -903,7 +936,12 @@ namespace NF2BiosTool
                 foreach (var r in rows) list.SelectedItems.Add(r);
                 list.ScrollIntoView(rows[0]);
             }
-            list.SelectionChanged+=(s,e)=>rowTools.IsEnabled=list.SelectedItems.OfType<ExtensionRow>().Any(r=>r.Number-1<set.Settings.Count);
+            Button editRow=null, removeRow=null;
+            list.SelectionChanged+=(s,e)=>{
+                bool settings=list.SelectedItems.OfType<ExtensionRow>().Any(r=>r.Number-1<set.Settings.Count);
+                rowTools.IsEnabled=settings || SelectedLink()!=null;
+                foreach (UIElement b in rowTools.Children) b.IsEnabled=settings || b==editRow || b==removeRow;
+            };
             void Shift(int step)
             {
                 var group=SelectedSettings();
@@ -934,7 +972,9 @@ namespace NF2BiosTool
                 var moving=group.Select(k=>set.Settings[k]).ToList();
                 if (MoveTo(group[0],group)) Reselect(moving);
             });
-            Button(rowTools,"Edit...",() => {
+            editRow=Button(rowTools,"Edit...",() => {
+                string link=SelectedLink();
+                if (link!=null) { if (EditLink(link)) Refresh(list.SelectedIndex); return; }
                 int i=SelectedSetting();
                 if (i<0) return;
                 if (!set.Settings[i].IsLabelLine) Edit(i);
@@ -945,7 +985,9 @@ namespace NF2BiosTool
                 var picked=group.Select(k=>set.Settings[k]).ToList();
                 if (DependsOn(win,set,group)) { Refresh(group[0]); Reselect(picked); }
             });
-            Button(rowTools,"Remove",() => {
+            removeRow=Button(rowTools,"Remove",() => {
+                string link=SelectedLink();
+                if (link!=null) { if (RemoveLink(link)) Refresh(list.SelectedIndex); return; }
                 var group=SelectedSettings();
                 if (group.Length>1 && !Dialogs.Confirm(win,"Remove settings","Remove all "+group.Length+" selected settings and their register writes?","Remove","Cancel",true)) return;
                 set.RemoveSettings(group.Select(i => set.Settings[i]));
@@ -1155,18 +1197,12 @@ namespace NF2BiosTool
                         else if (command=="Edit" && i>=0) changed=Edit(i);
                         if (command=="DependsOn" && i>=0) changed=DependsOn(win,set,indices);
                         if (command=="Move" && i>=0) changed=MoveTo(i,indices);
-                        if ((command=="Rename" || command=="Move") && item?.Extension!=null) changed=EditLink();
+                        if ((command=="Rename" || command=="Move") && item?.Extension!=null) changed=EditLink(item.ExtensionPath);
                         if (command=="Remove" && i>=0 &&
                             Dialogs.Confirm(win,"Remove setting",indices.Length==1 ? "Remove "+item.Name+"?" :
                                 "Remove all "+indices.Length+" selected settings and their associated writes?"))
                         { set.RemoveSettings(indices.Select(k => set.Settings[k])); changed=true; }
-                        if (command=="Remove" && item?.Extension!=null &&
-                            Dialogs.Confirm(win,"Remove page","Remove "+item.Name+" and all its subpages and settings?","Remove","Cancel",true))
-                        {
-                            string path=item.ExtensionPath;
-                            set.RemoveExtensionPage(path);
-                            changed=true;
-                        }
+                        if (command=="Remove" && item?.Extension!=null) changed=RemoveLink(item.ExtensionPath);
                         if ((command=="Up" || command=="Down") && i>=0)
                         {
                             int step=command=="Up" ? -1 : 1;

@@ -61,6 +61,42 @@ static class ImageRegression
             replaced.Settings.Single(x=>x.ExtensionPage=="Child").Item.Name=="Other" &&
             replaced.Settings.Single(x=>x.ExtensionPage=="Child/More").Item.Name=="Timing","Replace preserves extension descendants");
         Check(root.Settings.Count==0 && field.ExtensionPage=="","Set imports preserve source and previous state");
+        TestExtensionLayouts();
+    }
+
+    /// <summary>Tabs need a page to put the lines on; leaving the tabbed layout takes a lone tab away again.</summary>
+    static void TestExtensionLayouts()
+    {
+        TweakSetting Row(string name, string page, string parent=null)
+        {
+            var x=new TweakSetting { ExtensionPage=page, DependsOn=parent, DependsOnPage=parent==null ? "" : page };
+            x.Item.Name=name;
+            x.Item.CmosIndex=0x40;
+            x.Item.CmosMask=1;
+            x.Item.KeyInMax=1;
+            return x;
+        }
+        var set=new TweakSet { Layout=ExtensionLayout.Automatic, Settings={ Row("Parent",""), Row("Child","","Parent") } };
+        set.PrepareTabs();
+        Check(set.ExtensionPages.SequenceEqual(new[]{"Main"}) && set.Settings.All(x=>x.ExtensionPage=="Main"),"Tabs put flat settings on a tab");
+        set.ChangeLayout(ExtensionLayout.Tabbed,true);
+        Check(set.ExtensionPages.Count==1,"Another tabbed layout keeps the tab");
+        set.ExtensionPages.Add("Main/More");
+        set.Settings.Add(Row("Deep","Main/More","Parent"));
+        set.Settings[2].DependsOnPage="Main";
+        set.ChangeLayout(ExtensionLayout.Classic,true);
+        Check(set.ExtensionPages.SequenceEqual(new[]{"More"}) && set.Settings.Select(x=>x.ExtensionPage).SequenceEqual(new[]{"","","More"}) &&
+            set.Settings.Skip(1).All(x=>x.DependsOn=="Parent" && x.DependsOnPage==""),"Classic takes the only tab away and keeps its lines and links");
+        set.ChangeLayout(ExtensionLayout.Classic,true);
+        Check(set.ExtensionPages.SequenceEqual(new[]{"More"}),"Classic pages stay when the layout does not change");
+
+        var two=new TweakSet { Layout=ExtensionLayout.Tabbed, ExtensionPages={ "A","B" }, Settings={ Row("One","A"), Row("Two","B") } };
+        two.ChangeLayout(ExtensionLayout.Classic,false);
+        Check(two.ExtensionPages.SequenceEqual(new[]{"A","B"}) && two.Settings[1].ExtensionPage=="B","Several tabs become pages");
+        two.Settings.Add(Row("two",""));
+        bool refused=false;
+        try { two.DissolvePage("B"); } catch (InvalidOperationException) { refused=true; }
+        Check(refused && two.ExtensionPages.Count==2 && two.Settings[1].ExtensionPage=="B","Equal labels keep the page");
     }
 
     static void Main(string[] args)

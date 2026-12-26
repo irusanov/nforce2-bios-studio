@@ -1161,7 +1161,9 @@ subpages and, in the tabbed layout, tabs.
 1. Select the page that gets the entry and choose *Setup extension...*, or *Insert extension from file...* for a saved one.
 2. In the window set the *Menu label* and the *Layout* (*Classic Award*, *Automatic* or *Tabbed Award*). Fill it with *Add set to
    page...*, *Add setting...* and *Add [Press Enter]...* (a subpage). The buttons after them move, edit, link or remove the
-   selected rows.
+   selected rows. *Classic Award* puts the settings straight behind the menu entry. *Tabbed Award*, and *Automatic* on a BIOS with
+   setup tabs (ASUS), always have at least one tab, called *Main* until you rename it. Going back from one tab to *Classic Award*
+   takes that tab away and keeps its settings. *Remove* on a [Press Enter] page asks whether its settings move up a level or go too.
 3. *Validate and apply* builds the pages, tests them in the emulator and puts them into the image after you confirm.
 
 After that the extension's pages are in the Setup editor's tree and work like BIOS pages, with the same commands and keys. The
