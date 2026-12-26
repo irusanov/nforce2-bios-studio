@@ -369,7 +369,6 @@ namespace NF2BiosTool.Core
                 byOffset.Add(item.Offset, item);
             }
             if (p + 1 != bar || code[p] != 0) throw new FormatException(string.Format("Setup items end at {0:X4}h, expected {1:X4}h.", p + 1, bar));
-            foreach (var item in Items.Where(i => i.DependsOffset >= 0)) item.DependsOn = ItemAt(item.DependsOffset);
 
             p = bar;
             var tabs = ReadLines(ref p);
@@ -379,6 +378,11 @@ namespace NF2BiosTool.Core
             p = ReadPages(p);
             pagesEnd = p;
             if (extension != null) extension.PagesEnd = ReadPages(extension.Start);
+            // an item another one depends on may be known only from here; ItemAt adds it to the list
+            for (int i = 0; i < Items.Count; i++)
+                if (Items[i].DependsOffset >= 0) Items[i].DependsOn = ItemAt(Items[i].DependsOffset);
+            if (extension != null) extension.PagesEnd = Items.Where(i => i.Offset >= extension.Start).Select(i => i.Offset + i.Length).Concat(new[] { extension.PagesEnd }).Max();
+            Items.Sort((a, b) => a.Offset.CompareTo(b.Offset));
             foreach (var line in tabs.Concat(Pages.SelectMany(x => x.Lines)).Where(l => l.Kind == AmiLineKind.Page))
             {
                 line.Target = Pages.FirstOrDefault(x => x.Offset == line.TargetOffset);
@@ -762,6 +766,13 @@ namespace NF2BiosTool.Core
                 foreach (int i in defaults.OutsideChecksum.Where(i => i < MapSize)) Reserve(i, "Used by BIOS code, outside the checksum");
             }
 
+            foreach (int bit in CodeBits())
+                if (Bits[bit >> 3, bit & 7].State == CmosBitState.Free)
+                {
+                    Bits[bit >> 3, bit & 7].State = CmosBitState.Reserved;
+                    Bits[bit >> 3, bit & 7].ReservedReason = "Used by BIOS code";
+                }
+
             foreach (var item in Items)
             {
                 var entry = new SetupItem
@@ -806,7 +817,7 @@ namespace NF2BiosTool.Core
             var sb = new StringBuilder();
             sb.AppendLine("CMOS map from the AMI BIOS setup items");
             sb.AppendLine(string.Format("{0} items on {1} pages. Bits 7..0: S = setup item, X = shared by several items, R = reserved, . = free", Items.Count, Pages.Count));
-            sb.AppendLine("Free = not used by any setup item or known BIOS location; bits that BIOS code uses on its own are not detected.");
+            sb.AppendLine("Free = not used by any setup item or by BIOS code in one of the known ways; other uses by BIOS code are not detected.");
             if (defaults != null) sb.AppendLine(string.Format("Checksums: 10h-2Dh in 2Eh/2Fh, 37h-{0:X2}h in 3Eh/3Fh. Above {0:X2}h no checksum and no defaults.", defaults.Last));
             sb.AppendLine();
             sb.AppendLine("CMOS  bits      used  free  items / notes");

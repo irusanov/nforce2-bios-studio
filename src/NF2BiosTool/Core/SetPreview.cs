@@ -76,6 +76,16 @@ namespace NF2BiosTool.Core
                 }));
         }
 
+        /// <summary>For a page of an AMI setup. CMOS bits in a set mean nothing there, so lines match by their label only.</summary>
+        public static SetPreview ForAmi(TweakSet set, AmiSetup setup, AmiSetupPage page)
+        {
+            return new SetPreview(set, false, "", page.Lines.Where(l => l.Kind != AmiLineKind.Gap && l.Text.Trim().Length > 0).Select(l => new PageLine
+            {
+                Page = "", Name = l.Text.Trim(), IsLabelLine = l.Item == null, IsSetting = l.Item != null && setup.IsNewSetting(l.Item),
+                CmosIndex = -1, Min = 0, Max = l.Item == null || l.Item.Kind != AmiItemKind.Options ? -1 : l.Item.Options.Count - 1,
+            }));
+        }
+
         /// <summary>
         /// For the page Prepare BIOS makes. sys and lang are copies that already have it, with the BIOS items on it that share
         /// CMOS bits with the whole set. An item goes there only with a ticked setting.

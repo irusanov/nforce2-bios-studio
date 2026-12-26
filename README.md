@@ -191,7 +191,7 @@ If the Command Rate hook is installed, a BPL change asks whether to upgrade or d
   lists the ROMs in the order they run; the arrows move the selected one and *Check conflicts...* looks for ISA ROMs that write
   the same registers as another ROM or a boot hook. *Test in emulator...* runs the ROM in the emulator, *Remove* takes it out. *Save late
   writes in ISA ROM* is explained under [Early and Late register writes](#early-and-late-register-writes-experimental). AMI
-  images have no ISA slot, so there the ROM takes the place of a PCI ROM part.
+  images have no ISA slot, so there the ROM takes the place of a PCI ROM part. Settings on AMI setup pages don't need it.
 - **PCI option ROMs:** *Choose ROM...*, then *Update / add* or *Put on device...*. *Remove selected* removes the ROM selected in the list.
 
 Both can fix a wrong ROM checksum when inserting.
@@ -305,11 +305,17 @@ What can be changed, with the same buttons and keys as on Award images:
 - **Lines:** move up or down, move to another page, add blank lines, separators and label lines.
 - **Hide / Show again** (Del): switches lines off in their place, also submenus and commands. It is the *Show* column of AMIBCP. Setup
   ignores the switch for pages of the menu bar; remove those instead.
-- **Take off the page** (Ctrl+Del): removes the line, which makes room. The item stays under *Not on a page*, and *Add item...* brings it
+- **Take off the page** (Ctrl+Del): removes the line, which makes room. The item stays under *Not on a page*, and *Add BIOS item...* brings it
   back. Submenus and commands can't be taken off.
 - **Access level:** Supervisor, User, Extended User or Reserved, as AMIBCP names them.
 - **Depends on:** setup hides the item while another item has one of the ticked values. It can't be set for items that BIOS code sets
   up, because that code decides it.
+- **New settings:** *Add setting...* makes an item below the selected line: label, help, a list of options or a typed number, CMOS bits
+  and register writes, in the same window as on Award. Enter opens it again (*Edit setting*), also for items of the BIOS that no BIOS
+  code sets up. *Delete setting...* (Shift+Del) removes it with its defaults and writes. No option ROM is needed, and the LAN boot ROM stays.
+- **Sets:** *Add set to page...* puts settings of a tweak set on the page and *Save as set...* writes the selected ones to a file, the
+  same files as on Award. Each setting gets free CMOS bits here. Settings that change the ROMSIP table and Command Rate need the Award
+  code, so they are left out and the window names them.
 - **Remove:** takes an item that is on no page out for good, which makes room.
 - **Pages:** the *Page* button adds a submenu page or a page in the menu bar, renames a page and removes one. *Move to new page...* puts
   the selected lines on a page of their own. The items only a removed page showed go to *Not on a page*.
@@ -319,20 +325,20 @@ changes in it. Its own keys work, a click selects a line, F2 goes to that line i
 a CMOS of its own with the optimal or the fail-safe defaults, so nothing you set there changes the image. There is no board behind it:
 temperatures, voltages, memory, processor and drives are not real, and the pages that list boot drives stay hidden.
 
-Not possible yet: new settings.
-
 The room is small. The setup lines sit between other data, so new ones must fit in the bytes left there (13 on the K7NF2-RAID 1.20).
-An item line takes 3 bytes, a label line 4, a blank line 2, a dependency 2 and one for each value,
+A new setting takes 14 bytes and 2 for each option, or 17 as a typed number. An item line takes 3 bytes, a label line 4, a blank line 2, a dependency 2 and one for each value,
 a page 9 to 11 and its menu entry 8 to 10. Lines taken off, removed items (9 bytes and up) and removed pages give theirs back. The 1.20
 BIOS has two pages nothing opens, *System Clock Settings* and *RAID Disk Configuration*; without them the room is 77 bytes.
 
 *Make room* on the *BIOS patches* page adds 1,207 bytes (experimental). `SETSVR_CSEG` can't grow, because `SMBIOS_CSEG` follows it in
 memory at 2F180h. That one ends at 2FB43h, and no section uses the memory from there to 30000h, which the 16-bit pointers of setup
 still reach. The tool makes `SMBIOS_CSEG` longer by that gap, so POST copies the added bytes along with it. They start with `$NFS` and
-their length. Pages that don't fit in the old place go there; items and the menu bar stay. Checked by running the BIOS's own loader and
+their length. Pages that don't fit in the old place go there, then items that a page shows or another item depends on; the menu bar stays.
+The memory tweaks with the drive strength of each DIMM (28 settings) nearly fill it. Checked by running the BIOS's own loader and
 setup, not on a board: BIOS code that uses the gap without declaring it would show only there.
 
-*Enable upper CMOS* is not needed on AMI. The BIOS saves both banks, and its checksum and defaults reach up to A6h.
+*Enable upper CMOS* is not needed on AMI. The BIOS saves both banks, and its checksum and defaults reach up to A6h,
+or C7h once there are new settings.
 
 How it is stored:
 - **Where:** the SLAB part (1Bh) holds the BIOS segments. Setup is in its `SETSVR_CSEG`: `$MPT`, then words pointing at the item
@@ -347,7 +353,16 @@ How it is stored:
   offsets (counted from 18h) and the strings. Added strings make the table longer, so all offsets and that dword move with it.
 - **Defaults:** `$SDS` in `RUN_CSEG` (fail-safe) and `$SDSPOST` in `POST_CSEG` (optimal), a byte for each CMOS index from 10h. They
   count up to A6h on this BIOS.
-- **Checksums:** 10h-2Dh in 2Eh/2Fh and 37h-A6h in 3Eh/3Fh. Bytes on the list behind `$SDS` are left out; BIOS code uses them, so the
+- **CMOS bits of new settings:** both tables of defaults go on to C7h, and a word behind `$SDS` (`RUN_CSEG` 942h) holds the last index that
+  counts, A6h. The first new setting raises it to C7h, so the BIOS itself loads defaults for these 33 bytes, saves them and counts them
+  in the checksum. The first start after flashing may find a wrong checksum and load the fail-safe defaults, once. Bits below A7h are never
+  picked: the BIOS uses more of them than its setup items show. The map marks those it can find in the code as reserved.
+- **Register writes of new settings:** `SMI_STRUCSEG` lists the SMI handlers, each with a function POST calls at checkpoint 20h (before the
+  PCI devices are set up) and one at 90h (after its own chipset code). The writes sit behind that list, marked `$NFW`, in front of the
+  two functions of one handler that is always there: early settings at 20h, the others at 90h. Then the BIOS's own function runs. POST has checked CMOS at
+  checkpoint 04h by then. The tool runs the code in its emulator against 300 random cases before it goes into the image. An item hidden by
+  its parent writes nothing. It works together with the multiplier patch, which follows it in the same section.
+- **Checksums:** 10h-2Dh in 2Eh/2Fh and 37h-A6h (or C7h) in 3Eh/3Fh. Bytes on the list behind `$SDS` are left out; BIOS code uses them, so the
   map shows them as reserved. The passwords are 6 bytes each at 37h and 58h.
 - **List, set by BIOS code:** the options are chosen while setup runs, so the image has no list of them (TRAS, boot devices). Their
   defaults are shown as numbers.
@@ -790,7 +805,7 @@ instead of assuming 442Eh.
   compressed, and one handler address changes. Nothing else does.
 - Checked on 1.20, 1.30 and digitalbath's mods by running the BIOS's own SMM code in an emulator: switches, queries, locked and mobile CPUs, a CPU without the
   MobilDebug register, and the BIOS's own commands, which do the same as before. It never ran on the board.
-- *Add and set from Setup* is not available. The K7NF2-RAID has no multiplier setting, and the tool can't add settings to AMI Setup.
+- *Add and set from Setup* is not available. The K7NF2-RAID has no multiplier setting of its own.
 
 **Second variant: multiplier from Setup.** *Add and set from Setup* adds the same patch, and the BIOS then switches to the multiplier chosen in Setup during
 startup, before Setup opens and before the OS loads, also on a locked CPU. On an image that already has the patch the button is *Set from Setup*, and
@@ -1258,6 +1273,8 @@ sets an item's fail-safe and optimized defaults. All of them change the loaded i
 - BPL: export and re-import give an identical image. NVMM 4.35 fits and is relocated; NVDAMC 3.xx is refused.
 - K7NF2-RAID stock 1.20 (Dec 26): saving without changes and re-importing the BPL give a byte-identical file. A ROMSIP edit,
   replacing, adding and removing parts all verify, and every part record sums to zero.
+- New settings (Dec 26), stock 1.20 and 1.30 and digitalbath's mods, in the emulator: the BIOS's own setup draws, changes and saves them, its POST code loads
+  their defaults and accepts the checksum, and the calls at checkpoints 20h and 90h write the chosen values and otherwise do what they did.
 
 **Not tested on hardware.** Flash modified images only with a way to recover (hot-flash or a second chip).
 AMI BPL swaps in particular have never been tried on a board. Adding large parts to an AMI image moves the

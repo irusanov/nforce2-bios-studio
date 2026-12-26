@@ -3258,7 +3258,7 @@ namespace NF2BiosTool
             }
             catch (InvalidOperationException ex)
             {
-                Dialogs.Show(this, ex.Message, "Setup editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Dialogs.Show(OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? this, ex.Message, "Setup editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
             catch (Exception ex)
@@ -3272,7 +3272,7 @@ namespace NF2BiosTool
         {
             if (bios is AmiBios)
             {
-                if (amiSetupView == null) amiSetupView = new AmiSetupView(ApplyAmiEdit, OpenAmiScreen);
+                if (amiSetupView == null) amiSetupView = CreateAmiSetupView();
                 amiSetupView.Show(cmosMap as AmiSetup, CmosSummaryText.Text); // the summary says why it could not be read
                 SetupEditorHost.Content = amiSetupView;
                 return;
@@ -3436,9 +3436,10 @@ namespace NF2BiosTool
             TweaksEditor.IsEnabled = false;
             TweaksItemGrid.ItemsSource = null;
             TweaksMessagesText.Visibility = Visibility.Collapsed;
-            var settingsRom = bios != null ? bios.FindLegacyRomModule() : null;
+            // the ROM found on AMI images is the one for booting from the LAN
+            var settingsRom = bios is AwardBios ? bios.FindLegacyRomModule() : null;
             TweaksSaveRomButton.IsEnabled = TweaksEmulateButton.IsEnabled = SafeData(settingsRom) != null;
-            SettingsRomCard.State = settingsRom == null ? "No option ROM in this image yet. The Setup editor adds it with the first page." : "In this image: " + settingsRom.Name + ".";
+            SettingsRomCard.State = bios is AmiBios ? AmiWritesState() : settingsRom == null ? "No option ROM in this image yet. The Setup editor adds it with the first page." : "In this image: " + settingsRom.Name + ".";
             tableRom = null;
             tweaksState = null;
 
@@ -4655,11 +4656,7 @@ namespace NF2BiosTool
             var amiSetup = cmosMap as AmiSetup;
             if (bios is AmiBios && amiSetup != null)
             {
-                if (amiSetup.RoomToAdd > 0 && Dialogs.Confirm(this, "Make room",
-                        string.Format("Adds {0:N0} bytes for setup pages, submenus and lines ({1} are free now).{2}{2}", amiSetup.RoomToAdd, amiSetup.FreeBytes, Environment.NewLine) +
-                        "They go into memory behind another part of the BIOS that no part claims. Checked with the BIOS's own loader and setup in the emulator, not on a board. " +
-                        "AMIBCP may not open the image once pages use the added room.", "Make room", "Cancel"))
-                    ApplyAmiEdit("room", s => s.AddRoom());
+                MakeAmiRoom(amiSetup);
                 return;
             }
             var award = bios as AwardBios;
@@ -5124,15 +5121,16 @@ namespace NF2BiosTool
             parsed.Writes.AddRange(actions);
             return parsed;
         }
-        private static IEnumerable<TweakOptionRow> LookupRows(TweaksMenu.ItemDef def, NftField field)
+        private static IEnumerable<TweakOptionRow> LookupRows(TweaksMenu.ItemDef def, NftField field) { return LookupRows(def, field?.Lut ?? new List<ushort>()); }
+        private static IEnumerable<TweakOptionRow> LookupRows(TweaksMenu.ItemDef def, IList<ushort> lut)
         {
-            int count = field?.Lut.Count ?? 0;
+            int count = lut.Count;
             int rows = def.KeyInMax > 0 ? count + 1 : def.Options.Count;
             for (int i = 0; i < rows; i++)
                 yield return new TweakOptionRow
                 {
                     Label = def.KeyInMax == 0 ? def.Options[i] : i == 0 ? "Auto" : i.ToString(),
-                    Value = i == 0 || count == 0 ? "" : i <= count ? field.Lut[i - 1].ToString("X") : "skip"
+                    Value = i == 0 || count == 0 ? "" : i <= count ? lut[i - 1].ToString("X") : "skip"
                 };
         }
 

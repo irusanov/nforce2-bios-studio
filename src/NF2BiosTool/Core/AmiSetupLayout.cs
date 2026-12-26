@@ -11,7 +11,7 @@ namespace NF2BiosTool.Core
     /// finds an item through the line that shows it.
     ///
     /// The room is the block itself and the zeros that pad it to 16 bytes, and the place AddRoom adds (AmiSetupRoom.cs), which takes
-    /// the pages that don't fit in the block. Bytes a change frees are filled with F4h, so that the
+    /// what doesn't fit in the block: pages, and behind them items. Bytes a change frees are filled with F4h, so that the
     /// next one can tell them from data.
     /// </summary>
     public sealed partial class AmiSetup
@@ -29,14 +29,15 @@ namespace NF2BiosTool.Core
 
         private sealed class Layout
         {
+            /// <summary>The last ItemsAdded of them go into the added part.</summary>
             public List<Record> Items;
+            public int ItemsAdded;
             /// <summary>The menu bar, then the pages: old offset and lines, the title lines too.</summary>
             public List<KeyValuePair<int, List<Record>>> Pages;
 
             public List<Record> Page(AmiSetupPage page) { return Pages.First(p => p.Key == page.Offset).Value; }
             public Record Item(AmiSetupItem item) { return Items.First(i => i.Old == item.Offset); }
-            public int ItemsLength { get { return Items.Sum(i => i.Data.Length) + 1; } }
-            public int Length { get { return ItemsLength + Pages.Sum(PageLength); } }
+            public int Length { get { return Items.Sum(i => i.Data.Length) + 1 + Pages.Sum(PageLength); } }
             public static int PageLength(KeyValuePair<int, List<Record>> page) { return page.Value.Sum(l => l.Data.Length) + 1; }
         }
 
@@ -94,8 +95,8 @@ namespace NF2BiosTool.Core
                     (RoomToAdd > 0 ? " Make room on the BIOS patches page adds " + RoomToAdd + " bytes." : ""));
             var itemMoves = new Dictionary<int, int>();
             var pageMoves = new Dictionary<int, int>();
-            int p = itemsStart;
-            foreach (var item in layout.Items) { itemMoves.Add(item.Old, p); p += item.Data.Length; }
+            int p = itemsStart, itemsInBlock = layout.Items.Count - layout.ItemsAdded;
+            foreach (var item in layout.Items.Take(itemsInBlock)) { itemMoves.Add(item.Old, p); p += item.Data.Length; }
             p++;
             for (int i = 0; i < layout.Pages.Count; i++)
             {
@@ -103,6 +104,8 @@ namespace NF2BiosTool.Core
                 pageMoves.Add(layout.Pages[i].Key, p);
                 p += Layout.PageLength(layout.Pages[i]);
             }
+            if (inBlock == layout.Pages.Count && extension != null) p = extension.Start;
+            foreach (var item in layout.Items.Skip(itemsInBlock)) { itemMoves.Add(item.Old, p); p += item.Data.Length; }
 
             p = codeStart + itemsStart;
             Action<Record> write = record =>
@@ -112,27 +115,18 @@ namespace NF2BiosTool.Core
                 if (record.PageAt >= 0) Put(edit.Slab, p + record.PageAt, pageMoves[Word(record.Data, record.PageAt)]);
                 p += record.Data.Length;
             };
-            foreach (var item in layout.Items) write(item);
+            foreach (var item in layout.Items.Take(itemsInBlock)) write(item);
             edit.Slab[p++] = 0;
             int blockEnd = codeStart + itemsStart + room;
-            for (int i = 0; i < layout.Pages.Count; i++)
+            foreach (var page in layout.Pages.Take(inBlock)) { foreach (var line in page.Value) write(line); edit.Slab[p++] = 0; }
+            if (need != pagesEnd - itemsStart || extension != null)
+                while (p < blockEnd) edit.Slab[p++] = Filler;
+            if (extension != null)
             {
-                if (i == inBlock)
-                {
-                    while (p < blockEnd) edit.Slab[p++] = Filler;
-                    p = SlabAt(extension.Start);
-                }
-                foreach (var line in layout.Pages[i].Value) write(line);
-                edit.Slab[p++] = 0;
-            }
-            if (inBlock < layout.Pages.Count)
+                p = SlabAt(extension.Start);
+                foreach (var page in layout.Pages.Skip(inBlock)) { foreach (var line in page.Value) write(line); edit.Slab[p++] = 0; }
+                foreach (var item in layout.Items.Skip(itemsInBlock)) write(item);
                 while (p < SlabAt(extension.Start) + extension.Length) edit.Slab[p++] = Filler;
-            else
-            {
-                if (need != pagesEnd - itemsStart)
-                    while (p < blockEnd) edit.Slab[p++] = Filler;
-                if (extension != null)
-                    for (int i = 0; i < extension.Length; i++) edit.Slab[SlabAt(extension.Start) + i] = Filler;
             }
             Put(edit.Slab, codeStart + barPointer, pageMoves[layout.Pages[0].Key]);
             if (texts.Count > 0) edit.Language = AddTexts(languageData, texts);
@@ -328,26 +322,26 @@ namespace NF2BiosTool.Core
         public int MaxHeading { get { return Pages.SelectMany(p => p.AllLines).Where(l => l.Kind == AmiLineKind.Heading).Max(l => l.Text.Length); } }
 
         /// <summary>Null when the item can be removed for good, else why not.</summary>
-        public string RemoveProblem(AmiSetupItem item)
+        public string RemoveProblem(AmiSetupItem item, ICollection<AmiSetupItem> together = null)
         {
             if (item.Pages.Count > 0) return item.Name.Trim() + " is still on a page. Take it off first.";
-            var user = Items.FirstOrDefault(i => i.DependsOn == item && i != item);
+            var user = Items.FirstOrDefault(i => i.DependsOn == item && i != item && (together == null || !together.Contains(i)));
             return user != null ? string.Format("{0} depends on {1}.", user.Name.Trim(), item.Name.Trim()) : null;
         }
 
         /// <summary>Removes items that are on no page, which frees their bytes for other lines. Their CMOS bits keep getting defaults.</summary>
         public AmiSetupEdit RemoveItems(IList<AmiSetupItem> items)
         {
-            return Change((layout, texts, edit) =>
+            return SyncWrites(Change((layout, texts, edit) =>
             {
                 foreach (var item in items)
                 {
-                    string problem = RemoveProblem(item);
+                    string problem = RemoveProblem(item, items);
                     if (problem != null) throw new InvalidOperationException(problem);
                     layout.Items.Remove(layout.Item(item));
                     edit.Changes.Add("removed " + item.Name.Trim());
                 }
-            });
+            }));
         }
 
         /// <summary>Null when a dependency can be set, else why not. Setup lets the BIOS code of an item overrule it.</summary>
@@ -363,7 +357,7 @@ namespace NF2BiosTool.Core
         /// </summary>
         public AmiSetupEdit SetDepends(AmiSetupItem item, AmiSetupItem other, IList<int> values)
         {
-            return Change((layout, texts, edit) =>
+            return SyncWrites(Change((layout, texts, edit) =>
             {
                 string problem = DependsProblem(item);
                 if (problem != null) throw new InvalidOperationException(problem);
@@ -395,7 +389,7 @@ namespace NF2BiosTool.Core
                 record.Data = data.ToArray();
                 edit.Changes.Add(other == null ? "always shown" :
                     string.Format("hidden when {0} is {1}", other.Name.Trim(), string.Join(" or ", values.Select(other.ValueText))));
-            });
+            }));
         }
     }
 }

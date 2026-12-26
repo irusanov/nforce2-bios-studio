@@ -15,7 +15,7 @@ The sub-item gate test emulates the option ROM's gate routine (with and without 
 
 Optionally append the path to W6570NMS.B72 as the third argument to exercise Award NVMM swaps, isolated module padding and the experimental four-record setup range.
 Append the pre-modded A7N8X-E_ED55_A6.BIN as the fourth argument to check tab navigation, option indentation and preservation of the tab layout after editing. Both additional images are read only.
-With an AMIBIOS 8 image as the only argument it runs the setup program of that image instead: it opens every page the menus lead to and checks the drawn screens.
+With an AMIBIOS 8 image as the only argument it runs the setup program of that image instead: it opens every page the menus lead to and checks the drawn screens. It also adds settings with register writes to a new page, saves one with F10 in that setup program, and takes them out again.
 
 The first suite creates synthetic Award images. The second checks LH5 decoding, module export names and a synthetic AMI chain before testing the supplied NF7 image, including POST text and BIOS ID round trips. Pass the bundled Library\BPL folder as the second argument to also test the CPC files and the setup editing workflow. Those checks use the adjacent ROM and Tweaks folders to prepare a copy of the stock image and test hook ownership, partial merges, defaults and visibility after rebuilding. Run ImageRegression.exe without arguments to run only its synthetic checks. Neither suite flashes firmware.
 

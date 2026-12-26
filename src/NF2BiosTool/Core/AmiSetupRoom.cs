@@ -11,8 +11,8 @@ namespace NF2BiosTool.Core
     /// 64 KB of the setup segment, so the words that point at pages reach it. AddRoom makes the next section longer by the gap:
     /// POST copies every stored section of the SLAB part to its address, so it brings the added bytes along.
     ///
-    /// The added bytes start with "$NFS" and a word with their length. The items and the menu bar stay in their block; pages
-    /// that don't fit there any more go into the added part.
+    /// The added bytes start with "$NFS" and a word with their length. The menu bar stays in its block; pages that don't fit
+    /// there any more go into the added part, and items when that is not enough.
     /// </summary>
     public sealed partial class AmiSetup
     {
@@ -113,15 +113,36 @@ namespace NF2BiosTool.Core
 
         /// <summary>
         /// How many of the layout's pages, the menu bar included, stay in the block behind the items; the others go into the added
-        /// part. -1 when they don't fit.
+        /// part, and as many items as needed. -1 when they don't fit.
         /// </summary>
         private int PagesInBlock(Layout layout)
         {
-            int free = RoomEnd - itemsStart - layout.ItemsLength, count = 0;
-            while (count < layout.Pages.Count && Layout.PageLength(layout.Pages[count]) <= free) free -= Layout.PageLength(layout.Pages[count++]);
-            if (free < 0 || count == 0) return -1;
-            int rest = layout.Pages.Skip(count).Sum(Layout.PageLength);
-            return rest <= (extension == null ? 0 : extension.Length) ? count : -1;
+            // an item in the added part is found through the line that shows it or the item that depends on it, so one on no page stays
+            var known = new HashSet<int>(layout.Pages.SelectMany(p => p.Value).Where(r => r.ItemAt >= 0).Select(r => Word(r.Data, r.ItemAt)));
+            for (int before = 0; before != known.Count; )
+            {
+                before = known.Count;
+                foreach (var item in layout.Items.Where(i => i.ItemAt >= 0 && known.Contains(i.Old))) known.Add(Word(item.Data, item.ItemAt));
+            }
+            var movable = extension == null ? new List<Record>() : layout.Items.Where(i => known.Contains(i.Old)).ToList();
+            int added = 0, block = RoomEnd - itemsStart - layout.Items.Sum(i => i.Data.Length) - 1;
+            for (int n = 0; n <= movable.Count; n++)
+            {
+                if (n > 0)
+                {
+                    added += movable[movable.Count - n].Data.Length;
+                    block += movable[movable.Count - n].Data.Length;
+                }
+                int free = block, count = 0;
+                while (count < layout.Pages.Count && Layout.PageLength(layout.Pages[count]) <= free) free -= Layout.PageLength(layout.Pages[count++]);
+                if (free < 0 || count == 0) continue;
+                if (added + layout.Pages.Skip(count).Sum(Layout.PageLength) > (extension == null ? 0 : extension.Length)) continue;
+                var moved = movable.Skip(movable.Count - n).ToList();
+                layout.Items = layout.Items.Except(moved).Concat(moved).ToList();
+                layout.ItemsAdded = n;
+                return count;
+            }
+            return -1;
         }
 
         /// <summary>The setup pages have the added part.</summary>

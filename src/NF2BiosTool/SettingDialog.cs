@@ -65,9 +65,16 @@ namespace NF2BiosTool
         private readonly ObservableCollection<TweakWriteRow> writes;
         private readonly DataGrid optionGrid, writeGrid;
 
-        public SettingDialog(ISettingSource source, bool upperEnabled, bool canPickBits = true)
+        /// <summary>ami: the setting is on a page of this AMI setup, null on Award images.</summary>
+        public SettingDialog(ISettingSource source, bool upperEnabled, bool canPickBits = true, Core.AmiSetup ami = null)
         {
             this.source = source;
+            if (ami != null)
+            {
+                name.MaxLength = ami.MaxNewLabel;
+                early.Content = "Write early in POST, before the PCI devices are set up, not at its end";
+                help.ToolTip = string.Format("Lines are wrapped at {0} characters, as wide as the help box of setup.", Core.AmiSetup.HelpWidth);
+            }
             var d = source.Load();
             Title = source.Title;
             Func<int, bool, IEnumerable<Tuple<int, int>>> pickBits = canPickBits ? (Func<int, bool, IEnumerable<Tuple<int, int>>>)source.FreeRuns : null;
@@ -96,12 +103,13 @@ namespace NF2BiosTool
             slot.Children.Add(cmos);
             slot.Children.Add(Caption("Mask", new Thickness(10, 0, 6, 0)));
             slot.Children.Add(mask);
+            string where = ami == null ? null : string.Format("the bytes for new settings ({0:X2}h\u2013{1:X2}h)", ami.NewSettingBytes.Item1, ami.NewSettingBytes.Item2);
             void AddPicker(bool upper)
             {
                 var pick = new Button { Content = upper ? "Pick upper bits" : "Pick free bits",
                     Margin = new Thickness(10, 0, 0, 0), IsEnabled = pickBits != null && (!upper || upperEnabled) };
                 ToolTipService.SetShowOnDisabled(pick, true);
-                pick.ToolTip = upper && !upperEnabled ? "Enable upper CMOS on the BIOS patches tab first." :
+                pick.ToolTip = where != null ? "Use " + where + ". Click again for another candidate." : upper && !upperEnabled ? "Enable upper CMOS on the BIOS patches tab first." :
                     (upper ? "Use only the enabled upper CMOS range. " : "Use lower CMOS (40h–79h). ") +
                     "Click again for another candidate. Firmware may use bits outside Setup.";
                 pick.Click += (s, e) =>
@@ -121,7 +129,7 @@ namespace NF2BiosTool
                     if (runs.Count == 0)
                     {
                         Dialogs.Show(this, "No contiguous bits for " + count + " values in " +
-                            (upper ? "the enabled upper CMOS range." : "lower CMOS (40h–79h)."), Title);
+                            (where != null ? where + "." : upper ? "the enabled upper CMOS range." : "lower CMOS (40h–79h)."), Title);
                         return;
                     }
                     int current = runs.FindIndex(r => string.Equals(cmos.Text.Trim(), r.Item1.ToString("X2"), StringComparison.OrdinalIgnoreCase)
@@ -133,7 +141,7 @@ namespace NF2BiosTool
                 slot.Children.Add(pick);
             }
             AddPicker(false);
-            AddPicker(true);
+            if (ami == null) AddPicker(true);
             AddRow(top, 2, "CMOS", slot);
             DockPanel.SetDock(top, Dock.Top);
             root.Children.Add(top);
@@ -173,13 +181,13 @@ namespace NF2BiosTool
             root.Children.Add(footer);
 
             var bottom = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
-            bottom.Children.Add(Hint("Each write: register = (register AND NOT mask) OR ((value x multiplier) AND mask), on PCI bus/device/function, dword register (hex). The multiplier shifts the value into place (100 = shift left 8) and can repeat it (11 = both nibbles)." + RomsipHint));
+            bottom.Children.Add(Hint("Each write: register = (register AND NOT mask) OR ((value x multiplier) AND mask), on PCI bus/device/function, dword register (hex). The multiplier shifts the value into place (100 = shift left 8) and can repeat it (11 = both nibbles)." + (ami == null ? RomsipHint : "")));
             var k = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
             k.Children.Add(keyIn);
             k.Children.Add(keyInMax);
             keyIn.Checked += (s,e) => keyInHex.IsEnabled = true;
             keyIn.Unchecked += (s,e) => keyInHex.IsEnabled = false;
-            k.Children.Add(keyInHex);
+            if (ami == null) k.Children.Add(keyInHex);
             bottom.Children.Add(k);
             bottom.Children.Add(hiddenHint);
             bottom.Children.Add(early);
@@ -187,7 +195,8 @@ namespace NF2BiosTool
             DockPanel.SetDock(bottom, Dock.Bottom);
             root.Children.Add(bottom);
 
-            var label = Caption("First row is Auto. Register values are hex. Blank uses the input number. Use skip for trailing options. Typed inputs beyond a lookup table skip writes.", new Thickness(0, 8, 0, 4));
+            var label = Caption("First row is Auto. Register values are hex. Blank uses the input number. Use skip for trailing options. Typed inputs beyond a lookup table skip writes." +
+                (ami == null ? "" : string.Format(" Setup shows {0} characters of an option.", ami.MaxOption)), new Thickness(0, 8, 0, 4));
             label.TextWrapping = TextWrapping.Wrap;
             DockPanel.SetDock(label, Dock.Top);
             root.Children.Add(label);
@@ -200,7 +209,7 @@ namespace NF2BiosTool
             optionGrid.Columns.Add(Col("Option label", "Label", -1, false));
             optionGrid.Columns.Add(Col("Register value", "Value", 107, true));
             writeGrid = MakeGrid(writes);
-            writeGrid.Columns.Add(TargetColumn());
+            if (ami == null) writeGrid.Columns.Add(TargetColumn());
             writeGrid.Columns.Add(Col("Bus", "Bus", 47, true));
             writeGrid.Columns.Add(Col("Dev", "Device", 47, true));
             writeGrid.Columns.Add(Col("Fn", "Function", 42, true));

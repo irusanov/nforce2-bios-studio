@@ -59,8 +59,8 @@ namespace NF2BiosTool
         public bool[] Ticked => rows.Select(r => r.Ticked).ToArray();
         public AddSetMode Mode => (AddSetMode)Math.Max(0, modes.SelectedIndex);
 
-        /// <summary>newPage: the page is made together with the settings; names the command (window title, button), and only Update matching applies.</summary>
-        public AddSetDialog(string page, string setName, SetPreview preview, Func<int, int, int, bool, string> appliedBy, string newPage = null)
+        /// <summary>newPage: the page is made together with the settings; names the command (window title, button), and only Update matching applies. note: a line below the first one.</summary>
+        public AddSetDialog(string page, string setName, SetPreview preview, Func<int, int, int, bool, string> appliedBy, string newPage = null, string note = null)
         {
             this.preview = preview;
             okText = newPage;
@@ -76,7 +76,8 @@ namespace NF2BiosTool
             void Dock(UIElement e, Dock side) { DockPanel.SetDock(e, side); root.Children.Add(e); }
 
             var intro = Text("Value");
-            intro.Text = string.Format("Tick the settings of '{0}' to put on " + (newPage == null ? "page '{1}'." : "the new page '{1}'."), setName, page);
+            intro.Text = string.Format("Tick the settings of '{0}' to put on " + (newPage == null ? "page '{1}'." : "the new page '{1}'."), setName, page) +
+                (note == null ? "" : Environment.NewLine + note);
             intro.Margin = new Thickness(0, 0, 0, 10);
             Dock(intro, System.Windows.Controls.Dock.Top);
 

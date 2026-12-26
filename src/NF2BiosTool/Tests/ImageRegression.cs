@@ -90,7 +90,7 @@ static class ImageRegression
             return;
         }
         byte[] b = File.ReadAllBytes(args[0]);
-        if (AmiBios.IsAmiImage(b)) { TestAmiScreen(b); TestAmiClkCtl(b); TestAmiMultiplier(b); TestAmiRoom(b); return; }
+        if (AmiBios.IsAmiImage(b)) { TestAmiScreen(b); TestAmiClkCtl(b); TestAmiMultiplier(b); TestAmiRoom(b); TestAmiSettings(b); return; }
         var a = AwardBios.Load(b);
         Check(a.ChecksumOffset == Global && a.Modules.Count == 10 && a.RomsipOffset == 0xAD25 &&
             b[0x33A94] == 0x90 && a.Build(null).SequenceEqual(b), "NF7D_27 baseline");
@@ -2734,6 +2734,82 @@ static class ImageRegression
             setup = AmiSetup.Load(saved);
         }
         Check(setup.FreeBytes == free + add && setup.Pages.Count == pages, "AMI pages removed, the room is free again");
+    }
+
+    /// <summary>New settings on a real AMI image: CMOS bits, defaults, register writes next to the multiplier handler, what setup shows and saves.</summary>
+    static void TestAmiSettings(byte[] image)
+    {
+        var bios = AmiBios.Load(image);
+        AmiSetup setup = null;
+        Action<AmiSetupEdit> put = e => { AmiSetup.Replace(bios, e); setup = AmiSetup.Load(bios); };
+        Func<AmiSetupPage> page = () => setup.Pages.First(p => p.Title == "New Settings");
+        Func<string, AmiSetupItem> item = name => setup.Items.Single(i => i.Name.Trim() == name);
+        Func<BiosModule> slab = () => bios.Modules.Single(m => m.PartId == 0x1B);
+        Func<int> writes = () => AmiRegisterWrites.Detect(slab().GetData()).Fields.Count;
+        Action<byte[]> replace = data => { bios.ReplaceModule(slab(), data, null); setup = AmiSetup.Load(bios); };
+        Func<MultiplierSmi.State> multiplier = () => MultiplierSmi.DetectAmi(slab().GetData(), true).State;
+        setup = AmiSetup.Load(bios);
+        int items = setup.Items.Count;
+        Check(setup.WritesProblem == null && setup.NewSettingBytes.Item1 == 0xA7 && setup.NewSettingBytes.Item2 == 0xC7 && setup.MaskOf(0xB0, CmosBitState.Free) == 0xFF, "AMI bytes for new settings");
+        put(setup.AddRoom());
+        put(setup.AddPage(setup.Pages.First(p => p.Title == "Chipset Settings"), null, new AmiSetupLine[0], "New Settings", ""));
+        int room = setup.FreeBytes;
+
+        var number = new TweakSetting { Optimized = 77, FailSafe = 5 };
+        number.Item.Name = "Test Number";
+        number.Item.Help = "A help text that is wider than the help box of setup, so it is wrapped.";
+        number.Item.KeyInMax = 200;
+        var run = setup.FreeRuns(201).First();
+        number.Item.CmosIndex = run.Item1;
+        number.Item.CmosMask = run.Item2;
+        number.Writes.Add(new NftAction { PciAddress = 0x8000019C, WriteMask = 0xFF, Multiplier = 1 });
+        put(setup.AddSetting(page(), null, number));
+        var list = new TweakSetting { Optimized = 2, FailSafe = 1, Early = true };
+        list.Item.Name = "Test List";
+        list.Item.Options.AddRange(new[] { "Auto", "One", "Two" });
+        run = setup.FreeRuns(3).First();
+        list.Item.CmosIndex = run.Item1;
+        list.Item.CmosMask = run.Item2;
+        list.Writes.Add(new NftAction { PciAddress = 0x800000E4, WriteMask = 0x7000000, Multiplier = 0x1000000 });
+        put(setup.AddSetting(page(), null, list));
+        Check(item("Test Number").OptimalDefault == 77 && item("Test Number").FailSafeDefault == 5 && item("Test List").OptimalDefault == 2 && writes() == 2 && setup.WritesText(item("Test List")).StartsWith("Early"), "AMI settings added");
+        Check(setup.ChangeSetting(item("Test Number"), setup.ReadSetting(item("Test Number"))).Changes.Count == 0, "AMI setting saved without a change");
+
+        replace(MultiplierSmi.ApplyAmi(slab().GetData(), true));
+        var child = setup.ReadSetting(item("Test List"));
+        child.Item.Name = "Test Sub";
+        child.Early = false;
+        run = setup.FreeRuns(3).First();
+        child.Item.CmosIndex = run.Item1;
+        child.Item.CmosMask = run.Item2;
+        put(setup.AddSetting(page(), null, child));
+        put(setup.SetDepends(item("Test Sub"), item("Test List"), new[] { 0, 1 }));
+        var fields = AmiRegisterWrites.Detect(slab().GetData()).Fields;
+        Check(fields.Count == 3 && fields.Single(f => f.Gates.Count > 0).Gates.Select(g => (int)g.Value).SequenceEqual(new[] { 0, 1 }) && multiplier() == MultiplierSmi.State.Applied, "AMI sub-item writes and the multiplier handler");
+
+        bios = AmiBios.Load(bios.Build(null));
+        var screen = AmiSetupScreen.Load(bios);
+        setup = screen.Setup;
+        Func<int, string> row = r => { var text = screen.Draw(); return string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => text.Ch[r, c])); };
+        Check(screen.Open(page(), null) && screen.Error == null && Enumerable.Range(0, SetupText.Rows).Any(r => row(r).Contains("Test Number") && row(r).Contains("[ 77]")) &&
+            Enumerable.Range(0, SetupText.Rows).Any(r => row(r).Contains("Test Sub")), "AMI settings drawn by the BIOS");
+        foreach (char c in "123") screen.Press(c);
+        screen.Press(AmiSetupScreen.KeyEnter);
+        screen.Press(0x4400);
+        screen.Press(AmiSetupScreen.KeyEnter);
+        Check(screen.Ended, "AMI setup saved and left");
+        screen.Start();
+        Check(screen.Open(page(), null) && Enumerable.Range(0, SetupText.Rows).Any(r => row(r).Contains("Test Number") && row(r).Contains("[123]")), "AMI setting kept by Save and Exit");
+
+        var set = setup.ReadSet("Copy", page().Lines);
+        Check(set.Settings.Count == 3 && set.Settings.All(s => s.Writes.Count == 1), "AMI settings saved as a set");
+        set = TweakSet.FromXml(set.ToXml());
+        put(setup.DeleteSettings(page(), page().Lines.Where(l => l.Item != null).ToList()));
+        Check(setup.Items.Count == items && writes() == 0 && setup.FreeBytes == room && multiplier() == MultiplierSmi.State.Applied, "AMI settings deleted, the multiplier handler stays");
+        put(setup.AddSet(page(), set));
+        Check(setup.Items.Count == items + 3 && writes() == 3 && item("Test Sub").DependsOn == item("Test List") && item("Test Sub").HiddenBy.SequenceEqual(new[] { 0, 1 }), "AMI set added again");
+        replace(MultiplierSmi.RemoveAmi(slab().GetData(), true));
+        Check(writes() == 3 && multiplier() == MultiplierSmi.State.Stock, "AMI multiplier handler removed, the writes stay");
     }
 
     /// <summary>The CLK_CTL table of a real AMI image: the presets, a save, and the stock values back.</summary>

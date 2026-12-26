@@ -891,7 +891,7 @@ namespace NF2BiosTool.Core
         }
 
         // One field: read the CMOS bits, skip on 0 (or past the LUT), value in ESI, then each register write
-        private static byte[] FieldCode(NftField f)
+        internal static byte[] FieldCode(NftField f)
         {
             // ROMSIP table writes are only listed here; RomsipOverrides carries them out before the reset
             var registers = f.Actions.Where(a => !a.IsRomsip).ToList();
@@ -998,9 +998,9 @@ namespace NF2BiosTool.Core
 
         /// <summary>What the stub does to the registers for these CMOS bytes (the $NFT semantics).</summary>
         public static void Model(IList<NftField> fields, Func<int, byte> cmos, Dictionary<uint, uint> regs, List<uint> writes, int guardFirst = -1, int guardCheck = -1,
-            bool lowerGuard = false)
+            bool lowerGuard = false, bool unguarded = false)
         {
-            bool upperOk = guardFirst >= 0 && UpperCmos.ChecksumOk(cmos, guardFirst, guardCheck);
+            bool upperOk = unguarded || guardFirst >= 0 && UpperCmos.ChecksumOk(cmos, guardFirst, guardCheck);
             bool lowerOk = !lowerGuard || UpperCmos.ChecksumOk(cmos, LowerFirst, LowerCheck);
             foreach (var f in fields.Where(x => x.CmosIndex < 0x80).Concat(fields.Where(x => x.CmosIndex >= 0x80 && upperOk)))
             {

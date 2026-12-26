@@ -20,6 +20,7 @@ namespace NF2BiosTool.Core
         {
             public int FailSafe, Optimal;  // offset of the byte for CMOS index 10h in the SLAB part
             public int Last;               // last index defaults are loaded for
+            public int LastAt, TableLast;  // the word that says so, and how far the tables go
             public HashSet<int> OutsideChecksum = new HashSet<int>();
             public HashSet<int> ByteFields = new HashSet<int>();
         }
@@ -85,6 +86,8 @@ namespace NF2BiosTool.Core
             tables.FailSafe = runStart + p;
             tables.Optimal = postStart + q + 0x0B;
             tables.Last = Math.Min(Word(run, after + 2), count - 1);
+            tables.LastAt = runStart + after + 2;
+            tables.TableLast = Math.Min(end, count - 1);
             return tables;
         }
 

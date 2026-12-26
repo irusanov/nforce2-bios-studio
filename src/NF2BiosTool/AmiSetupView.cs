@@ -47,15 +47,11 @@ namespace NF2BiosTool
         private List<int> nextSelection; // rows to select after a change, null = the same as before
         private TextBox labelBox;
         private Control defaultBox;
-        /// <summary>Makes a change and puts it into the image; the window then calls Show again.</summary>
-        private readonly Func<string, Func<AmiSetup, AmiSetupEdit>, bool> apply;
-        /// <summary>Opens the setup screen window on a page and line.</summary>
-        private readonly Action<AmiSetupPage, AmiSetupLine> openScreen;
+        private readonly AmiSetupActions window;
 
-        public AmiSetupView(Func<string, Func<AmiSetup, AmiSetupEdit>, bool> apply, Action<AmiSetupPage, AmiSetupLine> openScreen)
+        public AmiSetupView(AmiSetupActions window)
         {
-            this.apply = apply;
-            this.openScreen = openScreen;
+            this.window = window;
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300), MinWidth = 150 });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 300 });
@@ -86,7 +82,7 @@ namespace NF2BiosTool
             var middle = new DockPanel();
             DockPanel.SetDock(pageTitle, Dock.Top);
             middle.Children.Add(pageTitle);
-            var keys = Text("Ctrl/Shift+click selects several lines; right-click for the actions that fit them. Keys: F2 label, F3 move to page, F4 defaults, " +
+            var keys = Text("Ctrl/Shift+click selects several lines; right-click for the actions that fit them. Keys: Enter edit setting, F2 label, F3 move to page, F4 defaults, " +
                 "Ins blank line, Ctrl+Ins label line, Ctrl+- sub-item, Ctrl+D depends on, Ctrl+Up/Down reorder, Del hide or show, Ctrl+Del take off the page, Shift+Del remove, Ctrl+Enter setup screen.", "Hint");
             keys.Margin = new Thickness(0, 6, 0, 0);
             DockPanel.SetDock(keys, Dock.Bottom);
@@ -281,6 +277,9 @@ namespace NF2BiosTool
             ActionButtons();
             if (item == null) return;
             Section("CMOS / mask", item.Fields.Count == 0 ? "Not decoded" : item.CmosText);
+            string writes = model.WritesText(item);
+            if (writes.Length > 0) Section("Register writes", writes);
+            else if (model.IsNewSetting(item)) Section("Register writes", "None: the value is only kept in CMOS.");
             Section("Page", item.PageText);
         }
 
@@ -290,7 +289,7 @@ namespace NF2BiosTool
             var label = labelBox = Box("Label", model.EditableLabel(line), 1);
             label.MaxLength = model.MaxLabel(line);
             var help = line.CanEditHelp ? Box("Help", line.Help.TrimEnd(), 5) : null;
-            if (help != null) panel.Children.Add(Text(string.Format("Up to {0} characters a line, {1} lines. Setup does not wrap the text.", model.MaxHelpWidth, model.MaxHelpLines), "Hint"));
+            if (help != null) panel.Children.Add(Text(string.Format("Setup shows {0} characters a line and {1} lines at most, and does not wrap the text.", AmiSetup.HelpWidth, model.MaxHelpLines), "Hint"));
             TextBox options = null;
             if (item != null && item.Options.Count > 0)
             {
@@ -383,7 +382,7 @@ namespace NF2BiosTool
 
         private bool Apply(string what, Func<AmiSetup, AmiSetupEdit> change)
         {
-            bool done = apply(what, change);
+            bool done = window.Apply(what, change);
             if (!done) nextSelection = null;
             return done;
         }
@@ -402,6 +401,8 @@ namespace NF2BiosTool
             bool allItems = items.Count == lines.Count, one = lines.Count == 1;
             add("Open page", "Enter", one && lines[0].Target != null, Open);
             add("Show in setup screen", "Ctrl+Enter", one && OnPage && !model.UnusedPages.Contains(page), () => OpenScreen(lines[0]));
+            bool setting = one && allItems && AmiSetup.SettingProblem(items[0]) == null;
+            add("Edit setting (CMOS, options, register writes)...", OnPage ? "Enter" : "", setting, () => EditSetting(lines[0]));
             add("Go to its page", "Enter", one && !OnPage && allItems && items[0].Pages.Count > 0, Open);
             add("Depends on...", "Ctrl+D", one && allItems && AmiSetup.DependsProblem(items[0]) == null, () => EditDepends(items[0]));
             add("Move up", "Ctrl+Up", OnPage, () => MoveRows(-1));
@@ -413,6 +414,8 @@ namespace NF2BiosTool
             add("Take off the page", "Ctrl+Del", OnPage && lines.All(AmiSetup.CanTakeOff), () => TakeOff(lines));
             add("Show on page...", "F3", !OnPage && allItems && items.All(i => i.Pages.Count == 0 && AmiSetup.CanShow(i)), () => ShowOnPage(items));
             add("Remove...", "Shift+Del", allItems && items.All(i => i.Pages.Count == 0), () => Remove(items));
+            add("Delete setting" + (one ? "..." : "s..."), "Shift+Del", OnPage && allItems && items.All(i => model.IsNewSetting(i)), () => DeleteSettings(lines));
+            add("Save as set...", "", OnPage && items.Any(model.CanSave), () => window.SaveSet(page, lines));
             return list;
         }
 
@@ -436,15 +439,22 @@ namespace NF2BiosTool
                 var pageMenu = CommandUi.DropDown("Page", PageMenu());
                 pageMenu.Margin = new Thickness(0, 6, 6, 0);
                 toolbar.Children.Add(pageMenu);
+                toolbar.Children.Add(Btn("Add setting...", false, AddSetting));
+                toolbar.Children.Add(Btn("Add set to page...", false, () => window.AddSet(page)));
                 toolbar.Children.Add(Btn("Add label line...", false, AddLabel));
                 toolbar.Children.Add(Btn("Add blank line", false, () => AddGap(0)));
                 toolbar.Children.Add(Btn("Add separator", false, () => AddGap(1)));
-                if (model.Items.Any(i => i.Pages.Count == 0 && AmiSetup.CanShow(i))) toolbar.Children.Add(Btn("Add item...", false, AddItem));
+                if (model.Items.Any(i => i.Pages.Count == 0 && AmiSetup.CanShow(i))) toolbar.Children.Add(Btn("Add BIOS item...", false, AddItem));
             }
             var room = Text(string.Format("Room: {0} bytes", model.FreeBytes), "Hint");
             room.Margin = new Thickness(4, OnPage ? 14 : 8, 0, 0); // level with the buttons
-            room.ToolTip = "Room left for setup lines. An item line takes 3 bytes, a label line 4, a blank line 2, a dependency 3 or more.\nTaking a line off the page or removing an item gives its bytes back; hiding doesn't.";
+            room.ToolTip = "Room left for setup lines and new settings. A new setting takes 14 bytes and 2 more for each option, or 17 with a typed number. An item line takes 3 bytes,\n" +
+                "a label line 4, a blank line 2, a dependency 3 or more. Taking a line off the page or removing an item gives its bytes back; hiding doesn't.";
             toolbar.Children.Add(room);
+            if (model.RoomToAdd <= 0) return;
+            var make = Btn("Make room...", false, window.MakeRoom);
+            make.Margin = new Thickness(8, OnPage ? 6 : 0, 0, 0);
+            toolbar.Children.Add(make);
         }
 
         private ContextMenu PageMenu()
@@ -527,7 +537,7 @@ namespace NF2BiosTool
 
         private bool OpenScreen(AmiSetupLine line)
         {
-            openScreen(page, line);
+            window.OpenScreen(page, line);
             return true;
         }
 
@@ -552,6 +562,7 @@ namespace NF2BiosTool
             if (lines.Count != 1) return false;
             if (lines[0].Target != null) return Select(tree.Items, lines[0].Target);
             var item = lines[0].Item;
+            if (OnPage && item != null && AmiSetup.SettingProblem(item) == null) return EditSetting(lines[0]);
             if (OnPage || item == null || item.Pages.Count == 0) return false;
             page = item.Pages[0];
             filling = true;
@@ -615,6 +626,23 @@ namespace NF2BiosTool
             if (target == null) return false;
             nextSelection = new List<int>();
             return Apply(items.Count == 1 ? items[0].Name.Trim() : items.Count + " items", m => m.ShowItems(items, target));
+        }
+
+        private bool AddSetting()
+        {
+            if (!OnPage) return false;
+            var selected = SelectedLines();
+            return window.EditSetting(page, selected.LastOrDefault(), true);
+        }
+
+        private bool EditSetting(AmiSetupLine line) { return window.EditSetting(OnPage ? page : line.Item.Pages.FirstOrDefault(), line, false); }
+
+        private bool DeleteSettings(IList<AmiSetupLine> lines)
+        {
+            if (Dialogs.Show(Window.GetWindow(this), string.Format("Delete {0} from the BIOS, with the options, defaults and register writes?", string.Join(", ", lines.Select(l => AmiSetup.LineName(l)))),
+                "Delete setting", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return false;
+            nextSelection = new List<int> { Math.Min(SelectedIndexes()[0], page.Lines.Count - lines.Count - 1) };
+            return Apply(Title(lines), m => m.DeleteSettings(page, lines));
         }
 
         private bool AddItem()

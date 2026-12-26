@@ -33,8 +33,8 @@ namespace NF2BiosTool.Core
         /// <summary>The linker gap ends where E8POST is ORGed (E000:8000).</summary>
         public const int GapEnd = 0x8000;
         private const int Margin = 0x10;
-        private static readonly byte[] Prologue = { 0x66, 0x60, 0x1E, 0x06, 0x0F, 0xA0, 0x0F, 0xA8, 0x9C, 0xFA };   // pushad / push ds,es,fs,gs / pushf / cli
-        private static readonly byte[] Epilogue = { 0x9D, 0x0F, 0xA9, 0x0F, 0xA1, 0x07, 0x1F, 0x66, 0x61 };          // popf / pop gs,fs,es,ds / popad
+        internal static readonly byte[] Prologue = { 0x66, 0x60, 0x1E, 0x06, 0x0F, 0xA0, 0x0F, 0xA8, 0x9C, 0xFA };   // pushad / push ds,es,fs,gs / pushf / cli
+        internal static readonly byte[] Epilogue = { 0x9D, 0x0F, 0xA9, 0x0F, 0xA1, 0x07, 0x1F, 0x66, 0x61 };          // popf / pop gs,fs,es,ds / popad
         private static readonly byte[] Loop = { 0x2E, 0x8B, 0x05, 0x47, 0x47, 0x0B, 0xC0, 0x74 };                   // mov ax,cs:[di] / inc di x2 / or ax,ax / jz
 
         /// <summary>The settings of one table option ROM the hook stands in for: its ISA slot and file name are kept so the
