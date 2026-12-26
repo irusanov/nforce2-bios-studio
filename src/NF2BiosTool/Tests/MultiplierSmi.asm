@@ -513,6 +513,8 @@ gp_fault:                         ; no IRET (it would unmask NMI inside SMM), th
 ;              A mark is set in CMOS before the switch. If it is found set, the last start didn't get to the second command: it is
 ;              cleared and this start keeps the startup multiplier.
 ; Second time: clear the mark.
+; With AMI defined too (AMI BIOSes): POST loads the defaults itself when the checksum is wrong, and the checksum leaves out some bytes, so
+; the code doesn't count it but adds the change of the mark to the stored sum. The CPU clock is at a fixed place, two words at F000:v_mhz.
 setup_tail:
 p_first db 0                      ; checksum range of the mark's CMOS bank, the sum is at p_check (high byte) and p_check + 1
 p_check db 0
@@ -536,8 +538,10 @@ postcmd:
         pushad
         shr byte [cs:v_pfirst], 1
         jnc .second
+%ifndef AMI
         call cmsum
         jne .out
+%endif
         mov al, [cs:p_findex]
         out 72h, al
         in al, 73h
@@ -595,6 +599,7 @@ postcmd:
         mov si, [cs:v_mhz]
         test si, si
         jz .shown
+%ifndef AMI
         add si, [cs:SAVED_BP]
         mov es, [cs:SAVED_SS]
         mul word [es:si]
@@ -602,14 +607,26 @@ postcmd:
         jae .shown
         div cx
         mov [es:si], ax
+%else
+        push 0F000h
+        pop es
+        mov di, ax
+        call .clock               ; the rounded clock, then the measured one
+        inc si
+        inc si
+        mov ax, di
+        call .clock
+%endif
 .shown: pop es
         jmp .out
 
 .second:
         shr byte [cs:v_tried], 1
         jnc .out
+%ifndef AMI
         call cmsum
         jne .out
+%endif
         mov al, [cs:p_findex]
         out 72h, al
         in al, 73h
@@ -620,6 +637,48 @@ postcmd:
 .out:   popad
         ret
 
+%ifdef AMI
+.clock: mul word [es:si]
+        cmp dx, cx
+        jae .same
+        div cx
+        mov [es:si], ax
+.same:  ret
+
+cmput:                            ; AL -> the mark's CMOS byte, and its change to the sum in p_check (high byte) and p_check + 1
+        mov dl, al
+        mov al, [cs:p_findex]
+        out 72h, al
+        in al, 73h
+        mov dh, al
+        mov al, [cs:p_findex]
+        out 72h, al
+        mov al, dl
+        out 73h, al
+        mov al, [cs:p_check]
+        out 72h, al
+        in al, 73h
+        mov bh, al
+        mov al, [cs:p_check]
+        inc ax
+        out 72h, al
+        in al, 73h
+        mov bl, al
+        movzx ax, dl
+        add bx, ax
+        mov al, dh
+        sub bx, ax
+        mov al, [cs:p_check]
+        out 72h, al
+        mov al, bh
+        out 73h, al
+        mov al, [cs:p_check]
+        inc ax
+        out 72h, al
+        mov al, bl
+        out 73h, al
+        ret
+%else
 cmput:                            ; AL -> the mark's CMOS byte, and the checksum to match
         mov dl, al
         mov al, [cs:p_findex]
@@ -660,6 +719,8 @@ cmsum:                            ; BX = sum of the bank, ZF = 1 if the stored o
         cmp ax, bx
         ret
 
+%endif
+
 v_mhz:                            ; where POST keeps the CPU clock in MHz, relative to its BP (MultiplierPost.cs finds it), 0 = unknown
         dw 0
 %endif
@@ -692,6 +753,11 @@ amientry:
         mov dx, fidchg
         cmp al, 0B0h
         je amientry.own
+%ifdef SETUP
+        mov dx, postcmd
+        cmp al, 0B1h              ; from POST, twice (MultiplierAmi.cs)
+        je amientry.own
+%endif
 a_acpi:                           ; the command that turns ACPI on, filled in by MultiplierAmi.cs
         cmp al, 0E1h
         je amientry.acpi

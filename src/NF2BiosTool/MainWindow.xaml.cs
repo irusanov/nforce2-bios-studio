@@ -3704,7 +3704,10 @@ namespace NF2BiosTool
         {
             var info = MultiplierSmi.DetectAmi(SafeData(SlabModule()), IsAmiNForce2);
             bool fits = info.State != MultiplierSmi.State.Unsupported;
-            MultiplierCard.State = info + (fits ? " The tool can't take the multiplier from Setup on AMI BIOSes, so the patch only works from Windows." : "");
+            string why = fits && info.Setup == null ? cmosMap is AmiSetup ? MultiplierSmi.AmiSetupProblem(SafeData(SlabModule())) ?? (cmosMap as AmiSetup).DefaultsProblem : "the setup of this image could not be read." : null;
+            MultiplierCard.State = info + (why == null ? "" : " Setting the multiplier from Setup is not available: " + why);
+            if (info.State == MultiplierSmi.State.Applied) MultiplierSetupButton.Content = info.Setup != null ? "Don't set from Setup" : "Set from Setup";
+            MultiplierSetupButton.IsEnabled = fits && why == null;
             MultiplierCard.Status = info.State == MultiplierSmi.State.OtherVersion ? PatchStatus.Update : StatusOf(fits, info.State == MultiplierSmi.State.Applied);
             MultiplierButton.IsEnabled = info.CanApply;
             if (info.State == MultiplierSmi.State.OtherVersion) MultiplierButton.Content = "Update multiplier patch";
@@ -3792,6 +3795,7 @@ namespace NF2BiosTool
 
         private void MultiplierSetupButton_Click(object sender, RoutedEventArgs e)
         {
+            if (bios is AmiBios) { AmiMultiplierSetup(); return; }
             var award = bios as AwardBios;
             var smm = SmmModule(award);
             AwardModule sysModule, langModule;
@@ -3917,13 +3921,52 @@ namespace NF2BiosTool
 
         private void MultiplierRemoveButton_Click(object sender, RoutedEventArgs e) { MultiplierPatch(false); }
 
+        /// <summary>Adds "CPU Multiplier" to the setup pages of an AMI BIOS, with the patch that reads it, or takes the item out again.</summary>
+        private void AmiMultiplierSetup()
+        {
+            var amiSetup = cmosMap as AmiSetup;
+            if (amiSetup == null) return;
+            var info = MultiplierSmi.DetectAmi(SafeData(SlabModule()), IsAmiNForce2);
+            if (info.Setup != null)
+            {
+                RemoveAmiMultiplierItem(info);
+                return;
+            }
+            string nl = Environment.NewLine;
+            if (!Dialogs.Confirm(this, "Set the multiplier from Setup",
+                    "Adds '" + MultiplierItem.Label + "' (Auto, 5x to 24x) to Setup. The BIOS switches to the chosen multiplier during startup, before Setup opens and before Windows. Auto leaves the CPU as it is." + nl + nl +
+                    "If a start hangs right after the switch, the next one skips it, so you can pick another value in Setup. A multiplier that only fails later, in Setup or in Windows, has to be changed in Setup or by clearing CMOS. Set a Vcore that suits the multiplier first." + nl + nl +
+                    "The switch itself works on an Abit AN7. On AMI BIOSes it only ran in an emulator so far, with the BIOS's own startup code. Keep a way to reflash the chip at hand.", "Add", "Cancel")) return;
+            amiSetup = AmiSetupWithRoom(100);       // a list with 31 options takes 75 bytes
+            if (amiSetup == null) return;
+            AmiSetupPage page = null;
+            if (ApplyAmiEdit("multiplier patch", s => MultiplierItem.AddAmi(s, out page)))
+                Dialogs.Show(this, "Added '" + MultiplierItem.Label + "' to " + page.Title + ", set to Auto. You can move it to another page in the Setup editor.", "Multiplier patch");
+        }
+
+        /// <summary>Takes the item out of setup. The plain patch stays. Returns true if that worked.</summary>
+        private bool RemoveAmiMultiplierItem(MultiplierSmi.Info info)
+        {
+            return ApplyAmiEdit("multiplier patch", s =>
+            {
+                var item = MultiplierItem.FindAmi(s, info.Setup);
+                if (item == null) throw new InvalidOperationException("The item '" + MultiplierItem.Label + "' is not in Setup.");
+                var page = s.Pages.FirstOrDefault(p => p.Lines.Any(l => l.Item == item));
+                if (page == null) throw new InvalidOperationException("'" + MultiplierItem.Label + "' is not on a setup page. Show it on one in the Setup editor first.");
+                return s.DeleteSettings(page, page.Lines.Where(l => l.Item == item).ToList());
+            });
+        }
+
         private void AmiMultiplierPatch(bool add)
         {
             var slab = SlabModule();
             if (slab == null) return;
+            var info = MultiplierSmi.DetectAmi(slab.GetData(), IsAmiNForce2);
+            if (!add && info.Setup != null && !RemoveAmiMultiplierItem(info)) return;
+            slab = SlabModule();
             try
             {
-                byte[] old = slab.GetData(), data = add ? MultiplierSmi.ApplyAmi(old, IsAmiNForce2) : MultiplierSmi.RemoveAmi(old, IsAmiNForce2);
+                byte[] old = slab.GetData(), data = add ? MultiplierSmi.ApplyAmi(old, IsAmiNForce2, info.Setup) : MultiplierSmi.RemoveAmi(old, IsAmiNForce2);
                 bios.ReplaceModule(slab, data, null);
                 Log(string.Format(add ? "Multiplier patch added to {0} ({1:N0} -> {2:N0} bytes)" : "Multiplier patch removed from {0} ({1:N0} -> {2:N0} bytes)",
                     slab.Name, old.Length, data.Length));

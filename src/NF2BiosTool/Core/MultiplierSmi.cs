@@ -188,19 +188,37 @@ namespace NF2BiosTool.Core
                 if (smm[at.Table + i * 3] != PostCommand) continue;
                 int p = Word(smm, at.Table + i * 3 + 1) - PostEntry + Code.Length;
                 if (p < 0 || p + PostEntry - Code.Length > smm.Length) return null;
-                int q = p + PostTasksAt - Code.Length + 4;
-                var choice = new SetupChoice
-                {
-                    First = smm[p], Check = smm[p + 1], Index = smm[p + 2], Mask = smm[p + 3], Mark = smm[p + 4], MarkIndex = smm[q], Same = smm[q + 1],
-                    Fids = smm.Skip(q + 2).Take(MaxOptions).ToArray()
-                };
-                for (int t = 0; t < 2; t++) choice.Tasks[t] = Word(smm, p + PostTasksAt - Code.Length + 2 * t);
-                // The first test versions end without it
-                int mhz = p + PostMhzAt - Code.Length;
-                choice.Mhz = mhz + 2 <= smm.Length ? Word(smm, mhz) : 0;
-                return choice;
+                return ReadChoice(smm, p, p + PostMhzAt - Code.Length);
             }
             return null;
+        }
+
+        /// <summary>The data at the start of the Setup code at p. mhz = where the place of the clock is.</summary>
+        private static SetupChoice ReadChoice(byte[] d, int p, int mhz)
+        {
+            int q = p + PostTasksAt - Code.Length + 4;
+            if (q + 2 + MaxOptions > d.Length) return null;
+            var choice = new SetupChoice
+            {
+                First = d[p], Check = d[p + 1], Index = d[p + 2], Mask = d[p + 3], Mark = d[p + 4], MarkIndex = d[q], Same = d[q + 1],
+                Fids = d.Skip(q + 2).Take(MaxOptions).ToArray()
+            };
+            for (int t = 0; t < 2; t++) choice.Tasks[t] = Word(d, p + PostTasksAt - Code.Length + 2 * t);
+            // The first test versions end without it
+            choice.Mhz = mhz + 2 <= d.Length ? Word(d, mhz) : 0;
+            return choice;
+        }
+
+        private static void WriteChoice(byte[] d, int p, SetupChoice setup, int mhz)
+        {
+            int shift = 0;
+            while ((setup.Mask >> shift & 1) == 0) shift++;
+            foreach (int value in new[] { setup.First, setup.Check, setup.Index, setup.Mask, setup.Mark, shift }) d[p++] = (byte)value;
+            for (int t = 0; t < 2; t++, p += 2) SetWord(d, p, setup.Tasks[t]);
+            d[p++] = (byte)setup.MarkIndex;
+            d[p++] = (byte)setup.Same;
+            setup.Fids.CopyTo(d, p);
+            SetWord(d, mhz, setup.Mhz);
         }
 
         /// <summary>The original SMM module, byte for byte.</summary>
@@ -286,14 +304,7 @@ namespace NF2BiosTool.Core
                 SetupCode.CopyTo(d, p);
                 foreach (int i in SetupOriginAt) SetWord(d, code + i, Word(d, code + i) + code);
                 foreach (int i in SetupPortAt) SetWord(d, code + i, Word(d, code + i) + (at.Port & 0xFF00));
-                int shift = 0;
-                while ((setup.Mask >> shift & 1) == 0) shift++;
-                foreach (int value in new[] { setup.First, setup.Check, setup.Index, setup.Mask, setup.Mark, shift }) d[p++] = (byte)value;
-                for (int t = 0; t < 2; t++, p += 2) SetWord(d, p, setup.Tasks[t]);
-                d[p++] = (byte)setup.MarkIndex;
-                d[p++] = (byte)setup.Same;
-                setup.Fids.CopyTo(d, p);
-                SetWord(d, code + PostMhzAt, setup.Mhz);
+                WriteChoice(d, p, setup, code + PostMhzAt);
             }
 
             if (acpiOn >= 0)
@@ -365,6 +376,8 @@ namespace NF2BiosTool.Core
             { AmiOrderPattern, Parse(AmiOrderPattern) },
             { AmiCommandPattern, Parse(AmiCommandPattern) },
             { AmiAthlonPattern, Parse(AmiAthlonPattern) },
+            { AmiMeasuredPattern, Parse(AmiMeasuredPattern) },
+            { AmiRoundedPattern, Parse(AmiRoundedPattern) },
         };
 
         private static int[] Parse(string pattern)

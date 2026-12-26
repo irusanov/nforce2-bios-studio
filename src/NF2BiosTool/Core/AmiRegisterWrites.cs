@@ -140,7 +140,7 @@ namespace NF2BiosTool.Core
             }
             else log?.Add("no register writes any more, their code is removed");
             result = AmiSetup.ReplaceSection(result, RecordSection, records);
-            return again ? MultiplierSmi.ApplyAmi(result, true) : result;
+            return again ? MultiplierSmi.ApplyAmi(result, true, multiplier.Setup) : result;
         }
 
         internal static bool ChangesRomsip(NftField field) { return field.Actions.Any(a => a.IsRomsip); }

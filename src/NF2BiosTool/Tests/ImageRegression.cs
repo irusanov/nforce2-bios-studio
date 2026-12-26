@@ -3166,6 +3166,80 @@ static class ImageRegression
         Check(MultiplierSmi.RemoveAmi(data, true).SequenceEqual(stock) && MultiplierSmi.RemoveAmi(other, true).SequenceEqual(stock), "AMI multiplier patch removed");
         var room = (byte[])part.GetData();
         Check(MultiplierSmi.DetectAmi(MultiplierSmi.RemoveAmi(room, true), true).State == MultiplierSmi.State.Stock, "AMI multiplier patch removed, the setup room stays");
+        TestAmiMultiplierItem(image);
+    }
+
+    /// <summary>"CPU Multiplier" on an AMI setup page. The startup code itself was run with the BIOS's own code in Unicorn.</summary>
+    static void TestAmiMultiplierItem(byte[] image)
+    {
+        var bios = AmiBios.Load(image);
+        Func<byte[]> slab = () => bios.Modules.First(m => m.PartId == 0x1B).GetData();
+        AmiSetup setup = AmiSetup.Load(bios);
+        Action<Func<AmiSetup, AmiSetupEdit>> edit = change => { AmiSetup.Replace(bios, change(setup)); setup = AmiSetup.Load(bios); };
+        Func<MultiplierSmi.Info> info = () => MultiplierSmi.DetectAmi(slab(), true);
+        Func<string, byte[]> section = name => { int at; return AmiSetup.Section(slab(), name, out at); };
+        Func<AmiSetupItem> item = () => setup.Items.SingleOrDefault(i => i.Name.Trim() == MultiplierItem.Label);
+        edit(s => s.AddRoom());
+        byte[] roomy = slab(), post = section("POST_CSEG");
+        AmiSetupPage page = null;
+        edit(s => MultiplierItem.AddAmi(s, out page));
+        var choice = info().Setup;
+        Check(MultiplierSmi.AmiSetupProblem(slab()) == null && info().State == MultiplierSmi.State.Applied && choice != null && page.Title.Contains("CPU"), "AMI multiplier item added on " + page.Title);
+        var bits = item().CmosBytes().Single();
+        Check(choice.Index == bits.Key && (choice.Mask | choice.Mark) == bits.Value && (choice.Mask & choice.Mark) == 0 && item().Options.Count == 31 && item().OptimalDefault == 0 && item().FailSafeDefault == 0 &&
+            choice.Fids[0] == MultiplierSmi.NoFid && choice.Fids[13] == 0x00 && choice.Fids[30] == 0x1F && choice.Fids.Skip(31).All(f => f == MultiplierSmi.NoFid), "AMI multiplier item: CMOS bits, options and FIDs");
+        byte[] now = section("POST_CSEG");
+        var changed = Enumerable.Range(0, post.Length).Where(i => post[i] != now[i]).ToList();
+        int stub = post.Length;
+        Check(now.Length == stub + 11 && now[stub + 2] == 0xB0 && now[stub + 3] == 0xB1 && BitConverter.ToUInt16(now, stub + 5) == 0x412E && now[stub + 10] == 0xCB &&
+            Enumerable.Range(0, stub).Count(i => BitConverter.ToUInt16(now, i) == stub && BitConverter.ToUInt16(now, i + 2) == 0x4000) == 2, "AMI multiplier: POST sends the command from two places");
+        Check(changed.Count == 4, "AMI multiplier: nothing else in POST_CSEG changes");
+
+        // other changes leave it alone
+        var beside = new TweakSetting();
+        beside.Item.Name = "Beside";
+        beside.Item.Options.AddRange(new[] { "Off", "On" });
+        beside.Item.CmosIndex = setup.FreeRuns(2).First().Item1;
+        beside.Item.CmosMask = setup.FreeRuns(2).First().Item2;
+        beside.Writes.Add(new NftAction { PciAddress = 0x8000019C, WriteMask = 1, Multiplier = 1 });
+        edit(s => s.AddSetting(s.Pages.First(p => p.Title.Contains("Chipset")), null, beside));
+        Check(info().State == MultiplierSmi.State.Applied && info().Setup.SameAs(choice) && setup.WritesCount == 1, "AMI multiplier item next to a setting with register writes");
+        edit(s => s.EditTexts(s.Pages.SelectMany(p => p.Lines).First(l => l.Item != null && l.Item.Name.Trim() == MultiplierItem.Label), "Startup Multiplier", null, null));
+        Check(info().Setup != null && MultiplierItem.FindAmi(setup, info().Setup).Name.Trim() == "Startup Multiplier", "AMI multiplier item renamed");
+
+        // the patch follows new CMOS bits and options, and refuses bits it can't use
+        Func<AmiSetupItem> mine = () => MultiplierItem.FindAmi(setup, info().Setup);
+        var setting = setup.ReadSetting(mine());
+        var free = setup.FreeRuns(64).First(r => r.Item1 != bits.Key);
+        setting.Item.Name = MultiplierItem.Label;
+        edit(s => s.ChangeSetting(s.Items[setup.Items.IndexOf(mine())], setting));
+        setting = setup.ReadSetting(mine());
+        setting.Item.CmosIndex = free.Item1;
+        setting.Item.CmosMask = free.Item2;
+        setting.Item.Options.RemoveRange(1, 6);
+        edit(s => s.ChangeSetting(s.Items[setup.Items.IndexOf(mine())], setting));
+        choice = info().Setup;
+        Check(choice != null && info().State == MultiplierSmi.State.Applied && choice.Index == free.Item1 && (choice.Mask | choice.Mark) == free.Item2 && choice.Fids[1] == 0x0A && choice.Fids[24] == 0x1F, "AMI multiplier patch follows its item");
+        setting = setup.ReadSetting(mine());
+        setting.Item.CmosMask = 0x1F;
+        byte[] kept = slab();
+        bool refused = false;
+        try { AmiSetup.Replace(bios, setup.ChangeSetting(mine(), setting)); }
+        catch (InvalidOperationException) { refused = true; }
+        Check(refused && slab().SequenceEqual(kept), "AMI multiplier item: five bits are refused");
+
+        var saved = AmiBios.Load(bios.Build(null));
+        Check(saved.AreaChecksumOk && saved.BootChecksumOk && saved.Modules.First(m => m.PartId == 0x1B).GetData().SequenceEqual(kept), "AMI multiplier item saved");
+
+        // without the item the plain patch stays, and without that the startup code of the BIOS is the original
+        edit(s => { var p = s.Pages.First(x => x.Lines.Any(l => l.Item != null && l.Item.Name.Trim() == MultiplierItem.Label)); return s.DeleteSettings(p, p.Lines.Where(l => l.Item != null && l.Item.Name.Trim() == MultiplierItem.Label).ToList()); });
+        Check(item() == null && info().State == MultiplierSmi.State.Applied && info().Setup == null && section("POST_CSEG").Length == post.Length, "AMI multiplier item deleted, the plain patch stays");
+        edit(s => { var p = s.Pages.First(x => x.Lines.Any(l => l.Item != null && l.Item.Name.Trim() == "Beside")); return s.DeleteSettings(p, p.Lines.Where(l => l.Item != null && l.Item.Name.Trim() == "Beside").ToList()); });
+        byte[] plain = MultiplierSmi.RemoveAmi(slab(), true);
+        int start;
+        Check(MultiplierSmi.DetectAmi(plain, true).State == MultiplierSmi.State.Stock && AmiSetup.Section(plain, "POST_CSEG", out start).SequenceEqual(post) &&
+            AmiSetup.Section(plain, "SMI_STRUCSEG", out start).SequenceEqual(AmiSetup.Section(roomy, "SMI_STRUCSEG", out start)), "AMI multiplier patch and item removed: startup and SMM code as before");
+        Check(MultiplierSmi.DetectAmi(MultiplierSmi.ApplyAmi(plain, true), true).Setup == null, "AMI multiplier patch without the item");
     }
 
     static void TestAmi()

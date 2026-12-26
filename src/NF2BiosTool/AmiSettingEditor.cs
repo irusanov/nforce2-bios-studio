@@ -49,10 +49,10 @@ namespace NF2BiosTool
         }
 
         /// <summary>The setup of the image, with room for new settings when the user wants it. Null = cancelled or no setup.</summary>
-        private AmiSetup AmiSetupWithRoom()
+        private AmiSetup AmiSetupWithRoom(int needed = AmiRoomForSetting)
         {
             var amiSetup = cmosMap as AmiSetup;
-            if (amiSetup == null || amiSetup.FreeBytes >= AmiRoomForSetting || amiSetup.RoomToAdd <= 0) return amiSetup;
+            if (amiSetup == null || amiSetup.FreeBytes >= needed || amiSetup.RoomToAdd <= 0) return amiSetup;
             return MakeAmiRoom(amiSetup) ? cmosMap as AmiSetup : null;
         }
 

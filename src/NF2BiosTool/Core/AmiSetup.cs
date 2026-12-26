@@ -234,6 +234,7 @@ namespace NF2BiosTool.Core
         {
             bool romsip = edit.ChangesRomsip;
             if (romsip && bios.RomsipSettingsProblem != null) throw new InvalidOperationException("Settings can't change the ROMSIP tables of this image: " + bios.RomsipSettingsProblem);
+            edit.Slab = MultiplierItem.SyncAmi(edit.Slab, edit.Language, edit.Changes);
             var client = Part(bios, 0x04);
             byte[] clientData = client == null ? null : client.GetData(), clientNew = clientData;
             if (client != null && AmiCurrentValues.Problem(clientData) == null)

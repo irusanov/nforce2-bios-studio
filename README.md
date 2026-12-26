@@ -854,7 +854,16 @@ instead of assuming 442Eh.
   compressed, and one handler address changes. Nothing else does.
 - Checked on 1.20, 1.30 and digitalbath's mods by running the BIOS's own SMM code in an emulator: switches, queries, locked and mobile CPUs, a CPU without the
   MobilDebug register, and the BIOS's own commands, which do the same as before. It never ran on the board.
-- *Add and set from Setup* is not available. The K7NF2-RAID has no multiplier setting of its own.
+- *Add and set from Setup* works too. The K7NF2-RAID has no multiplier setting of its own, so it adds "CPU Multiplier" (Auto, 5x to 24x) to the page with
+  the BIOS's CPU settings: *CPU Configuration*, or *System Performance* in digitalbath's mods. If setup is full it offers to make room first. The item can be
+  moved, renamed and changed, the patch follows it. If it is deleted, the plain patch stays.
+  - POST sends command B1h twice, from two entries of its step list that only point at a return: checkpoint 2Eh, behind the SMM setup at 20h and in front of the
+    startup screen, and 84h, behind the memory test and in front of setup. The 11 bytes for that go to the end of `POST_CSEG`.
+  - The first command switches, the second one clears the mark, which is the top one of the item's six CMOS bits. If a start hangs in between, the next one keeps the
+    startup multiplier, as in the second variant below. The CMOS checksum in 3Eh/3Fh is corrected along with the mark.
+  - The CPU speed that POST measured is corrected for the startup screen. The model name was chosen before the switch and stays.
+  - Checked on all 16 K7NF2 images in an emulator, with the BIOS's own SMM setup, SMI and checksum code: every option, locked and mobile CPUs, a hang after the
+    switch, commands from Windows afterwards. It never ran on the board.
 
 **Second variant: multiplier from Setup.** *Add and set from Setup* adds the same patch, and the BIOS then switches to the multiplier chosen in Setup during
 startup, before Setup opens and before the OS loads, also on a locked CPU. On an image that already has the patch the button is *Set from Setup*, and

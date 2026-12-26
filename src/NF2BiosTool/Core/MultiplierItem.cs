@@ -222,6 +222,73 @@ namespace NF2BiosTool.Core
                 .OrderBy(p => shown(p).Count < VisibleRows ? 0 : 1).ToList();
         }
 
+        /// <summary>The choice for "CPU Multiplier" on an AMI setup page: six CMOS bits, of which the top one is the mark. The FIDs come from the texts of its options.</summary>
+        public static MultiplierSmi.SetupChoice ChoiceAmi(AmiSetupItem item)
+        {
+            var bits = item.CmosBytes().ToList();
+            if (bits.Count != 1 || !ValidMask(bits[0].Value) || item.Options.Count < 2 || item.Options.Count > 32)
+                throw new InvalidOperationException("'" + Label + "' belongs to the multiplier patch. It needs a list of 2 to 32 options and six CMOS bits in a row in one byte (mask 3F, 7E or FC).");
+            int mask = bits[0].Value, top = mask & ~(mask >> 1);
+            var choice = new MultiplierSmi.SetupChoice { Index = bits[0].Key, Mask = mask ^ top, MarkIndex = bits[0].Key, Mark = top, First = AmiSumFirst, Check = AmiSumAt };
+            item.Options.Select(Fid).ToArray().CopyTo(choice.Fids, 0);
+            return choice;
+        }
+
+        private const int AmiSumFirst = 0x37, AmiSumAt = 0x3E;      // the bytes from 37h on are summed in 3Eh (high byte) and 3Fh
+
+        /// <summary>The item the installed AMI patch reads: on its bits, or the only one with its label. Null when it is gone.</summary>
+        public static AmiSetupItem FindAmi(AmiSetup setup, MultiplierSmi.SetupChoice choice)
+        {
+            var there = setup.Items.FirstOrDefault(i => { var bits = i.CmosBytes().ToList(); return bits.Count == 1 && bits[0].Key == choice.Index && bits[0].Value == (choice.Mask | choice.Mark); });
+            if (there != null) return there;
+            var named = setup.Items.Where(i => Clean(i.Name) == Label).ToList();
+            return named.Count == 1 ? named[0] : null;
+        }
+
+        /// <summary>
+        /// Adds "CPU Multiplier" (Auto) and the patch that reads it. It goes on the CPU page, or the one with the BIOS's own CPU settings, behind
+        /// the group of lines that has the first of them.
+        /// </summary>
+        public static AmiSetupEdit AddAmi(AmiSetup setup, out AmiSetupPage page)
+        {
+            var settings = setup.Pages.Where(p => p.Lines.Any(l => l.Item != null)).ToList();
+            Func<AmiSetupLine, bool> cpu = l => l.Item != null && l.Item.Name.TrimStart().StartsWith("CPU ");
+            page = settings.FirstOrDefault(p => p.Title.IndexOf("CPU", StringComparison.OrdinalIgnoreCase) >= 0) ?? settings.FirstOrDefault(p => p.Lines.Any(cpu)) ??
+                settings.FirstOrDefault(p => p.Title.StartsWith("Advanced")) ?? settings.FirstOrDefault();
+            if (page == null) throw new InvalidOperationException("No setup page can take the item.");
+            AmiSetupLine behind = null;
+            foreach (var line in page.Lines.SkipWhile(l => !cpu(l)).TakeWhile(l => l.Item != null)) behind = line;
+            var own = setup.Items.FirstOrDefault(i => Clean(i.Name) == Label);
+            if (own != null) throw new InvalidOperationException("Setup already has an item called '" + Label + "'. Rename or delete it first.");
+            var bits = setup.FreeRuns(64).FirstOrDefault();
+            if (bits == null) throw new InvalidOperationException("The item needs six free CMOS bits in one byte and there are none left. Delete another setting first.");
+            var setting = new TweakSetting { Optimized = 0, FailSafe = 0 };
+            setting.Item.Name = Label;
+            setting.Item.Help = Help;
+            setting.Item.CmosIndex = bits.Item1;
+            setting.Item.CmosMask = bits.Item2;
+            setting.Item.Options.Add("Auto");
+            setting.Item.Options.AddRange(Multipliers);
+            var edit = setup.AddSetting(page, behind, setting);
+            var item = AmiSetup.Parse(edit.Slab, edit.Language).Items.Single(i => Clean(i.Name) == Label);
+            edit.Slab = MultiplierSmi.ApplyAmi(edit.Slab, true, ChoiceAmi(item));
+            edit.Changes.Add("the multiplier patch reads it at checkpoint 2Eh of the startup");
+            return edit;
+        }
+
+        /// <summary>After an edit of the setup pages: the multiplier patch follows its item. When the item is gone, the plain patch stays.</summary>
+        public static byte[] SyncAmi(byte[] slab, byte[] language, List<string> changes)
+        {
+            var info = MultiplierSmi.DetectAmi(slab, true);
+            if (info.Setup == null || info.State != MultiplierSmi.State.Applied) return slab;
+            var item = FindAmi(AmiSetup.Parse(slab, language), info.Setup);
+            var choice = item == null ? null : ChoiceAmi(item);
+            if (choice != null && choice.SameAs(info.Setup)) return slab;
+            changes.Add(choice == null ? "the multiplier patch has no item in Setup any more, so nothing is set at startup"
+                : string.Format("the multiplier patch now reads '{0}' at CMOS {1:X2}h / {2:X2}h", item.Name.Trim(), choice.Index, choice.Mask));
+            return MultiplierSmi.ApplyAmi(slab, true, choice);
+        }
+
         private static string Clean(string name) { return (name ?? "").Trim().TrimStart('\u2500', '-', '\u00C4', ' '); }
     }
 }
