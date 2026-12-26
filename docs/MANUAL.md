@@ -393,7 +393,7 @@ BIOS has two pages nothing opens, *System Clock Settings* and *RAID Disk Configu
 memory at 2F180h. That one ends at 2FB43h, and no section uses the memory from there to 30000h, which the 16-bit pointers of setup
 still reach. The tool makes `SMBIOS_CSEG` longer by that gap, so POST copies the added bytes along with it. They start with `$NFS` and
 their length. Pages that don't fit in the old place go there, then items that a page shows or another item depends on; the menu bar stays.
-The memory tweaks with the drive strength of each DIMM (28 settings) nearly fill it. Checked by running the BIOS's own loader and
+The memory tweaks with the drive strength of each DIMM (27 settings) nearly fill it. Checked by running the BIOS's own loader and
 setup, not on a board: BIOS code that uses the gap without declaring it would show only there.
 
 *Enable upper CMOS* is not needed on AMI. The BIOS saves both banks, and its checksum and defaults reach up to A6h,
@@ -508,8 +508,9 @@ The Command Rate hook reserves its selected CMOS bit for the timing adjustment. 
 CMOS clashes with the BIOS's own items are listed first. `Library\Tweaks\nForce2 memory tweaks.nf2tweaks` holds
 the 5 X1 settings (tRC, tRFC, tREF, drive strength, slew rate, as in option ROM v1.1) and the other DRAM settings of
 Nforce2TWKR, with the same register fields: tRCD read/write, tRP, tRAS (D0F1 90h), tDOE, tRRD, tWTP, tWTR, tRTP, tRTW,
-tREXT (94h), Auto Precharge (84h bit 17), Super Bypass (FCh bit 0), Data Scavenged Rate (F8h bit 2), Burst Mode and DRAM
-Drive Mode (A0h/A8h/B0h and A4h/ACh/B4h, written for all 3 DIMMs with the tweaker's access bits). Their CMOS bits are
+tREXT (94h), Auto Precharge (84h bit 17), Super Bypass (FCh bit 0) and Data Scavenged Rate (F8h bit 2). It also has DFI's
+Sync Mode Memory Bypass (F8h bit 0). Burst Mode and DRAM Drive Mode are not included: their registers (A0h-B4h) only reach
+the memory modules when the BIOS sends them during memory init, so writing them later changes nothing but the reading. The CMOS bits are
 68h-6Eh, free on every NF7 v2.0, X1 and AN7 image checked. CAS and Command Rate stay out of the ROM (the tweaker treats both as
 read-only after memory init; Command Rate has the boot hook). The ROM grows to 1 KB. The default set's combined DIMM Drive Strength / Slew Rate items and the Library
 template ROM write D0F4 60h/64h/68h/7Ch (strength bytes 1+3, slew bytes 0+2), the registers DFI and stock NF7/AN7 memory

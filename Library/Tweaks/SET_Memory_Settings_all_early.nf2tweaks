@@ -530,6 +530,18 @@ D0F1 FCh bit 0.</Help>
     </Lookup>
     <Write bus="00" dev="00" fn="1" reg="FC" mask="00000001" multiplier="00000001" />
   </Setting>
+  <Setting label="Sync Mode Memory Bypass" cmos="60" mask="C0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="000">
+    <Help>D0F1 F8h bit 0, the same bit as DFI's "Sync Mode Memory Bypass".
+Auto leaves it as the BIOS sets it.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="F8" mask="00000001" multiplier="00000001" />
+  </Setting>
   <Setting label="Data Scavenged Rate" cmos="53" mask="C0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="000">
     <Help>Same register field as Nforce2TWKR.
 D0F1 F8h bit 2.</Help>
@@ -541,35 +553,5 @@ D0F1 F8h bit 2.</Help>
       <Entry value="1" />
     </Lookup>
     <Write bus="00" dev="00" fn="1" reg="F8" mask="00000004" multiplier="00000004" />
-  </Setting>
-  <Setting label="Burst Mode" cmos="60" mask="C0" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="000">
-    <Help>Same register field as Nforce2TWKR.
-D0F1 A0h/A8h/B0h bit 3, for all 3 DIMMs.
-Like the tweaker, also clears bits 9-12 and 20-21 (access bits).</Help>
-    <Option label="Auto" />
-    <Option label="Sequential" />
-    <Option label="Interleave" />
-    <Lookup>
-      <Entry value="0" />
-      <Entry value="8" />
-    </Lookup>
-    <Write bus="00" dev="00" fn="1" reg="A0" mask="00301E08" multiplier="00000001" />
-    <Write bus="00" dev="00" fn="1" reg="A8" mask="00301E08" multiplier="00000001" />
-    <Write bus="00" dev="00" fn="1" reg="B0" mask="00301E08" multiplier="00000001" />
-  </Setting>
-  <Setting label="DRAM Drive Mode" cmos="61" mask="0C" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="000">
-    <Help>Same register field as Nforce2TWKR.
-D0F1 A4h/ACh/B4h bit 1, for all 3 DIMMs.
-Like the tweaker, also clears bits 3-12 and 20 and sets bit 21.</Help>
-    <Option label="Auto" />
-    <Option label="Normal" />
-    <Option label="Weak" />
-    <Lookup>
-      <Entry value="1" />
-      <Entry value="3" />
-    </Lookup>
-    <Write bus="00" dev="00" fn="1" reg="A4" mask="00301FFA" multiplier="00200001" />
-    <Write bus="00" dev="00" fn="1" reg="AC" mask="00301FFA" multiplier="00200001" />
-    <Write bus="00" dev="00" fn="1" reg="B4" mask="00301FFA" multiplier="00200001" />
   </Setting>
 </NF2Tweaks>
