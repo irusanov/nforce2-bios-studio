@@ -19,6 +19,7 @@ namespace NF2BiosTool
         public Func<AmiSetupPage, AmiSetupLine, bool, bool> EditSetting;
         public Func<AmiSetupPage, bool> AddSet;
         public Func<AmiSetupPage, IList<AmiSetupLine>, bool> SaveSet;
+        public Func<AmiSetupPage, bool> ExportPage;
         public Func<bool> MakeRoom;
     }
 
@@ -32,7 +33,7 @@ namespace NF2BiosTool
         {
             return new AmiSetupView(new AmiSetupActions
             {
-                Apply = ApplyAmiEdit, OpenScreen = OpenAmiScreen, EditSetting = EditAmiSetting, AddSet = AddAmiSet, SaveSet = SaveAmiSet,
+                Apply = ApplyAmiEdit, OpenScreen = OpenAmiScreen, EditSetting = EditAmiSetting, AddSet = AddAmiSet, SaveSet = SaveAmiSet, ExportPage = ExportAmiPage,
                 MakeRoom = () => MakeAmiRoom(cmosMap as AmiSetup),
             });
         }
@@ -89,21 +90,26 @@ namespace NF2BiosTool
                 var left = new List<string>();
                 var set = amiSetup.Usable(TweakSet.FromXml(File.ReadAllText(path)), left);
                 string name = set.Name ?? Path.GetFileNameWithoutExtension(path);
-                string leftOut = left.Count == 0 ? null : "Left out, not possible on AMI images: " + string.Join("; ", left.GroupBy(l => l.Substring(l.LastIndexOf(": ", StringComparison.Ordinal) + 2))
-                    .Select(g => string.Join(", ", g.Select(l => l.Substring(0, l.LastIndexOf(": ", StringComparison.Ordinal)))) + " (" + g.Key + ")")) + ".";
+                string leftOut = string.Join("\n\n", left.GroupBy(l => l.Substring(l.LastIndexOf(": ", StringComparison.Ordinal) + 2))
+                    .Select(g => g.Key + ":\n" + string.Join(", ", g.Select(l => l.Substring(0, l.LastIndexOf(": ", StringComparison.Ordinal))))));
                 if (!set.Settings.Any(s => !s.IsLabelLine))
                 {
-                    Dialogs.Show(this, "Nothing in this set works on an AMI image. " + leftOut, "Add set to page", MessageBoxButton.OK, MessageBoxImage.Information);
+                    Dialogs.Show(this, "Nothing in this set works on an AMI image.\n\n" + leftOut, "Add set to page", MessageBoxButton.OK, MessageBoxImage.Information);
                     return false;
                 }
+                int works = set.Settings.Count(s => !s.IsLabelLine);
+                if (left.Count > 0 && !Dialogs.Confirm(this, "Add set to page", string.Format("{0} of the {1} settings in this set can't go on an AMI image:\n\n{2}\n\n" +
+                        "Go on with the other {3}?", left.Count, left.Count + works, leftOut, works), "Continue", "Cancel"))
+                    return false;
                 amiSetup = AmiSetupWithRoom();
                 if (amiSetup == null) return false;
                 page = amiSetup.Pages[number];
-                var preview = SetPreview.ForAmi(set, amiSetup, page);
-                var dialog = new AddSetDialog(page.Title, name, preview, (index, mask, writes, early) => writes == 0 ? null : early ? "Early in POST" : "End of POST", null, leftOut) { Owner = this };
+                var preview = BusyWindow.Run("Add set to page", "Checking which settings fit this BIOS...", () => SetPreview.ForAmi(set, amiSetup, page));
+                var dialog = new AddSetDialog(page.Title, name, preview, (index, mask, writes, early) => writes == 0 ? null : early ? "Early in POST" : "End of POST", null, left.Count == 0 ? null : left.Count + " settings of the set are left out, not possible on AMI images.") { Owner = this };
                 if (dialog.ShowDialog() != true) return false;
                 preview.Apply(dialog.Ticked, dialog.Mode);
-                return ApplyAmiEdit(name, s => s.AddSet(page, set, dialog.Mode));
+                var mode = dialog.Mode;
+                return ApplyAmiEdit(name, s => s.AddSet(page, set, mode));
             }
             catch (Exception ex)
             {
@@ -118,9 +124,9 @@ namespace NF2BiosTool
             if (amiSetup == null) return false;
             try
             {
-                var left = lines.Where(l => l.Kind != AmiLineKind.Gap && (l.Item == null || !amiSetup.CanSave(l.Item))).Select(l => AmiSetup.LineName(l)).ToList();
-                int saved = lines.Count(l => l.Item != null && amiSetup.CanSave(l.Item));
-                if (left.Count > 0 && !Dialogs.Confirm(this, "Save as set", "A set holds settings made in the Studio, not the BIOS's own items or label lines. These stay out:\n\n" +
+                var left = lines.Where(l => l.Kind != AmiLineKind.Gap && l.Kind != AmiLineKind.Heading && (l.Item == null || !amiSetup.CanSave(l.Item))).Select(l => AmiSetup.LineName(l)).ToList();
+                int saved = lines.Count(l => l.Kind == AmiLineKind.Heading || l.Item != null && amiSetup.CanSave(l.Item));
+                if (left.Count > 0 && !Dialogs.Confirm(this, "Save as set", "A set holds label lines and the settings made in the Studio, not the BIOS's own items or submenus. These stay out:\n\n" +
                         string.Join(", ", left) + "\n\nSave the other " + saved + "?", "Save", "Cancel"))
                     return false;
                 return SaveSelectedSet(this, amiSetup.ReadSet(page.Title, lines));
@@ -128,6 +134,25 @@ namespace NF2BiosTool
             catch (Exception ex)
             {
                 ShowError("Save as set", ex);
+                return false;
+            }
+        }
+
+        /// <summary>Page menu, Export page's settings as set: names the BIOS's own items that stay out, then writes the rest.</summary>
+        private bool ExportAmiPage(AmiSetupPage page)
+        {
+            var amiSetup = cmosMap as AmiSetup;
+            if (amiSetup == null) return false;
+            try
+            {
+                var set = amiSetup.ReadSet(page.Title, amiSetup.PageSetLines(page));
+                var left = page.Lines.Where(l => l.Kind != AmiLineKind.Gap && l.Kind != AmiLineKind.Heading && !l.Hidden && (l.Item == null || !amiSetup.CanSave(l.Item)))
+                    .Select(l => l.Text.Trim()).Where(n => n.Length > 0).Distinct().ToList();
+                return ConfirmPageExport(left, set.Settings) && SaveSelectedSet(this, set);
+            }
+            catch (Exception ex)
+            {
+                ShowError("Export page's settings as set", ex);
                 return false;
             }
         }

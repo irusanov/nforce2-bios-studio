@@ -15,8 +15,32 @@ namespace NF2BiosTool.Core
         private const int ROUNDS = 3;                // split + parse
         private const int PARSES = 8;                // parses per block and round
 
-        /// <summary>The smaller one of the tight packing and Encode.</summary>
+        // Building and checking an image packs the same modules several times, and one takes up to some seconds
+        private const int REMEMBERED = 48;
+        private static readonly Dictionary<string, byte[]> packedBefore = new Dictionary<string, byte[]>();
+        private static readonly Queue<string> packedOrder = new Queue<string>();
+
+        /// <summary>The smaller one of the tight packing and Encode. Data packed before comes from memory.</summary>
         public static byte[] EncodeTight(byte[] data)
+        {
+            string key;
+            using (var sha = System.Security.Cryptography.SHA256.Create()) key = data.Length + " " + Convert.ToBase64String(sha.ComputeHash(data));
+            byte[] known;
+            lock (packedBefore) if (packedBefore.TryGetValue(key, out known)) return (byte[])known.Clone();
+            byte[] packed = PackTight(data);
+            lock (packedBefore)
+            {
+                if (!packedBefore.ContainsKey(key))
+                {
+                    packedBefore.Add(key, (byte[])packed.Clone());
+                    packedOrder.Enqueue(key);
+                    if (packedOrder.Count > REMEMBERED) packedBefore.Remove(packedOrder.Dequeue());
+                }
+            }
+            return packed;
+        }
+
+        private static byte[] PackTight(byte[] data)
         {
             byte[] best = Encode(data);
             if (data.Length < THRESHOLD) return best;

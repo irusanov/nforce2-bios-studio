@@ -258,15 +258,17 @@ namespace NF2BiosTool.Core
 
         /// <summary>Builds the extension of set on host (-1 = choose) and checks it. template: the table option ROM
         /// (Library\ROM\NF2_OROM_v2.0_table.bin); isaTarget 0 = the previous extension ROM's slot or a free one.</summary>
-        public static Result Validate(byte[] flash, TweakSet set, int host, byte[] template, ushort isaTarget)
+        /// <summary>progress gets a line for the user when a step begins.</summary>
+        public static Result Validate(byte[] flash, TweakSet set, int host, byte[] template, ushort isaTarget, Action<string> progress = null)
         {
             if (set == null || template == null) throw new ArgumentNullException();
-            var lab = new PageTest(flash, set, host, template, isaTarget);
+            var lab = new PageTest(flash, set, host, template, isaTarget) { Progress = progress ?? (text => { }) };
             return lab.Run();
         }
 
         sealed partial class PageTest
         {
+            public Action<string> Progress;
             readonly byte[] flash, template;
             readonly TweakSet set;
             readonly ushort isaTarget;
@@ -318,7 +320,9 @@ namespace NF2BiosTool.Core
 
             public Result Run()
             {
+                Progress("Step 1 of 4: building the extension...");
                 var built = ExtensionBuilder.Build(flash, set, null, host);
+                Progress("Step 2 of 4: testing the page in the BIOS's own Setup...");
                 messages = string.Join("\n", built.Messages).Trim();
                 address = built.PaletteAt;
                 valueRole = built.ValueRole;
@@ -480,7 +484,9 @@ namespace NF2BiosTool.Core
                         if (attempt == 2)
                         {
                             Check(Enumerable.Range(0, rows.Count).All(i => rows[i].Mask == 0 || nav.Values[i] == 0), "Attempt 2 changed a value");
+                            Progress("Step 3 of 4: testing the CMOS save, register writes and boot hooks...");
                             ValidateBoot(staged);
+                            Progress("Step 4 of 4: testing with every setting changed...");
                         }
                         if (attempt == 3 && target != null) Check(nav.Values[target.Value] == TestValue(target.Value), "Target not set");
                         if (attempt == 4 && target != null) Check(nav.Values[target.Value] == TestValue(target.Value), "F5 did not restore the previous value");

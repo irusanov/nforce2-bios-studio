@@ -63,6 +63,8 @@ namespace NF2BiosTool.Core
             log.AddRange(bios.SetRomsipProfiles(selector.Profiles, field.CmosIndex, field.CmosMask, true));
         }
 
+        internal const string NoReadout = "Settings imported without their current value, which only Setup extension pages can show: ";
+
         internal void RestoreDisplays(byte[] sys, ref byte[] lang, byte[] ext, NftRom rom, int crIndex, int crBit, List<string> log)
         {
             var requested = Settings.Where(s => s.CurrentInline.HasValue || s.ExtensionCurrent).ToList();
@@ -74,6 +76,7 @@ namespace NF2BiosTool.Core
             var candidates = LiveValues.Suggest(sys, lang, rom, crIndex, crBit);
             var lines = info.Lines.ToList();
             var omitted=new List<string>();
+            var unreadable=new List<string>();   // bits of the loaded ROMSIP table that no register reports: only an extension page reads the table
             int remaining=LiveValues.RemainingHandlers(sys,info,out var local);
             foreach (var s in requested)
             {
@@ -81,8 +84,8 @@ namespace NF2BiosTool.Core
                 var line = candidates.SingleOrDefault(l => l.After == item.Offset);
                 if (line == null)
                 {
-                    if (s.Writes.Count != 0) throw new InvalidOperationException("Cannot rebuild the current value for " + s.Item.Name);
-                    log.Add("Skipped current value for " + s.Item.Name + " because its hook is not installed.");
+                    if (s.Writes.Count != 0) unreadable.Add(s.Item.Name);
+                    else log.Add("Skipped current value for " + s.Item.Name + " because its hook is not installed.");
                     continue;
                 }
                 line.Inline = (s.CurrentInline ?? true) && s.Item.Name.TrimEnd().Length <= LiveValues.InlineRoom(line);
@@ -99,6 +102,8 @@ namespace NF2BiosTool.Core
             }
             if (omitted.Count!=0)
                 log.Add("Current Values limit reached. Settings imported without readouts for " + string.Join(", ",omitted) + ".");
+            if (unreadable.Count!=0)
+                log.Add(NoReadout + string.Join(", ",unreadable) + ".");
             if (!lines.SequenceEqual(info.Lines))
                 log.AddRange(LiveValues.Apply(sys, ref lang, ext, menu.Page, lines));
         }
@@ -109,7 +114,7 @@ namespace NF2BiosTool.Core
         public TweakSet ExportTweaks(string name, NftRom rom)
         {
             var set = TweakSet.FromImage(SystemModule.GetData(), Modules.First(m => m.TypeId == 0x4029).GetData(),
-                rom, name, Modules.FirstOrDefault(m => m.TypeId == 0x407F)?.GetData());
+                rom, name, Modules.FirstOrDefault(m => m.TypeId == 0x407F)?.GetData(), true);
             set.CaptureBindings(this);
             return set;
         }

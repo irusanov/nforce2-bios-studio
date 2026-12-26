@@ -367,8 +367,18 @@ namespace NF2BiosTool.Core
 
         #region From / to an image
 
-        /// <summary>The settings on the custom page, top to bottom, with their option ROM entries.</summary>
-        public static TweakSet FromImage(byte[] sys, byte[] lang, NftRom rom, string name, byte[] ext = null)
+        /// <summary>The lines of the selected page that go in a set, top to bottom: its settings and the label lines the user added.</summary>
+        public static List<SetupItem> PageLines(byte[] sys, byte[] lang, byte[] ext)
+        {
+            var st = TweaksMenu.Detect(sys, lang);
+            // current value lines have the shape of label lines
+            var records = ext == null ? new List<int>() : LiveValues.Detect(sys, lang, ext).Records;
+            return AwardSetup.Parse(sys, lang).Items.Where(i => st.IsSetting(i) || (st.HasWorkPage && i.Page == st.Page &&
+                TweaksMenu.IsOwnLabelLine(st, sys, i) && !records.Contains(i.Offset))).OrderBy(i => i.Row).ToList();
+        }
+
+        /// <summary>The settings on the custom page, top to bottom, with their option ROM entries; labelLines adds the user's label lines.</summary>
+        public static TweakSet FromImage(byte[] sys, byte[] lang, NftRom rom, string name, byte[] ext = null, bool labelLines = false)
         {
             var set = new TweakSet { Name = name };
             var setup = AwardSetup.Parse(sys, lang);
@@ -376,10 +386,22 @@ namespace NF2BiosTool.Core
             if (!st.HasWorkPage) return set;
             var links = LiveValues.AllLinks(sys, ext).Where(k => !k.Stock).ToList();
             var live = ext == null ? null : LiveValues.Detect(sys, lang, ext);
-            var records = setup.Items.Where(i => st.IsSetting(i)).OrderBy(i => i.Row).ToList();
-            var labels = records.Select(i => TweaksMenu.ReadItem(sys, lang, i.Offset).Name).ToList();
+            var lines = labelLines ? PageLines(sys, lang, ext) : setup.Items.Where(i => st.IsSetting(i)).OrderBy(i => i.Row).ToList();
+            var records = lines.Select(l => setup.Items.First(i => i.Offset == l.Offset)).ToList();
+            var labels = records.Select(i => st.IsSetting(i) ? TweaksMenu.ReadItem(sys, lang, i.Offset).Name : null).ToList();
             foreach (var it in records)
             {
+                if (!st.IsSetting(it))
+                {
+                    set.Settings.Add(new TweakSetting
+                    {
+                        Item = new TweaksMenu.ItemDef { Name = (TweaksMenu.ReadItemTextAt(sys, lang, it.Offset).Name ?? "").Trim(), Help = "" },
+                        Status = TweaksMenu.GetStatus(sys, it.Offset) == TweaksMenu.ItemStatus.Hidden ? TweaksMenu.ItemStatus.Hidden : (TweaksMenu.ItemStatus?)null,
+                        BlankLineAbove = TweaksMenu.GetBlankLineAbove(sys, it.Offset),
+                        SubItem = TweaksMenu.IsSubItem(sys, lang, it.Offset),
+                    });
+                    continue;
+                }
                 var s = new TweakSetting { Item = TweaksMenu.ReadItem(sys, lang, it.Offset) };
                 var display = live?.Lines.FirstOrDefault(l => l.After == it.Offset);
                 if (display != null) s.CurrentInline = display.Inline;
@@ -426,6 +448,7 @@ namespace NF2BiosTool.Core
             var names = items.ToDictionary(i => i.Offset, i => TweaksMenu.ReadItem(sys, lang, i.Offset).Name);
             return Settings.Select(s =>
             {
+                if (s.IsLabelLine) return null;
                 var named = items.Where(i => string.Equals(names[i.Offset], s.Item.Name?.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
                 if (named.Count == 1) return named[0];
                 var slot = (named.Count > 0 ? named : items).FirstOrDefault(i =>
@@ -476,6 +499,8 @@ namespace NF2BiosTool.Core
             var log = new List<string>();
             if (Settings.Count == 0) throw new InvalidOperationException("The set has no settings.");
 
+            var headings = new HashSet<TweakSetting>();   // label lines of the set that the page keeps its own line for
+            if (replace) RemoveHeadings(sys, lang, ext, headings, log);
             var items = PageItems(sys, lang);
             List<SetupItem> targets = null;
             List<SetupItem> retained = null;
@@ -526,6 +551,15 @@ namespace NF2BiosTool.Core
             {
                 var s = Settings[k];
                 var match = targets == null ? null : targets[k];
+                if (s.IsLabelLine)
+                {
+                    if (headings.Contains(s)) continue;
+                    int line = WriteLabelLine(sys, ref lang, page, s, mode == ApplyMode.Merge, imported.Values, log);
+                    if (line < 0) continue;
+                    imported.Add(s, line);
+                    if (replace) newOffsets.Add(line);
+                    continue;
+                }
                 byte[] langNow = lang;
                 if (mode == ApplyMode.Add && items.Any(it => string.Equals(TweaksMenu.ReadItem(sys, langNow, it.Offset).Name, s.Item.Name, StringComparison.OrdinalIgnoreCase)))
                     log.Add(string.Format("Note: the page already has a setting labelled '{0}'", s.Item.Name));
@@ -585,6 +619,51 @@ namespace NF2BiosTool.Core
             if (Settings.Any(s => s.DependsOn != null))
                 log.AddRange(RestoreDependencies(sys, ref lang, ext, page, imported));
             return log;
+        }
+
+        private static List<SetupItem> PageHeadings(byte[] sys, byte[] lang, int page, string text) =>
+            AwardSetup.Parse(sys, lang).Items.Where(i => i.Page == page && i.SubPage == 0 && TweaksMenu.IsLabelLine(sys, i.Offset) &&
+                text.Length > 0 && string.Equals((TweaksMenu.ReadItemTextAt(sys, lang, i.Offset).Name ?? "").Trim(), text, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        // Replace: a label line that comes back with the set goes first, so it ends up where the set has it. One that cannot
+        // be removed stays, and the set's line is left out.
+        private void RemoveHeadings(byte[] sys, byte[] lang, byte[] ext, HashSet<TweakSetting> kept, List<string> log)
+        {
+            int page = TweaksMenu.Detect(sys, lang).Page;
+            foreach (var group in Settings.Where(s => s.IsLabelLine).GroupBy(s => (s.Item.Name ?? "").Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                var onPage = PageHeadings(sys, lang, page, group.Key).OrderByDescending(i => i.Offset).ToList();
+                int left = 0;
+                foreach (var line in onPage)
+                {
+                    if (ext != null && TweaksMenu.CanRemove(sys, lang, ext, line.Offset) == null) TweaksMenu.RemoveItem(sys, lang, ext, line.Offset);
+                    else left++;
+                }
+                foreach (var s in group.Take(left))
+                {
+                    kept.Add(s);
+                    log.Add(string.Format("Kept the page's label line '{0}'", s.Item.Name));
+                }
+            }
+        }
+
+        /// <summary>Adds a label line at the end of the page; merge updates the marks of a line with the same text instead. -1 = left out.</summary>
+        private static int WriteLabelLine(byte[] sys, ref byte[] lang, int page, TweakSetting s, bool merge, ICollection<int> used, List<string> log)
+        {
+            string text = (s.Item.Name ?? "").Trim();
+            var match = merge ? PageHeadings(sys, lang, page, text).FirstOrDefault(i => !used.Contains(i.Offset)) : null;
+            if (match == null && !TweaksMenu.Detect(sys, lang).Relocated)
+            {
+                log.Add(string.Format("Left out the label line '{0}': it needs Make room", text));
+                return -1;
+            }
+            int offset = match != null ? match.Offset : TweaksMenu.AddLabelLine(sys, ref lang, page, text);
+            if (s.BlankLineAbove.HasValue) TweaksMenu.SetBlankLineAbove(sys, lang, offset, s.BlankLineAbove.Value);
+            if (s.SubItem.HasValue && text.Length > 0 && TweaksMenu.IsSubItem(sys, lang, offset) != s.SubItem.Value)
+                TweaksMenu.SetSubItem(sys, ref lang, offset, s.SubItem.Value);
+            if (s.Status == TweaksMenu.ItemStatus.Hidden) TweaksMenu.SetStatus(sys, lang, offset, TweaksMenu.ItemStatus.Hidden);
+            log.Add(string.Format("{0} the label line '{1}'", match != null ? "Updated" : "Added", text));
+            return offset;
         }
 
         // Resolve after all records exist. A parent can follow its children in the

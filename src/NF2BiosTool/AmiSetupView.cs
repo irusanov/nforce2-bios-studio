@@ -473,6 +473,7 @@ namespace NF2BiosTool
             if (unused) add("Add menu entry for this page...", null, LinkPage);
             menu.Items.Add(new Separator());
             add("Rename page...", null, RenamePage);
+            add("Export page's settings as set...", null, () => window.ExportPage(page));
             add("Remove page...", model.RemovePageProblem(page), RemovePage);
             return menu;
         }

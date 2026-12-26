@@ -45,6 +45,7 @@ namespace NF2BiosTool
         public MainWindow()
         {
             InitializeComponent();
+            AwardBios.AskRepack = AskRepack;
             TweaksWriteGrid.Columns.Insert(0, SettingDialog.TargetColumn());
             TweaksWriteHint.Text += SettingDialog.RomsipHint;
             UpdateWorkspace();
@@ -85,6 +86,7 @@ namespace NF2BiosTool
 
         private void Log(string message)
         {
+            if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(() => Log(message)); return; }   // from work in a BusyWindow
             LogBox.AppendText(string.Format("[{0:HH:mm:ss}] {1}{2}", DateTime.Now, message, Environment.NewLine));
             LogBox.ScrollToEnd();
         }
@@ -182,8 +184,19 @@ namespace NF2BiosTool
         {
             try
             {
-                byte[] data = File.ReadAllBytes(path);
-                var loaded = BiosImage.Load(data);
+                byte[] data = null;
+                var problems = new List<string>();
+                var loaded = BusyWindow.Run("Opening " + Path.GetFileName(path), "Reading the image and checking its modules...", () =>
+                {
+                    data = File.ReadAllBytes(path);
+                    var image = BiosImage.Load(data);
+                    foreach (var m in image.AllModules)
+                    {
+                        string error;
+                        if (!m.TryVerify(out error)) problems.Add("  Warning: " + m.Name + ": " + error);
+                    }
+                    return image;
+                });
 
                 LateIsaFallback.IsChecked = savedFallback = false;
                 extensionOriginal = null; bios = loaded; pendingExtension = null;
@@ -196,11 +209,7 @@ namespace NF2BiosTool
                 foreach (var w in bios.Warnings) Log("  Warning: " + w);
                 if (bios.LayoutError != null) Log("  " + bios.LayoutError);
 
-                foreach (var m in bios.AllModules)
-                {
-                    string error;
-                    if (!m.TryVerify(out error)) Log("  Warning: " + m.Name + ": " + error);
-                }
+                LogLines(problems, "");
 
                 RefreshAll();
             }
@@ -253,6 +262,8 @@ namespace NF2BiosTool
                 var log = new List<string>();
                 // sub-items keep their CMOS values, but their registers are not written while the parent disables them
                 byte[] output;
+                const string Saving = "Packing the modules and checking the new image...";
+                string title = "Saving " + Path.GetFileName(path);
                 if (bios is AwardBios gated)
                 {
                     CheckSavedProfileOptions(gated);
@@ -260,19 +271,21 @@ namespace NF2BiosTool
                     try
                     {
                         gated.LateWritesAsOptionRom = LateIsaFallback.IsChecked == true;
-                        output = gated.BuildForSave(log, settings.AutoUpdateDates ? DateTime.Today : (DateTime?)null);
+                        var date = settings.AutoUpdateDates ? DateTime.Today : (DateTime?)null;
+                        output = BusyWindow.Run(title, Saving, () => gated.BuildForSave(log, date));
                     }
                     finally { gated.LateWritesAsOptionRom = previous; }
-                    if (!ReviewIsa(AwardBios.Load(output), true)) return false;
+                    if (!ReviewIsa(BusyWindow.Run(title, Saving, () => AwardBios.Load(output)), true)) return false;
                 }
-                else output = bios.Build(log);
-                var saved = SaveImage(path, output);
+                else output = BusyWindow.Run(title, Saving, () => bios.Build(log));
+                var saved = BusyWindow.Run(title, "Writing the file...", () => SaveImage(path, output));
 
                 Log("Saved " + path);
                 LogLines(log);
 
                 // Continue working on the saved image
                 // extension changes the user chose to save without stay staged
+                if (saved is AwardBios next && bios is AwardBios before) next.Repacking = before.Repacking;
                 bios = saved; extensionOriginal = null;
                 savedFallback = LateIsaFallback.IsChecked == true;
                 biosPath = path;
@@ -318,7 +331,8 @@ namespace NF2BiosTool
             if (HasUnsavedChanges && !Confirm("Discard all changes and reload the image?", "Discard changes")) return;
             LateIsaFallback.IsChecked = savedFallback;
 
-            bios = BiosImage.Load(extensionOriginal ?? bios.OriginalImage); extensionOriginal = null; pendingExtension = null;
+            var opened = extensionOriginal ?? bios.OriginalImage;
+            bios = BusyWindow.Run("Discarding changes", "Reading the image again...", () => BiosImage.Load(opened)); extensionOriginal = null; pendingExtension = null;
             romsipDocument = new object();
             pendingIsa = null;
             pendingPci = null;
@@ -536,9 +550,11 @@ namespace NF2BiosTool
             {
                 int free = bios.FreeSpace;
                 FreeSpaceText.Text = string.Format("Module space free: about {0:N0} bytes", free);
-                FreeSpaceText.Foreground = (Brush)FindResource(free < 0 ? "DangerBrush" : "TextMutedBrush");
-                OverviewFreeText.Text = Kb(free);
-                OverviewFreeHint.Text = free < 0 ? "Over by " + (-free).ToString("N0") + " bytes" : string.Format("about {0:N0} bytes", free);
+                bool repack = free < 0 && (bios as AwardBios)?.Repacking.Allowed == true;
+                if (repack) FreeSpaceText.Text = "Module space full: modules are packed tighter when saving";
+                FreeSpaceText.Foreground = (Brush)FindResource(free < 0 && !repack ? "DangerBrush" : "TextMutedBrush");
+                OverviewFreeText.Text = repack ? "0 KB" : Kb(free);
+                OverviewFreeHint.Text = repack ? "Packed tighter when saving" : free < 0 ? "Over by " + (-free).ToString("N0") + " bytes" : string.Format("about {0:N0} bytes", free);
             }
             else
             {
@@ -1071,13 +1087,19 @@ namespace NF2BiosTool
                     log = new List<string>();
                     var path = Path.Combine(romDir, NftRom.TemplateName);
                     var template = File.Exists(path) ? File.ReadAllBytes(path) : null;
-                    var updated = RomsipSelector.Apply(award, bound ? profiles : null, cmosIndex, cmosMask, template, log);
-                    if (!bound) log.AddRange(updated.SetRomsipProfiles(profiles, cmosIndex, cmosMask));
+                    var updated = BusyWindow.Run("ROMSIP profiles", "Building the profiles and testing them...", () =>
+                    {
+                        var result = RomsipSelector.Apply(award, bound ? profiles : null, cmosIndex, cmosMask, template, log);
+                        if (!bound) log.AddRange(result.SetRomsipProfiles(profiles, cmosIndex, cmosMask));
+                        return result;
+                    });
+                    updated.Repacking = award.Repacking;
                     if (extensionOriginal == null) extensionOriginal = award.OriginalImage;
                     bios = updated;
                     pendingExtension = staged;
                 }
-                else log = profiles == null ? award.RemoveRomsipProfiles() : award.SetRomsipProfiles(profiles, cmosIndex, cmosMask);
+                else log = BusyWindow.Run("ROMSIP profiles", "Building the profiles and testing them...", () =>
+                    profiles == null ? award.RemoveRomsipProfiles() : award.SetRomsipProfiles(profiles, cmosIndex, cmosMask));
                 foreach (var line in log) Log(line);
                 RefreshAll();
                 return true;
@@ -2893,7 +2915,7 @@ namespace NF2BiosTool
                     return it != null && EditTweakSetting(it.Page, offset);
                 },
                 AddSetToPage = page => OnCustomPage(page, () => TweaksImportButton_Click(null, null)),
-                ExportPage = page => OnCustomPage(page, () => TweaksExportButton_Click(null, null)),
+                ExportPage = ExportPage,
                 SaveSet = SaveSelectedItems,
                 ExtensionLab = OpenExtensionLab,
                 InsertExtension = p => { try { return InsertExtension(p); } catch (Exception ex) { Dialogs.Error(this, "Insert extension", ex.Message); return false; } },
@@ -3249,9 +3271,13 @@ namespace NF2BiosTool
             if (ami == null || amiSetup == null) return false;
             try
             {
-                var edit = change(amiSetup);
+                var edit = BusyWindow.Run("Changing the setup pages", "Building the pages and testing their code...", () =>
+                {
+                    var result = change(amiSetup);
+                    if (result.Changes.Count > 0) AmiSetup.Replace(ami, result);
+                    return result;
+                });
                 if (edit.Changes.Count == 0) return false;
-                AmiSetup.Replace(ami, edit);
                 foreach (var line in edit.Changes) Log("Setup, " + what + ": " + line);
                 RefreshAll();
                 return true;
@@ -3948,6 +3974,26 @@ namespace NF2BiosTool
             RefreshAll();
         }
 
+        /// <summary>The change or the save doesn't fit into the image: asks before modules are packed tighter.</summary>
+        private bool AskRepack(int needed, IList<string> packed)
+        {
+            if (!Dispatcher.CheckAccess()) return Dispatcher.Invoke(() => AskRepack(needed, packed));
+            // working copies of the open image don't ask again
+            var choice = (bios as AwardBios)?.Repacking;
+            if (choice?.Allowed == true) return true;
+            var cursor = Mouse.OverrideCursor;
+            Mouse.OverrideCursor = null;
+            try
+            {
+                bool yes = Dialogs.Confirm(BusyWindow.Front() ?? this, "Not enough free space",
+                    string.Format("This needs {0:N0} more bytes than the image has free. It fits if modules are packed tighter:\n\n{1}\n\n", needed, string.Join("\n", packed)) +
+                    "Their contents stay the same, only the compression changes. The answer holds for this image until it is closed.", "Pack tighter", "Cancel");
+                if (yes && choice != null) choice.Allowed = true;
+                return yes;
+            }
+            finally { Mouse.OverrideCursor = cursor; }
+        }
+
         /// <summary>
         /// After the patch went in: if the image is too full now, asks before modules are packed tighter. undo grows with what is
         /// changed; false = cancelled, everything is undone. Throws if it can't fit.
@@ -3958,18 +4004,19 @@ namespace NF2BiosTool
             if (award.FreeSpace < 0)
             {
                 // Try both ways first, so the question can say what each of them gives
-                int needed = -award.FreeSpace, missing, freeAfter = 0, freeAll = 0;
+                int needed = -award.FreeSpace, missing = 0, freeAfter = 0, freeAll = 0;
                 var rest = new List<string>();
                 Action unpack, unpackRest = null;
                 Mouse.OverrideCursor = Cursors.Wait;
                 try
                 {
-                    unpack = award.MakeRoom(module, packed, out missing);
+                    const string Packing = "Making room", Trying = "Trying how much smaller the modules can be packed...";
+                    unpack = BusyWindow.Run(Packing, Trying, () => award.MakeRoom(module, packed, out missing));
                     if (unpack != null)
                     {
                         undo = unpack + undo;
                         freeAfter = award.FreeSpace;
-                        unpackRest = award.PackAll(rest);
+                        unpackRest = BusyWindow.Run(Packing, Trying, () => award.PackAll(rest));
                         undo = unpackRest + undo;
                         freeAll = award.FreeSpace;
                     }
@@ -4716,9 +4763,13 @@ namespace NF2BiosTool
                     RefreshAll();
                     return;
                 }
-                var done = TweaksMenu.Relocate(sys, ext, packExtra);
-                bios.ReplaceModule(sysModule, sys, null);
-                bios.ReplaceModule(extModule, ext, null);
+                var done = BusyWindow.Run("Make room", "Moving the menu items and checking the image...", () =>
+                {
+                    var lines = TweaksMenu.Relocate(sys, ext, packExtra);
+                    bios.ReplaceModule(sysModule, sys, null);
+                    bios.ReplaceModule(extModule, ext, null);
+                    return lines;
+                });
                 Log("Setup Tweaks: " + (done.Count > 0 ? string.Join("; ", done) : "no change"));
                 RefreshAll();
             }
@@ -4813,7 +4864,7 @@ namespace NF2BiosTool
                     var done = new List<string>();
                     bool relocate = !st.Relocated;
                     if (relocate) done.AddRange(TweaksMenu.Relocate(sys, ext));
-                    var adopt = set != null ? set.Settings.Select(x => new KeyValuePair<int, int>(x.Item.CmosIndex, x.Item.CmosMask)).ToList() : null;
+                    var adopt = set != null ? set.Settings.Where(x => !x.IsLabelLine).Select(x => new KeyValuePair<int, int>(x.Item.CmosIndex, x.Item.CmosMask)).ToList() : null;
                     var now = TweaksMenu.Detect(sys, lang);
                     if (!now.SubmenuPresent) done.AddRange(TweaksMenu.AddSubmenu(sys, ref lang, host.Id, label, adopt));
                     else done.AddRange(TweaksMenu.UpdateSubmenu(sys, ref lang, host.Id, label));
@@ -4827,14 +4878,15 @@ namespace NF2BiosTool
                         if (!ResolveClashes(set, sys, lang, "Prepare BIOS", "Cancel: prepare without the set.", done))
                             setPath = null;
                         else
-                            done.AddRange(set.ApplyTo(sys, ref lang, rom, ApplyMode.Merge, ext));
+                            done.AddRange(BusyWindow.Run("Prepare BIOS", "Adding the settings...", () => set.ApplyTo(sys, ref lang, rom, ApplyMode.Merge, ext)));
                     }
 
                     // a fresh ROM keeps only the entries of settings that are on the page
                     if (needRom) done.AddRange(TweakSet.PruneRom(sys, lang, rom));
                     if (TweaksMenu.Detect(sys, lang).SubmenuPresent) done.AddRange(TweaksMenu.EnsureNotEmpty(sys, ref lang, TweaksMenu.Detect(sys, lang).Page));
 
-                    done.AddRange(award.CommitTweaks(setPath != null && set != null ? set : new TweakSet(), sys, lang, ext, rom, relocate));
+                    done.AddRange(BusyWindow.Run("Prepare BIOS", "Adding the page and checking the image...", () =>
+                        award.CommitTweaks(setPath != null && set != null ? set : new TweakSet(), sys, lang, ext, rom, relocate)));
                     Log("Setup Tweaks: " + (done.Count > 0 ? string.Join("; ", done) : "no change"));
                     selection.Commit();
                     RefreshAll();
@@ -4862,8 +4914,9 @@ namespace NF2BiosTool
                 if (!st.Relocated) TweaksMenu.Relocate(sys, ext);
                 bool first = !TweaksMenu.Detect(sys, lang).SubmenuPresent;
                 if (first)
-                    TweaksMenu.AddSubmenu(sys, ref lang, host, label, set.Settings.Select(x => new KeyValuePair<int, int>(x.Item.CmosIndex, x.Item.CmosMask)).ToList());
-                return PreviewSet(this, label, setPath, first ? SetPreview.ForFirstPage(set, sys, lang) : SetPreview.ForPage(set, sys, lang), out _, "Prepare BIOS");
+                    TweaksMenu.AddSubmenu(sys, ref lang, host, label, set.Settings.Where(x => !x.IsLabelLine).Select(x => new KeyValuePair<int, int>(x.Item.CmosIndex, x.Item.CmosMask)).ToList());
+                var preview = BusyWindow.Run("Prepare BIOS", "Checking which settings fit this BIOS...", () => first ? SetPreview.ForFirstPage(set, sys, lang) : SetPreview.ForPage(set, sys, lang));
+                return PreviewSet(this, label, setPath, preview, out _, "Prepare BIOS");
             }
         }
 
@@ -5006,7 +5059,7 @@ namespace NF2BiosTool
                             "The option ROM and the early boot hook use an upper setting only while that checksum is right, otherwise it counts as Auto: after flashing, enter setup once and save (F10). " +
                             "Code goes into the E000 padding of the system BIOS. Checked by emulation, not on a board.",
                             "Enable", "Cancel")) return;
-                    log = UpperCmos.Apply(sys, used);
+                    log = BusyWindow.Run("Enable upper CMOS", "Adding the code and testing it in the emulator...", () => UpperCmos.Apply(sys, used));
                 }
                 else
                 {
@@ -5201,8 +5254,9 @@ namespace NF2BiosTool
                 byte[] sys = sysModule.GetData();
                 byte[] lang = langModule.GetData();
                 int oldIndex = editing != null ? editing.CmosIndex : -1, oldMask = editing != null ? editing.CmosMask : -1;
-                offset = TweaksMenu.WriteItem(sys, ref lang, offset, def,
-                    ext: SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F)));
+                const string Applying = "Apply setting", Writing = "Writing the setting and checking the image...";
+                offset = BusyWindow.Run(Applying, Writing, () => TweaksMenu.WriteItem(sys, ref lang, offset, def,
+                    ext: SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F))));
                 var placeholder = editing == null ? RemovePlaceholder(award, sys, lang) : new List<string>();
                 if (placeholder.Count > 0) offset = AwardSetup.Parse(sys, lang).Items.Where(i => tweaksState.IsSetting(i) && i.CmosIndex == def.CmosIndex && i.CmosMask == def.CmosMask).Select(i => i.Offset).DefaultIfEmpty(offset).First();
 
@@ -5212,11 +5266,14 @@ namespace NF2BiosTool
                 var otherOwners = AwardSetup.Parse(sys, lang).Items.Where(i => i.Offset != offset);
                 rom.SetField(oldIndex, oldMask, def.CmosIndex, def.CmosMask, actions, lut, d.Relative, d.Early, otherOwners);
                 byte[] romData = BuildRom(rom);
-                SyncSetup(rom, sys, ref lang);
+                BusyWindow.Run(Applying, Writing, () =>
+                {
+                    SyncSetup(rom, sys, ref lang);
 
-                bios.ReplaceModule(sysModule, sys, null);
-                bios.ReplaceModule(langModule, lang, null);
-                bios.InsertLegacyRom(romData, legacy.Name);
+                    bios.ReplaceModule(sysModule, sys, null);
+                    bios.ReplaceModule(langModule, lang, null);
+                    bios.InsertLegacyRom(romData, legacy.Name);
+                });
                 Log(string.Format("Setup Tweaks: {0} '{1}' (CMOS {2:X2}h/{3:X2}h, {4}, {5} register writes{6})",
                     editing != null ? "updated" : "added", def.Name.Trim(), def.CmosIndex, def.CmosMask,
                     def.KeyInMax > 0 ? "typed number 0-" + def.KeyInMax : def.Options.Count + " options", actions.Count,
@@ -5321,31 +5378,74 @@ namespace NF2BiosTool
             }
         }
 
-        /// <summary>Setup editor, Save as set on a BIOS page: writes the settings among these records to a set file. The image does not change.</summary>
+        /// <summary>Setup editor, Save as set on a BIOS page: writes the settings and added label lines among these records to a set file. The image does not change.</summary>
         private bool SaveSelectedItems(IList<int> offsets)
         {
             var award = bios as AwardBios;
             if (award == null || setup == null) return false;
             var st = CurrentTweaksState();
             var items = setup.Items.Where(i => offsets.Contains(i.Offset)).OrderBy(i => i.Row).ToList();
-            var chosen = items.Where(i => st.IsSetting(i, true)).ToList();
-            if (chosen.Count == 0 || chosen.Any(i => i.Page != chosen[0].Page)) return false;
-            var left = items.Except(chosen).Select(i => SetupText.FromBios(i.Name ?? "").Trim()).ToList();
-            if (left.Count > 0 && !Dialogs.Confirm(this, "Save as set", "A set holds settings you can edit in the Studio, not the BIOS's own items or label lines. These stay out:\n\n" +
-                    string.Join(", ", left) + "\n\nSave the other " + chosen.Count + "?", "Save", "Cancel"))
+            var settings = items.Where(i => st.IsSetting(i, true)).ToList();
+            if (settings.Count == 0 || items.Any(i => i.Page != settings[0].Page)) return false;
+            int number = settings[0].Page;
+            List<int> lines;
+            var page = ReadPageSet(award, number, out lines);
+            var left = items.Where(i => !lines.Contains(i.Offset)).Select(i => SetupText.FromBios(i.Name ?? "").Trim()).ToList();
+            if (left.Count > 0 && !Dialogs.Confirm(this, "Save as set", "A set holds the settings and label lines you add in the Studio, not the BIOS's own items. These stay out:\n\n" +
+                    string.Join(", ", left) + "\n\nSave the other " + (items.Count - left.Count) + "?", "Save", "Cancel"))
                 return false;
+            return SaveSelectedSet(this, page.Part(LoadSetupScreen().Title(number), page.Settings.Where((s, k) => offsets.Contains(lines[k]))));
+        }
 
+        /// <summary>The settings and added label lines of a BIOS page; lines = the record of each. The image does not change.</summary>
+        private TweakSet ReadPageSet(AwardBios award, int number, out List<int> lines)
+        {
             var rom = award.PageWrites(File.ReadAllBytes(Path.Combine(romDir, NftRom.TemplateName)));
-            TweakSet page;
             using (new TweaksMenu.PageSelectionEdit())
             {
-                TweaksMenu.SelectedPage = chosen[0].Page;
-                page = award.ExportTweaks("", rom);
+                TweaksMenu.SelectedPage = number;
+                var page = award.ExportTweaks("", rom);
+                lines = TweakSet.PageLines(award.SystemModule.GetData(), SafeData(LanguageModule(award)),
+                    SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F))).Select(i => i.Offset).ToList();
+                if (page.Settings.Count != lines.Count) throw new InvalidOperationException("The settings of this page could not be read.");
+                return page;
             }
-            // the export lists the page's settings top to bottom
-            var all = setup.Items.Where(i => i.Page == chosen[0].Page && st.IsSetting(i, true)).OrderBy(i => i.Row).ToList();
-            if (page.Settings.Count != all.Count) throw new InvalidOperationException("The settings of this page could not be read.");
-            return SaveSelectedSet(this, page.Part(LoadSetupScreen().Title(chosen[0].Page), page.Settings.Where((s, k) => chosen.Contains(all[k]))));
+        }
+
+        /// <summary>Setup editor, Export page's settings as set on a BIOS page: names the BIOS's own items that stay out, then writes the rest.</summary>
+        private bool ExportPage(int number)
+        {
+            var award = bios as AwardBios;
+            if (award == null || setup == null) return false;
+            List<int> lines;
+            var page = ReadPageSet(award, number, out lines);
+            byte[] sys = award.SystemModule.GetData();
+            var left = setup.Items.Where(i => i.Page == number && !lines.Contains(i.Offset) && !TweaksMenu.IsLabelLine(sys, i.Offset) &&
+                    TweaksMenu.GetStatus(sys, i.Offset) != TweaksMenu.ItemStatus.Hidden)
+                .OrderBy(i => i.Row).Select(i => PlainName(i.Name)).Where(n => n.Length > 0 && !n.StartsWith("(string ", StringComparison.Ordinal)).Distinct().ToList();
+            if (!ConfirmPageExport(left, page.Settings)) return false;
+            page.Name = LoadSetupScreen().Title(number);
+            return SaveSelectedSet(this, page);
+        }
+
+        /// <summary>A BIOS label up to the first position code: labels with several columns hold the next ones behind it.</summary>
+        private static string PlainName(string name)
+        {
+            return SetupText.FromBios(new string((name ?? "").SkipWhile(c => c <= ' ').TakeWhile(c => c >= ' ').ToArray())).Trim();
+        }
+
+        /// <summary>Says which items of a page a set can't hold. False = nothing to save, or cancelled.</summary>
+        private bool ConfirmPageExport(IList<string> left, IList<TweakSetting> saved)
+        {
+            const string Title = "Export page's settings as set";
+            if (saved.All(s => s.IsLabelLine))
+            {
+                Dialogs.Info(this, Title, "There is nothing to export on this page. A set holds the settings you add in the Studio, and this page has " +
+                    (left.Count > 0 ? "only the BIOS's own items." : "none."));
+                return false;
+            }
+            return left.Count == 0 || Dialogs.Confirm(this, Title, "A set holds the settings and label lines you add in the Studio, not the BIOS's own items. These stay out:\n\n" +
+                string.Join(", ", left) + "\n\nSave the other " + saved.Count + "?", "Save", "Cancel");
         }
 
         /// <summary>Asks for the file and writes the set; the file's name becomes the set's name.</summary>
@@ -5631,7 +5731,9 @@ namespace NF2BiosTool
                 byte[] sys = award.SystemModule.GetData();
                 byte[] lang = langModule.GetData();
 
-                if (!PreviewSet(this, label, path, SetPreview.ForPage(set, sys, lang), out var choice)) return;
+                const string Adding = "Add set to page";
+                var preview = BusyWindow.Run(Adding, "Checking which settings fit this BIOS...", () => SetPreview.ForPage(set, sys, lang));
+                if (!PreviewSet(this, label, path, preview, out var choice)) return;
                 bool newOnly = choice == AddSetMode.NewOnly;
                 var mode = choice == AddSetMode.Replace ? ApplyMode.Replace
                          : choice == AddSetMode.Merge || (pageEmpty && !newOnly) ? ApplyMode.Merge : ApplyMode.Add;
@@ -5641,12 +5743,17 @@ namespace NF2BiosTool
 
                 var legacy = bios.FindLegacyRomModule();
                 var rom = EditableRom(legacy);
-                var log = set.ApplyTo(sys, ref lang, rom, mode, SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F)));
-                log.AddRange(RemovePlaceholder(award, sys, lang));
-                log.AddRange(award.CommitTweaks(set, sys, lang, SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F)), rom));
+                var log = BusyWindow.Run(Adding, "Adding the settings and checking the image...", () =>
+                {
+                    byte[] ext = SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F));
+                    var lines = set.ApplyTo(sys, ref lang, rom, mode, ext);
+                    lines.AddRange(RemovePlaceholder(award, sys, lang));
+                    lines.AddRange(award.CommitTweaks(set, sys, lang, ext, rom));
+                    return lines;
+                });
                 Log("Setup Tweaks: imported " + path);
                 LogLines(log);
-                foreach (var warning in log.Where(x=>x.StartsWith("Current Values limit reached.",StringComparison.Ordinal)))
+                foreach (var warning in log.Where(x=>x.StartsWith("Current Values limit reached.",StringComparison.Ordinal) || x.StartsWith(TweakSet.NoReadout,StringComparison.Ordinal)))
                     Dialogs.Show(this,warning,"Import set",MessageBoxButton.OK,MessageBoxImage.Warning);
                 tweaksOffset = -1;
                 RefreshAll();

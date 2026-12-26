@@ -45,7 +45,7 @@ namespace NF2BiosTool
                 " selected records. Include dependent settings and their parents. Studio will free the native records on a copy before validating the extension.",
                 choices, "Validate", launcher == null ? "Menu label" : null, "Advanced Tweaks") { Owner = this };
             if (pick.ShowDialog() != true) return false;
-            var snapshot = award.Build(null);
+            var snapshot = BusyWindow.Run("Move to extension", "Reading the image...", () => award.Build(null));
             var template = File.ReadAllBytes(Path.Combine(romDir, NftRom.TemplateName));
             int host = launcher?.Page ?? pick.Result[0];
             var selected = offsets.ToArray();
@@ -69,9 +69,10 @@ namespace NF2BiosTool
             if (failure != null) throw new InvalidOperationException(failure.Message, failure);
             if (!Dialogs.Confirm(this, "Move to extension", "Validation passed. Move the selected records to the extension on page " +
                 result.Host + "? The change stays in memory until you save.", "Move")) return false;
-            if (bios != award || !award.Build(null).SequenceEqual(snapshot))
+            if (bios != award || !BusyWindow.Run("Move to extension", "Checking the image...", () => award.Build(null)).SequenceEqual(snapshot))
                 throw new InvalidOperationException("The image changed during validation. Select the records again.");
             var candidate = AwardBios.Load(result.Image);
+            candidate.Repacking = award.Repacking;
             if (extensionOriginal == null) extensionOriginal = award.OriginalImage;
             bios = candidate;
             romsipDocument = new object();
@@ -279,7 +280,8 @@ namespace NF2BiosTool
             try { tail = TweaksMenu.LiftExtension(sys, ref lang); }
             catch (Exception) { return op(); }
             if (tail == null) return op();
-            var snapshot = award.Build(null);
+            const string Changing = "Changing the setup pages";
+            var snapshot = BusyWindow.Run(Changing, "Taking the Setup extension off for the change...", () => award.Build(null));
             award.LiftedEarly = award.EarlyHookInfo.Fields.Where(f => installedBits.Any(bit =>
                 bit.Item1 == f.CmosIndex && bit.Item2 == f.CmosMask)).ToList();
             var original = award.OriginalImage;
@@ -307,14 +309,18 @@ namespace NF2BiosTool
                     byte[] ext2;
                     if (!SetupModules(out sm2, out lm2, out ext2)) throw new InvalidOperationException("The image changed during the edit.");
                     byte[] s2 = (byte[])sm2.GetData().Clone(), l2 = (byte[])lm2.GetData().Clone();
-                    TweaksMenu.RestoreExtension(s2, ref l2, tail);
-                    bios.ReplaceModule(sm2, s2, null);
-                    bios.ReplaceModule(lm2, l2, null);
+                    BusyWindow.Run(Changing, "Putting the Setup extension back...", () =>
+                    {
+                        TweaksMenu.RestoreExtension(s2, ref l2, tail);
+                        bios.ReplaceModule(sm2, s2, null);
+                        bios.ReplaceModule(lm2, l2, null);
+                    });
                 }
                 catch (Exception ex)
                 {
                     if (extensionOriginal == null) extensionOriginal = original;
                     bios = AwardBios.Load(snapshot);
+                    ((AwardBios)bios).Repacking = award.Repacking;
                     romsipDocument = new object();
                     result = false;
                     Dialogs.Error(this, "Setup extension", ex.Message + "\n\nThe edit was undone.");
@@ -375,7 +381,9 @@ namespace NF2BiosTool
                     if (!Dialogs.Confirm(owner,"Remove extension page","Remove "+launch.Name+
                         ", all its settings and subpages, and its register writes and boot hooks? A previously replaced ISA ROM cannot be restored by this operation.","Remove","Cancel",true)) return false;
                     CheckExtensionSelector(award, null);
-                    var candidate=AwardBios.Load(TweaksMenu.RemoveExtension(award.Build(null)));
+                    var candidate=BusyWindow.Run("Remove extension page","Taking the extension out and checking the image...",
+                        () => AwardBios.Load(TweaksMenu.RemoveExtension(award.Build(null))));
+                    candidate.Repacking=award.Repacking;
                     if (extensionOriginal==null) extensionOriginal=award.OriginalImage;
                     bios=candidate;
                     pendingExtension=null;
@@ -542,12 +550,14 @@ namespace NF2BiosTool
             AddDocked(layoutBar,Dock.Top);
             AddDocked(tools,Dock.Top);
             AddDocked(footer,Dock.Bottom);
+            var working = new ProgressBar { IsIndeterminate = true, Height = 4, Margin = new Thickness(0,4,0,2), Visibility = Visibility.Collapsed };
+            AddDocked(working,Dock.Bottom);
             AddDocked(status,Dock.Bottom);
             root.Children.Add(list);
             // The draft replaces the installed extension. Reserve its siblings
             // from the working set, including edits that are still pending.
             var nativeMap = AwardSetup.Parse(award.SystemModule.GetData(), SafeData(LanguageModule(award)));
-            var snapshot=award.Build(null);
+            var snapshot=BusyWindow.Run("Setup extension","Reading the extension...",() => award.Build(null));
             bool quick = command!=null && command!="Manage";
             var set = editing ? (pendingExtension!=null ? TweakSet.FromXml(pendingExtension.ToXml()) : TweakSet.ReadExtension(award,installed)) :
                 importedExtension!=null ? TweakSet.FromXml(importedExtension.ToXml()) : new TweakSet { Layout=ExtensionLayout.Automatic };
@@ -963,15 +973,22 @@ namespace NF2BiosTool
                     }
                     busy = true;
                     root.IsEnabled = false;
+                    working.Visibility = Visibility.Visible;
                     status.Text = quick ? "Applying to the loaded image: testing Setup, CMOS save, register writes and boot hooks..." :
                         "Testing Setup, CMOS save, register writes and boot hooks...";
 
                     var xml = set.ToXml();
-                    var result = await System.Threading.Tasks.Task.Run(() => BuildExtensionAt(snapshot,xml,page,target));
+                    var result = await System.Threading.Tasks.Task.Run(() => BuildExtensionAt(snapshot,xml,page,target,
+                        text => win.Dispatcher.BeginInvoke(new Action(() => { if (busy) status.Text = text; }))));
                     var image = result.Item1;
-                    var candidate = AwardBios.Load(image);
-                    var screen = SetupScreen.Load(candidate.SystemModule.GetData(),SafeData(LanguageModule(candidate)),
-                        candidate.Modules.Single(m => m.TypeId == 0x407F).GetData(),TweaksMenu.PageModuleOf(candidate));
+                    status.Text = "Reading the new image...";
+                    AwardBios candidate = null;
+                    var screen = await System.Threading.Tasks.Task.Run(() => {
+                        candidate = AwardBios.Load(image);
+                        candidate.Repacking = award.Repacking;
+                        return SetupScreen.Load(candidate.SystemModule.GetData(),SafeData(LanguageModule(candidate)),
+                            candidate.Modules.Single(m => m.TypeId == 0x407F).GetData(),TweaksMenu.PageModuleOf(candidate));
+                    });
                     CheckExtensionSelector(award, screen, candidate);
                     var entry = screen.Items.SingleOrDefault(i => i.Page == page && i.Extension != null);
                     if (entry == null || entry.Invisible || entry.ReadOnly || entry.Controls().Count() != set.Settings.Count(x=>!x.IsLabelLine))
@@ -980,7 +997,7 @@ namespace NF2BiosTool
                     // a single command from the Setup editor or the setup screen is saved at once, like stock item edits
                     if (!quick && !Dialogs.Confirm(win,"Apply Setup extension?",result.Item3 +
                         "\n\nHardware boot is unverified. Existing CMOS bits may activate settings on first boot. Keep a recovery image ready.","Apply")) return;
-                    if (!ReferenceEquals(bios,award) || !award.Build(null).SequenceEqual(snapshot))
+                    if (!ReferenceEquals(bios,award) || !(await System.Threading.Tasks.Task.Run(() => award.Build(null))).SequenceEqual(snapshot))
                         throw new InvalidOperationException("The open BIOS changed during validation. Reopen the editor.");
                     if (extensionOriginal==null) extensionOriginal = award.OriginalImage;
                     bios = candidate;
@@ -994,7 +1011,7 @@ namespace NF2BiosTool
                 catch (Exception ex) { Dialogs.Error(win.IsVisible ? win : (Window)this,"Setup extension",ex.Message); }
                 finally
                 {
-                    busy = false; root.IsEnabled = true; Refresh(list.SelectedIndex);
+                    busy = false; root.IsEnabled = true; working.Visibility = Visibility.Collapsed; Refresh(list.SelectedIndex);
                     if (quick && win.IsVisible && win.DialogResult != true) win.Close();
                 }
             };
@@ -1004,9 +1021,10 @@ namespace NF2BiosTool
                 // No editor window for one command (Ctrl+Up/Down, Ins, Ctrl+-, F2, F3, Ctrl+D, Del...): a small status window,
                 // the command's own dialog if it has one, then the page is validated and written into the image at once.
                 root.Children.Remove(status);
+                root.Children.Remove(working);
                 status.Margin = new Thickness(0);
                 status.MaxWidth = 420;
-                win.Content = new Border { Padding = new Thickness(20), Child = status };
+                win.Content = new Border { Padding = new Thickness(20), Child = new StackPanel { Children = { status, working } } };
                 win.SizeToContent = SizeToContent.WidthAndHeight;
                 win.MinWidth = 0; win.MinHeight = 0;
                 win.ClearValue(FrameworkElement.WidthProperty); win.ClearValue(FrameworkElement.HeightProperty);
@@ -1355,17 +1373,17 @@ namespace NF2BiosTool
         }
 
         private static Tuple<byte[],bool,string> BuildExtension(byte[] snapshot,string xml,int page)
-            => BuildExtensionAt(snapshot,xml,page,0);
+            => BuildExtensionAt(snapshot,xml,page,0,null);
 
         /// <summary>Builds the extension into a copy of snapshot and runs the Extension Lab on it in-process (Core/ExtensionLab:
         /// Award's own scanner, Enter handler and Save &amp; Exit code in the x86 emulator, every page screen checked, then the
         /// register writes booted against the saved CMOS). Returns the image, whether an ISA ROM was replaced, and the report.</summary>
-        private static Tuple<byte[],bool,string> BuildExtensionAt(byte[] snapshot,string xml,int page,ushort target)
+        private static Tuple<byte[],bool,string> BuildExtensionAt(byte[] snapshot,string xml,int page,ushort target,Action<string> progress)
         {
             string template = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Library","ROM",NftRom.TemplateName);
             if (!File.Exists(template))
                 throw new InvalidOperationException("The table option ROM template is missing: " + template);
-            var result = ExtensionLab.Validate(snapshot,TweakSet.FromXml(xml),page,File.ReadAllBytes(template),target);
+            var result = ExtensionLab.Validate(snapshot,TweakSet.FromXml(xml),page,File.ReadAllBytes(template),target,progress);
             return Tuple.Create(result.Image,result.Replaced,result.Report);
         }
     }

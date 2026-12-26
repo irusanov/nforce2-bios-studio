@@ -819,7 +819,7 @@ namespace NF2BiosTool
             return list;
         }
 
-        /// <summary>Save as set, when the records of one page have a setting among them (stock items and label lines cannot go in a set).</summary>
+        /// <summary>Save as set, when the records of one page have a setting among them (the user's label lines go with it, stock items cannot).</summary>
         private void AddSaveSet(List<Tuple<string, Func<bool>>> list, List<int> offs)
         {
             if (actions.SaveSet != null && offs.Any(settings.Contains) && SamePage(offs))

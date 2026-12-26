@@ -37,6 +37,8 @@ namespace NF2BiosTool.Core
             public string Name;
             public string Page;
             public bool IsLabelLine;
+            /// <summary>A text line of a BIOS page: Update matching keeps it for a label line with the same text.</summary>
+            public bool IsHeading;
             /// <summary>Replace the page removes it, Update matching can update it.</summary>
             public bool IsSetting;
             public int CmosIndex, CmosMask, Min, Max;
@@ -52,6 +54,8 @@ namespace NF2BiosTool.Core
         public bool PageEmpty => !lines.Any(l => target == "" || l.Page == target || l.Page.StartsWith(target + "/", StringComparison.Ordinal));
         /// <summary>The lines are BIOS items that move onto a new page only when the ticked settings use their CMOS bits.</summary>
         private bool adopted;
+        /// <summary>Replace the page moves the page's label lines that the set has too, instead of adding them again.</summary>
+        private bool replacesHeadings;
 
         private SetPreview(TweakSet set, bool extension, string target, IEnumerable<PageLine> lines)
         {
@@ -65,25 +69,29 @@ namespace NF2BiosTool.Core
         public static SetPreview ForPage(TweakSet set, byte[] sys, byte[] lang)
         {
             var state = TweaksMenu.Detect(sys, lang);
-            return new SetPreview(set, false, "", AwardSetup.Parse(sys, lang).Items
+            var preview = new SetPreview(set, false, "", AwardSetup.Parse(sys, lang).Items
                 .Where(i => i.Page == state.Page && !string.IsNullOrWhiteSpace(i.Name))
                 .Select(i => new PageLine
                 {
-                    Page = "", IsLabelLine = !i.UsesCmos, IsSetting = state.IsSetting(i),
+                    Page = "", IsLabelLine = !i.UsesCmos, IsSetting = state.IsSetting(i), IsHeading = i.SubPage == 0 && TweaksMenu.IsLabelLine(sys, i.Offset),
                     // without the sub-item mark, as sets store the label
                     Name = i.UsesCmos ? TweaksMenu.ReadItem(sys, lang, i.Offset).Name : i.Name.Trim(),
                     CmosIndex = i.CmosIndex, CmosMask = i.CmosMask, Min = i.Min, Max = i.Max,
                 }));
+            preview.replacesHeadings = true;
+            return preview;
         }
 
         /// <summary>For a page of an AMI setup. CMOS bits in a set mean nothing there, so lines match by their label only.</summary>
         public static SetPreview ForAmi(TweakSet set, AmiSetup setup, AmiSetupPage page)
         {
-            return new SetPreview(set, false, "", page.Lines.Where(l => l.Kind != AmiLineKind.Gap && l.Text.Trim().Length > 0).Select(l => new PageLine
+            var preview = new SetPreview(set, false, "", page.Lines.Where(l => l.Kind != AmiLineKind.Gap && l.Text.Trim().Length > 0).Select(l => new PageLine
             {
-                Page = "", Name = l.Text.Trim(), IsLabelLine = l.Item == null, IsSetting = l.Item != null && setup.IsNewSetting(l.Item),
+                Page = "", Name = l.Text.Trim(), IsLabelLine = l.Item == null, IsSetting = l.Item != null && setup.IsNewSetting(l.Item), IsHeading = l.Kind == AmiLineKind.Heading,
                 CmosIndex = -1, Min = 0, Max = l.Item == null || l.Item.Kind != AmiItemKind.Options ? -1 : l.Item.Options.Count - 1,
             }));
+            preview.replacesHeadings = true;
+            return preview;
         }
 
         /// <summary>
@@ -152,6 +160,17 @@ namespace NF2BiosTool.Core
                 string page = Destination(x.ExtensionPage);
                 var same = present.Where(l => l.Page == page && Same(l.Name, x.Item.Name)).ToList();
                 row.Action = Action.Add;
+                if (x.IsLabelLine && !extension && (mode == AddSetMode.Merge || (mode == AddSetMode.Replace && replacesHeadings)))
+                {
+                    var heading = same.FirstOrDefault(l => l.IsHeading && !rows.Any(r => r.Match == lines.IndexOf(l)));
+                    if (heading != null)
+                    {
+                        row.Match = lines.IndexOf(heading);
+                        row.Line = heading.Name;
+                        row.Action = Action.Update;
+                    }
+                    continue;
+                }
                 if (mode == AddSetMode.NewOnly)
                 {
                     bool repeated = Enumerable.Range(0, i).Any(k => rows[k].Added &&

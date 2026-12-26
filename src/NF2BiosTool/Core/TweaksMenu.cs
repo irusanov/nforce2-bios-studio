@@ -1490,6 +1490,13 @@ namespace NF2BiosTool.Core
                 W(sys, p + 0x0B) == 0 && W(sys, p + 0x17) == 0;
         }
 
+        /// <summary>A label line the user added to a page: not a stock text line and not the placeholder of an empty page.</summary>
+        public static bool IsOwnLabelLine(State st, byte[] sys, SetupItem item)
+        {
+            return IsLabelLine(sys, item.Offset) && item.SubPage == 0 && item.Offset >= st.RangeStart && item.Offset < st.RangeEnd &&
+                !st.StockRecords.Contains(item.Offset) && (item.Name ?? "").Trim() != PlaceholderLabel;
+        }
+
         public enum ItemStatus { Normal, ShowOnly, Hidden }
 
         /// <summary>modbin's Enable / Show-Only / Disable: record flags 0004h (shown, can't be changed) and 0008h (not shown).</summary>

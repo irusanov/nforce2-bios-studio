@@ -91,6 +91,7 @@ static class ImageRegression
         }
         byte[] b = File.ReadAllBytes(args[0]);
         if (AmiBios.IsAmiImage(b)) { TestAmiScreen(b); TestAmiClkCtl(b); TestAmiMultiplier(b); TestAmiRoom(b); TestAmiSettings(b); return; }
+        TestReadoutsOfExtensionSet(b);
         var a = AwardBios.Load(b);
         Check(a.ChecksumOffset == Global && a.Modules.Count == 10 && a.RomsipOffset == 0xAD25 &&
             b[0x33A94] == 0x90 && a.Build(null).SequenceEqual(b), "NF7D_27 baseline");
@@ -2808,8 +2809,71 @@ static class ImageRegression
         Check(setup.Items.Count == items && writes() == 0 && setup.FreeBytes == room && multiplier() == MultiplierSmi.State.Applied, "AMI settings deleted, the multiplier handler stays");
         put(setup.AddSet(page(), set));
         Check(setup.Items.Count == items + 3 && writes() == 3 && item("Test Sub").DependsOn == item("Test List") && item("Test Sub").HiddenBy.SequenceEqual(new[] { 0, 1 }), "AMI set added again");
+
+        // a section of a set with only ROMSIP table settings goes with its label line
+        Func<string, uint, TweakSetting> plain = (name, address) =>
+        {
+            var one = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = name, Help = "" } };
+            if (address == 0) return one;
+            one.Item.Options.AddRange(new[] { "Auto", "1" });
+            one.Item.CmosMask = 1;
+            one.Writes.Add(new NftAction { PciAddress = address, WriteMask = 1, Multiplier = 1 });
+            return one;
+        };
+        uint table = NftAction.MakeRomsipAddress(0x14, false);
+        var mixed = new TweakSet { Name = "Mixed", Settings = { plain("First", 0), plain("Reg", 0x8000019C), plain("Tab 1", table), plain("Second", 0), plain("Tab 2", table) } };
+        var notHere = new System.Collections.Generic.List<string>();
+        var usable = setup.Usable(mixed, notHere);
+        Check(string.Join(",", usable.Settings.Select(s => s.Item.Name)) == "First,Reg" && notHere.Count == 2, "AMI set without its ROMSIP table settings: " + string.Join(",", usable.Settings.Select(s => s.Item.Name)));
+
+        // label lines go with a set and come back in order, with their blank line
+        put(setup.InsertGap(page(), page().Lines.Single(l => l.Item == item("Test Number")), 0));
+        put(setup.InsertLabel(page(), page().Lines[page().Lines.FindIndex(l => l.Item == item("Test Number")) + 1], "Drive & Slew"));
+        Func<string> settings = () => string.Join(",", page().Lines.Skip(page().Lines.FindIndex(l => l.Item != null)).Select(l => l.Kind == AmiLineKind.Gap ? "" : l.Text.Trim()));
+        const string Order = "Test Number,,Drive & Slew,Test List,Test Sub";
+        Check(settings() == Order, "AMI label line between the settings: " + settings());
+        set = TweakSet.FromXml(setup.ReadSet("Copy", page().Lines.Skip(page().Lines.FindIndex(l => l.Item != null)).ToList()).ToXml());
+        Check(set.Settings.Count == 4 && set.Settings[1].IsLabelLine && set.Settings[1].BlankLineAbove == true, "AMI label line saved in the set");
+        var whole = setup.ReadSet("Copy", setup.PageSetLines(page()));
+        Check(string.Join(",", whole.Settings.Select(s => s.Item.Name)) == string.Join(",", set.Settings.Select(s => s.Item.Name)), "AMI whole page exported as a set: " + string.Join(",", whole.Settings.Select(s => s.Item.Name)));
+        Check(setup.Pages.Where(p => p != page()).All(p => setup.PageSetLines(p).Count == 0), "AMI page with BIOS items only has nothing to export");
+        foreach (var mode in new[] { AddSetMode.Merge, AddSetMode.Replace })
+        {
+            var ticked = set.Settings.Select(s => true).ToArray();
+            var preview = SetPreview.ForAmi(set, setup, page());
+            Check(preview.Plan(ticked, mode)[1].Action == SetPreview.Action.Update, "AMI label line on the page is kept or moved: " + mode);
+            var again = setup.AddSet(page(), set, mode);
+            if (again.Changes.Count > 0) put(again);
+            Check(page().Lines.Count(l => l.Text.Trim() == "Drive & Slew") == 1 && settings().TrimStart(',').EndsWith(Order) && writes() == 3, "AMI set with a label line, " + mode + ": " + settings());
+        }
         replace(MultiplierSmi.RemoveAmi(slab().GetData(), true));
         Check(writes() == 3 && multiplier() == MultiplierSmi.State.Stock, "AMI multiplier handler removed, the writes stay");
+    }
+
+    /// <summary>A set saved from an extension goes on a BIOS page, without the readouts that only an extension page has.</summary>
+    static void TestReadoutsOfExtensionSet(byte[] image)
+    {
+        var bios = AwardBios.Load(image);
+        byte[] sys = bios.SystemModule.GetData(), lang = bios.Modules.First(m => m.TypeId == 0x4029).GetData(), ext = bios.Modules.First(m => m.TypeId == 0x407F).GetData();
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            TweaksMenu.Relocate(sys, ext);
+            TweaksMenu.AddSubmenu(sys, ref lang, 1, "Extra options");
+            Func<string, int, uint, TweakSetting> make = (name, bit, address) =>
+            {
+                var one = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = name, Help = "", CmosIndex = 0x4F, CmosMask = bit }, ExtensionCurrent = true, Early = true };
+                one.Item.Options.AddRange(new[] { "Auto", "1" });
+                one.Writes.Add(new NftAction { PciAddress = address, WriteMask = 1, Multiplier = 1 });
+                return one;
+            };
+            var set = new TweakSet { Name = "x", Settings = { make("Register", 1, 0x8000019C), make("Table", 2, NftAction.MakeRomsipAddress(0x14, false)) } };
+            var rom = new NftRom();
+            set.ApplyTo(sys, ref lang, rom, ApplyMode.Merge, ext);
+            var log = new System.Collections.Generic.List<string>();
+            set.RestoreDisplays(sys, ref lang, ext, rom, -1, 0, log);
+            Check(log.Contains(TweakSet.NoReadout + "Table."), "Extension set on a BIOS page: table setting without a readout");
+            Check(LiveValues.Detect(sys, lang, ext).Lines.Count == 1, "Extension set on a BIOS page: register readout is there");
+        }
     }
 
     /// <summary>The CLK_CTL table of a real AMI image: the presets, a save, and the stock values back.</summary>

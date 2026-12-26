@@ -313,9 +313,13 @@ What can be changed, with the same buttons and keys as on Award images:
 - **New settings:** *Add setting...* makes an item below the selected line: label, help, a list of options or a typed number, CMOS bits
   and register writes, in the same window as on Award. Enter opens it again (*Edit setting*), also for items of the BIOS that no BIOS
   code sets up. *Delete setting...* (Shift+Del) removes it with its defaults and writes. No option ROM is needed, and the LAN boot ROM stays.
-- **Sets:** *Add set to page...* puts settings of a tweak set on the page and *Save as set...* writes the selected ones to a file, the
-  same files as on Award. Each setting gets free CMOS bits here. Settings that change the ROMSIP table and Command Rate need the Award
-  code, so they are left out and the window names them.
+- **Sets:** *Add set to page...* puts settings of a tweak set on the page and *Save as set...* writes the selected ones to a file
+  (*Export page's settings as set...* in the *Page* menu takes the whole page), the
+  same files as on Award. Label lines go with the set. Each setting gets free CMOS bits here. Settings that change the ROMSIP table and Command Rate need the Award
+  code: a question names them before the rest is added, and a label line with nothing left below it stays out too. To change those
+  values on AMI, edit the tables on the *ROMSIP tables* page.
+- **Setup extension:** Award only. AMI pages can grow, so it isn't needed here: *Add submenu page...* makes a page in setup, and
+  sets saved from an extension go onto it with *Add set to page...*.
 - **Remove:** takes an item that is on no page out for good, which makes room.
 - **Pages:** the *Page* button adds a submenu page or a page in the menu bar, renames a page and removes one. *Move to new page...* puts
   the selected lines on a page of their own. The items only a removed page showed go to *Not on a page*.
@@ -438,8 +442,11 @@ The `blankLineAbove` and `subItem` flags preserve spacing and the short line bef
 The sub-item marker is visual only. It does not create a parent link.
 Templates can omit these attributes to keep the destination's existing settings on merge when they still fit.
 
-*Export page's settings as set...* (*Page* menu of the Setup editor) saves every setting on the page (label, help, options with their register values, CMOS slot, register
-writes) to a `.nf2tweaks` file (XML, numbers in hex). Files saved as `.nf7tweaks` by older versions still open; older versions can't open the new files. *Add set to page...* applies one to the open image (see [Adding pages and sets](#adding-pages-and-sets)).
+A set saved from a Setup extension also goes on a BIOS page. Current values that are read from the loaded ROMSIP table show only on extension pages, so those settings come without them.
+When a change or a save needs more flash space than the image has free, the tool asks before it packs modules tighter. Their contents stay the same.
+
+*Export page's settings as set...* (*Page* menu of the Setup editor) saves every setting and label line you added to the page (label, help, options with their register values, CMOS slot, register
+writes) to a `.nf2tweaks` file (XML, numbers in hex). Files saved as `.nf7tweaks` by older versions still open; older versions can't open the new files. The BIOS's own items stay out: the tool names them first and doesn't change the image. *Add set to page...* applies one to the open image (see [Adding pages and sets](#adding-pages-and-sets)).
 Replacing a page keeps existing section headings in their display positions. Headings beyond the end of a shorter set follow the last setting.
 If a standalone Command Rate hook already uses a bit without a setup entry, remove the hook before assigning that bit to a setting. Reapply it to the intended Command Rate setting afterwards.
 The Command Rate hook reserves its selected CMOS bit for the timing adjustment. Early and option ROM register writes can use other bits in the same byte. Remove conflicting writes before installing the hook, or remove the hook before importing those writes.
@@ -1067,8 +1074,9 @@ The *Setup editor* page shows every setup item of the image, stock and custom, i
   Extension settings use the same dialog; there Save goes to the extension, which *Validate and apply* builds into the image. Ctrl+Up/Down
   (or Move up/down) moves the selected lines as a block.
 - **Save as set...** (right-click on one or several selected lines, BIOS or extension page) writes only those settings to a
-  `.nf2tweaks` file, with options, defaults, marks and register writes. The image does not change. On BIOS pages the BIOS's own
-  items and label lines stay out, on extension pages label lines go in too. When a setting depends on one you did not select,
+  `.nf2tweaks` file, with options, defaults, marks and register writes. The image does not change. The BIOS's own items
+  stay out. Label lines you added go in too, with their gap and marks, and come back in the same order when the set is added to a page.
+  *Update matching* keeps a label line of the same text instead of adding a second one. When a setting depends on one you did not select,
   the file keeps the parent's label: added to a page that has a setting of that label it links to it, elsewhere it loses the rule.
 - **Any page takes settings:** after *Make room...*, every page except the main menu, stock ones like
   Xtreme Tweaker or Frequency/Voltage Control included, takes *Add setting* and *Add set to page*. New lines go after

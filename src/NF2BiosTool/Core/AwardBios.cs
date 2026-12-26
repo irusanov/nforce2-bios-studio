@@ -1348,6 +1348,31 @@ namespace NF2BiosTool.Core
             return null;
         }
 
+        /// <summary>Whether modules may be packed tighter when they don't fit. One object for an image and its working copies.</summary>
+        internal sealed class RepackChoice { public bool Allowed; }
+        internal RepackChoice Repacking { get; set; } = new RepackChoice();
+
+        /// <summary>Asks the user before the first repack of an image: the bytes needed and what would get smaller. Null = never repack.</summary>
+        internal static Func<int, IList<string>, bool> AskRepack { get; set; }
+
+        /// <summary>When the modules don't fit, packs as many of them tighter as it takes. Only with the user's yes, contents unchanged.</summary>
+        private void Repack(List<string> log)
+        {
+            int needed = -FreeSpace, missing;
+            if (needed <= 0 || (!Repacking.Allowed && AskRepack == null)) return;
+            var packed = new List<string>();
+            var undo = MakeRoom(null, packed, out missing);
+            if (undo == null)
+                throw new InvalidOperationException(string.Format("Not enough space for the modules: {0:N0} more bytes are needed, even with all modules packed tighter.", missing));
+            if (!Repacking.Allowed && !AskRepack(needed, packed))
+            {
+                undo();
+                return;
+            }
+            Repacking.Allowed = true;
+            foreach (string line in packed) log?.Add("Packed tighter: " + line + ", contents unchanged");
+        }
+
         /// <summary>Packs every module as tight as possible, contents unchanged. packed lists what got smaller, the result reverts it.</summary>
         internal Action PackAll(List<string> packed)
         {
@@ -1480,6 +1505,7 @@ namespace NF2BiosTool.Core
             foreach (var module in IsaModules)
                 CheckTableImport(module.GetData());
 
+            Repack(log);
             byte[] output = (byte[])image.Clone();
 
             // Leading modules that are unchanged and in their original position are kept byte for byte

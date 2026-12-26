@@ -211,7 +211,32 @@ namespace NF2BiosTool.Core
         /// <summary>A set takes settings that work on any board: new ones and those that write registers.</summary>
         public bool CanSave(AmiSetupItem item) { return SettingProblem(item) == null && (IsNewSetting(item) || WritesOf(item) != null); }
 
-        /// <summary>A set with the settings among these lines, for a set file.</summary>
+        /// <summary>
+        /// The lines of a page that go in a set: its settings, each with the label and blank lines right above it. A label line in
+        /// front of a BIOS item stays out, as AMI setup doesn't tell the BIOS's own label lines from added ones. The page's title does too.
+        /// </summary>
+        public List<AmiSetupLine> PageSetLines(AmiSetupPage page)
+        {
+            var result = new List<AmiSetupLine>();
+            var above = new List<AmiSetupLine>();
+            for (int i = 0; i < page.Lines.Count; i++)
+            {
+                var line = page.Lines[i];
+                if (i == 0 && line.Kind == AmiLineKind.Heading) continue;
+                if (line.Item == null || !CanSave(line.Item))
+                {
+                    if (line.Kind == AmiLineKind.Gap || line.Kind == AmiLineKind.Heading) above.Add(line);
+                    else above.Clear();
+                    continue;
+                }
+                result.AddRange(above);
+                above.Clear();
+                result.Add(line);
+            }
+            return result;
+        }
+
+        /// <summary>A set with the settings and label lines among these lines, for a set file.</summary>
         public TweakSet ReadSet(string name, IEnumerable<AmiSetupLine> lines)
         {
             var set = new TweakSet { Name = name };
@@ -219,8 +244,9 @@ namespace NF2BiosTool.Core
             foreach (var line in lines)
             {
                 if (line.Kind == AmiLineKind.Gap) { gap = true; continue; }
-                if (line.Item == null || !CanSave(line.Item)) continue;
-                var setting = ReadSetting(line.Item);
+                bool label = line.Kind == AmiLineKind.Heading && line.Text.Trim().Length > 0;
+                if (!label && (line.Item == null || !CanSave(line.Item))) continue;
+                var setting = label ? new TweakSetting { Item = new TweaksMenu.ItemDef { Name = line.Text.Trim(), Help = "" } } : ReadSetting(line.Item);
                 if (gap) setting.BlankLineAbove = true;
                 gap = false;
                 set.Settings.Add(setting);
@@ -442,18 +468,24 @@ namespace NF2BiosTool.Core
         public string SetProblem(TweakSetting setting)
         {
             if (setting.IsLabelLine) return null;
-            if (setting.Profiles.Count > 0 || setting.Writes.Any(w => w.IsRomsip)) return "changes the ROMSIP table";
-            if (setting.IsCommandRate) return "needs the Award boot hook";
-            if (setting.Writes.Count > 0 && WritesProblem != null) return "this BIOS can't write registers for settings";
+            if (setting.Profiles.Count > 0 || setting.Writes.Any(w => w.IsRomsip)) return "They change the ROMSIP table from Setup, which only works with the Award BIOS code (on AMI, edit the tables on the ROMSIP tables page)";
+            if (setting.IsCommandRate) return "They need the Award boot hook";
+            if (setting.Writes.Count > 0 && WritesProblem != null) return "They write registers, which is not possible on this image";
             return null;
         }
 
-        /// <summary>The settings of a set that work here, and what is left out ("label: reason").</summary>
+        /// <summary>The settings of a set that work here, and what is left out ("label: reason"). A label line goes too when all settings below it do.</summary>
         public TweakSet Usable(TweakSet set, List<string> left)
         {
             left.AddRange(set.Settings.Where(s => SetProblem(s) != null).Select(s => s.Item.Name.Trim() + ": " + SetProblem(s)));
             if (left.Count == 0) return set;
-            var part = set.Part(set.Name, set.Settings.Where(s => SetProblem(s) == null));
+            var stay = new List<TweakSetting>();
+            for (int i = 0; i < set.Settings.Count; i++)
+            {
+                var below = set.Settings.Skip(i + 1).TakeWhile(s => !s.IsLabelLine).ToList();
+                if (set.Settings[i].IsLabelLine ? below.Count == 0 || below.Any(s => SetProblem(s) == null) : SetProblem(set.Settings[i]) == null) stay.Add(set.Settings[i]);
+            }
+            var part = set.Part(set.Name, stay);
             foreach (var orphan in part.WithoutParent().Where(s => set.Settings.Any(x => x.Item.Name == s.DependsOn))) TweakSet.DropParent(orphan);
             return part;
         }
@@ -469,6 +501,18 @@ namespace NF2BiosTool.Core
             Func<AmiSetup, AmiSetupEdit> nothing = setup => new AmiSetupEdit { Slab = setup.slabData, Language = setup.languageData };
             if (mode == AddSetMode.Replace && page.Lines.Any(l => l.Item != null && IsNewSetting(l.Item)))
                 edit = DeleteSettings(page, page.Lines.Where(l => l.Item != null && IsNewSetting(l.Item)).ToList());
+            // a label line of the set that the page has: Merge keeps it, Replace moves it to where the set has it, except the page's own title
+            Func<AmiSetup, TweakSetting, IEnumerable<AmiSetupLine>> headings = (setup, label) => setup.Pages[pageNumber].Lines.Where(l => l.Kind == AmiLineKind.Heading &&
+                string.Equals(l.Text.Trim(), (label.Item.Name ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+            if (mode == AddSetMode.Replace)
+                edit = Then(edit, setup =>
+                {
+                    var moving = set.Settings.Where(s => s.IsLabelLine && !string.IsNullOrWhiteSpace(s.Item.Name)).SelectMany(s => headings(setup, s)).Distinct()
+                        .Where(l => setup.Pages[pageNumber].Lines.IndexOf(l) > 0).ToList();
+                    return moving.Count == 0 ? nothing(setup) : setup.TakeOff(setup.Pages[pageNumber], moving);
+                });
+            Func<AmiSetup, TweakSetting, bool> onPage = (setup, label) => label.IsLabelLine && !string.IsNullOrWhiteSpace(label.Item.Name) &&
+                (mode == AddSetMode.Merge ? headings(setup, label).Any() : mode == AddSetMode.Replace && headings(setup, label).Any(l => setup.Pages[pageNumber].Lines.IndexOf(l) == 0));
             var added = new List<KeyValuePair<TweakSetting, string>>();   // setting and its CMOS bits, by which it is found again
             Func<AmiSetup, string, AmiSetupItem> find = (setup, bits) => setup.Items.First(i => i.CmosText == bits);
             foreach (var source in set.Settings)
@@ -480,14 +524,14 @@ namespace NF2BiosTool.Core
                 edit = Then(edit, setup =>
                 {
                     var target = setup.Pages[pageNumber];
-                    return source.BlankLineAbove == true && match(setup) == null && target.Lines.Count > 0 && target.Lines.Last().Kind != AmiLineKind.Gap ? setup.InsertGap(target, null, 0) : nothing(setup);
+                    return source.BlankLineAbove == true && match(setup) == null && !onPage(setup, source) && target.Lines.Count > 0 && target.Lines.Last().Kind != AmiLineKind.Gap ? setup.InsertGap(target, null, 0) : nothing(setup);
                 });
                 edit = Then(edit, setup =>
                 {
                     var target = setup.Pages[pageNumber];
                     if (source.IsLabelLine)
                         return string.IsNullOrWhiteSpace(source.Item.Name) ? setup.InsertGap(target, null, 0) :
-                            mode == AddSetMode.Merge && target.Lines.Any(l => l.Kind == AmiLineKind.Heading && l.Text.Trim() == source.Item.Name.Trim()) ? nothing(setup) : setup.InsertLabel(target, null, source.Item.Name.Trim());
+                            onPage(setup, source) ? nothing(setup) : setup.InsertLabel(target, null, source.Item.Name.Trim());
                     var copy = TweakSet.FromXml(new TweakSet { Settings = { source } }.ToXml()).Settings[0];
                     copy.Item.Help = SetHelp(copy.Item.Help);
                     if (copy.HiddenOptions != null)
