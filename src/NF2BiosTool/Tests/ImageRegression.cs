@@ -82,6 +82,7 @@ static class ImageRegression
                 (emulator.Cpu.R[1] & 65535) == 92, "REP budget " + op.ToString("X2"));
         }
         TestAmi();
+        TestAmiCompressed();
         if (args.Length == 0)
         {
             Console.WriteLine("Skipped NF7 tests (pass NF7D_27.BIN to run them)");
@@ -2352,6 +2353,68 @@ static class ImageRegression
         Check(System.IO.Path.GetFileName(pathA) == "ROMSIP.bin" && pathA != "ROMSIP.bin" &&
             System.IO.Path.GetFileName(pathB) == "romsip.bin" && !String.Equals(pathA, pathB, StringComparison.OrdinalIgnoreCase),
             "Award bulk exports distinguish case variants and auxiliary files");
+    }
+
+    // Parts as AMI's own tools write them: for a compressed one the slot and compressed size
+    // include the two size fields, so a full slot ends right where the next record starts.
+    static void TestAmiCompressed()
+    {
+        var b = Enumerable.Repeat((byte)0xFF, 0x20000).ToArray();
+        const int abc = 0xFF02;
+        var data = new[] { 600, 1000, 1500 }.Select((n, k) => Enumerable.Range(0, n).Select(i => (byte)(i * i / (k + 5))).ToArray()).ToArray();
+        var headers = new int[3];
+        int end = 0xFF00;
+        for (int k = 0; k < 3; k++)
+        {
+            var packed = Lh5.Encode(data[k]);
+            int slot = (packed.Length + 8 + 3) & ~3;
+            headers[k] = (end - 12 - slot) & ~7;
+            int h = headers[k];
+            for (int i = h - 8; i < h + 12 + slot; i++) b[i] = 0;
+            AmiModule.WriteUInt32(b, h - 8, (uint)slot);
+            AmiModule.WriteUInt16(b, h + 4, slot);
+            b[h + 6] = 0x22;
+            AmiModule.WriteUInt32(b, h + 12, (uint)packed.Length + 8);
+            AmiModule.WriteUInt32(b, h + 16, (uint)data[k].Length);
+            packed.CopyTo(b, h + 20);
+            end = h - 8;
+        }
+        for (int k = 0; k < 3; k++)
+        {
+            int h = headers[k], next = k < 2 ? headers[k + 1] + 0xE0000 : -1;
+            AmiModule.WriteUInt16(b, h, next < 0 ? 0xFFFF : next & 15);
+            AmiModule.WriteUInt16(b, h + 2, next < 0 ? 0xFFFF : next >> 4);
+            int slot = BitConverter.ToInt32(b, h - 8);
+            AmiModule.WriteUInt32(b, h - 4, 0u - AmiBios.DwordSum(b, h - 8, 20 + slot));
+        }
+        Encoding.ASCII.GetBytes("AMIBIOSC").CopyTo(b, abc);
+        AmiModule.WriteUInt16(b, abc + 12, (65536 - end) / 8);
+        AmiModule.WriteUInt32(b, abc + 14, 0);
+        AmiModule.WriteUInt16(b, abc + 18, headers[0] & 15);
+        AmiModule.WriteUInt16(b, abc + 20, (headers[0] + 0xE0000) >> 4);
+        AmiModule.WriteUInt32(b, abc + 14, 0u - AmiBios.DwordSum(b, end, 65536 - end));
+
+        var ami = AmiBios.Load(b);
+        Check(ami.CanSave && ami.Modules.Select((m, k) => m.GetData().SequenceEqual(data[k])).All(x => x), "AMI compressed parts read");
+        Check(ami.Build(null).SequenceEqual(b), "AMI unchanged compressed parts");
+        for (int k = 0; k < 3; k++)
+        {
+            ami = AmiBios.Load(b);
+            ami.ReplaceModule(ami.Modules[k], data[k], null);
+            Check(ami.Build(null).SequenceEqual(b), "AMI compressed part " + k + " rebuilt like the original");
+
+            ami = AmiBios.Load(b);
+            var longer = data[k].Concat(data[0]).ToArray();
+            ami.ReplaceModule(ami.Modules[k], longer, null);
+            var result = ami.Build(null);
+            var saved = AmiBios.Load(result);
+            Check(saved.AreaChecksumOk && saved.Modules[k].GetData().SequenceEqual(longer) && saved.Modules.All(m =>
+                AmiBios.DwordSum(result, m.HeaderOffset - 8, 20 + BitConverter.ToInt32(result, m.HeaderOffset - 8)) == 0),
+                "AMI grown compressed part " + k);
+        }
+        ami = AmiBios.Load(b);
+        ami.RemoveModule(ami.Modules[1]);
+        Check(AmiBios.Load(ami.Build(null)).Modules.Count == 2, "AMI compressed part removed");
     }
 
     static void TestAmi()

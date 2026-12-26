@@ -9,11 +9,12 @@ namespace NF2BiosTool.Core
     ///
     /// Header, 0Ch bytes for stored parts or 14h bytes for compressed ones:
     ///   00  previous part address, offset (low word, 0..Fh) and segment (high word); FFFF:FFFF ends the chain
-    ///   04  slot size (compressed size rounded up to 4, or the stored size); FFFFh/0 when larger, see below
+    ///   04  slot size (compressed size rounded up to 4, or the stored size); FFFFh/0 when larger, see below.
+    ///       Counted from 0Ch for every part, so for compressed ones it includes the two size fields
     ///   06  part id (20h PCI option ROM, 1Bh SLAB, 04h setup...)
     ///   07  flags, 80h = stored (not compressed)
     ///   08  RealCS: PCI vendor | device &lt;&lt; 16 for part 20h, language for 21h
-    ///   0C  compressed size (compressed parts)
+    ///   0C  compressed size, including this field and the next (compressed parts)
     ///   10  expanded size (compressed parts)
     /// The 8 bytes before the header hold the slot size as a dword and a dword that makes the
     /// sum of those 8 bytes, the header and the slot zero. AMI's tools write it; the BIOS only reads
@@ -64,7 +65,14 @@ namespace NF2BiosTool.Core
 
         public int HeaderSize { get { return IsCompressed ? CompressedHeaderSize : StoredHeaderSize; } }
 
-        public int SlotSize { get { return IsCompressed ? (stored.Length + 3) & ~3 : stored.Length; } }
+        /// <summary>Data size as the header gives it: everything after the first 0Ch bytes, with the size fields of a compressed part.</summary>
+        public int DataSize { get { return HeaderSize - StoredHeaderSize + stored.Length; } }
+
+        /// <summary>Bytes from the end of the 0Ch byte header to the end of the part.</summary>
+        public int SlotSize { get { return IsCompressed ? (DataSize + 3) & ~3 : DataSize; } }
+
+        /// <summary>Header and slot together.</summary>
+        public int TotalSize { get { return StoredHeaderSize + SlotSize; } }
 
         public ushort PciVendor { get { return (ushort)(RealCS & 0xFFFF); } }
         public ushort PciDevice { get { return (ushort)(RealCS >> 16); } }
@@ -124,7 +132,7 @@ namespace NF2BiosTool.Core
             if (m.IsCompressed)
             {
                 if (h + CompressedHeaderSize > d.Length) throw new FormatException("AMI part header truncated");
-                length = BitConverter.ToInt32(d, h + 0x0C);
+                length = BitConverter.ToInt32(d, h + 0x0C) - (CompressedHeaderSize - StoredHeaderSize);
                 m.OriginalSize = BitConverter.ToInt32(d, h + 0x10);
                 dataStart = h + CompressedHeaderSize;
             }
@@ -227,23 +235,29 @@ namespace NF2BiosTool.Core
 
             if (IsCompressed)
             {
-                WriteUInt32(d, h + 0x0C, (uint)stored.Length);
+                WriteUInt32(d, h + 0x0C, (uint)DataSize);
                 WriteUInt32(d, h + 0x10, (uint)OriginalSize);
             }
 
             int dataStart = h + HeaderSize;
             Buffer.BlockCopy(stored, 0, d, dataStart, stored.Length);
-            for (int i = stored.Length; i < slot; i++) d[dataStart + i] = 0x00;
+            for (int i = dataStart + stored.Length; i < h + TotalSize; i++) d[i] = 0x00;
 
             // Record before the header: slot size and a dword that zeroes the dword sum of the record
             WriteUInt32(d, h - 8, (uint)slot);
-            UpdateRecordChecksum(d, h, HeaderSize, slot);
+            UpdateRecordChecksum(d, h, slot);
         }
 
-        internal static void UpdateRecordChecksum(byte[] d, int h, int headerSize, int slot)
+        /// <summary>Dword sum of the 8 byte record, the 0Ch byte header and the slot; zero when the record is intact.</summary>
+        internal static uint RecordSum(byte[] d, int h, int slot)
+        {
+            return AmiBios.DwordSum(d, h - 8, 8 + StoredHeaderSize + slot);
+        }
+
+        internal static void UpdateRecordChecksum(byte[] d, int h, int slot)
         {
             WriteUInt32(d, h - 4, 0);
-            uint sum = AmiBios.DwordSum(d, h - 8, 8 + headerSize + slot);
+            uint sum = RecordSum(d, h, slot);
             WriteUInt32(d, h - 4, (uint)-sum);
         }
 

@@ -72,7 +72,7 @@ namespace NF2BiosTool.Core
             get
             {
                 if (!CanSave) return 0;
-                int used = Modules.Sum(m => 8 + m.HeaderSize + m.SlotSize + 7);
+                int used = Modules.Sum(m => 8 + m.TotalSize + 7);
                 return TopSlotEnd - Floor - used;
             }
         }
@@ -182,8 +182,8 @@ namespace NF2BiosTool.Core
             if (Modules.Count == 0) throw new FormatException("No AMI parts found");
 
             var top = Modules[0];
-            TopSlotEnd = top.HeaderOffset + top.HeaderSize + Math.Max(top.OriginalSlot, top.PackedLength);
-            if (TopSlotEnd > AbcOffset) TopSlotEnd = top.HeaderOffset + top.HeaderSize + top.PackedLength;
+            TopSlotEnd = top.HeaderOffset + AmiModule.StoredHeaderSize + Math.Max(top.OriginalSlot, top.DataSize);
+            if (TopSlotEnd > AbcOffset) TopSlotEnd = top.HeaderOffset + AmiModule.StoredHeaderSize + top.DataSize;
 
             // Free space below the lowest part
             int lowest = Math.Min(AreaStart, Modules[Modules.Count - 1].HeaderOffset - 8);
@@ -502,7 +502,7 @@ namespace NF2BiosTool.Core
                 for (int i = keep; i < Modules.Count; i++)
                 {
                     var m = Modules[i];
-                    int h = (ceiling - m.HeaderSize - m.SlotSize) & ~7;
+                    int h = (ceiling - m.TotalSize) & ~7;
                     if (h - 8 < Floor)
                         throw new InvalidOperationException(string.Format("Not enough space for the parts: {0} more bytes are needed", Floor - (h - 8)));
                     headers[i] = h;
@@ -514,7 +514,7 @@ namespace NF2BiosTool.Core
                     int previous = i + 1 < Modules.Count ? headers[i + 1] : -1;
                     Modules[i].Write(output, headers[i], previous, BaseAddress);
                     if (log != null)
-                        log.Add(string.Format("Wrote {0} at {1:X}h ({2} bytes)", Modules[i].TypeName, headers[i], Modules[i].HeaderSize + Modules[i].SlotSize));
+                        log.Add(string.Format("Wrote {0} at {1:X}h ({2} bytes)", Modules[i].TypeName, headers[i], Modules[i].TotalSize));
                 }
 
                 // The part above the rebuilt ones (or AMIBIOSC for the top part) points to the first of them
@@ -537,10 +537,10 @@ namespace NF2BiosTool.Core
                     var previous = Modules[keep - 1];
                     int slot = BitConverter.ToInt32(output, pointer - 8);
                     int ceilingAbove = keep == 1 ? AbcOffset : headers[keep - 2] - 8;
-                    if (slot < previous.PackedLength || slot > ceilingAbove - pointer - previous.HeaderSize)
+                    if (slot < previous.DataSize || slot > ceilingAbove - pointer - AmiModule.StoredHeaderSize)
                         throw new InvalidOperationException("Invalid slot size for relinked AMI part " + previous.TypeName);
-                    AmiModule.UpdateRecordChecksum(output, pointer, previous.HeaderSize, slot);
-                    if (DwordSum(output, pointer - 8, 8 + previous.HeaderSize + slot) != 0)
+                    AmiModule.UpdateRecordChecksum(output, pointer, slot);
+                    if (AmiModule.RecordSum(output, pointer, slot) != 0)
                         throw new InvalidOperationException("Invalid checksum on relinked AMI part");
                 }
 
@@ -574,11 +574,11 @@ namespace NF2BiosTool.Core
             {
                 int h = (BitConverter.ToUInt16(output, link + 2) << 4) + BitConverter.ToUInt16(output, link) - BaseAddress;
                 var m = Modules[i];
-                if (h < 8 || h > ceiling - m.HeaderSize - m.PackedLength)
+                if (h < 8 || h > ceiling - AmiModule.StoredHeaderSize - m.DataSize)
                     throw new InvalidOperationException("AMI part outside its slot: " + m.TypeName);
-                if (i >= keep && (h - 8 < Floor || h + m.HeaderSize + m.SlotSize > ceiling ||
+                if (i >= keep && (h - 8 < Floor || h + m.TotalSize > ceiling ||
                     BitConverter.ToInt32(output, h - 8) != m.SlotSize ||
-                    DwordSum(output, h - 8, 8 + m.HeaderSize + m.SlotSize) != 0))
+                    AmiModule.RecordSum(output, h, m.SlotSize) != 0))
                     throw new InvalidOperationException("Invalid rebuilt AMI record: " + m.TypeName);
                 ceiling = h - 8;
                 link = h;

@@ -280,6 +280,8 @@ Layout of the 512 KB ASRock K7NF2-RAID 1.30 image:
 - **Parts:** each part has a 0Ch (stored) or 14h (LH5 compressed) byte header. Parts above the first
   changed one keep their place; the rest are packed downwards below them and the chain is relinked.
   The 8 bytes before each header hold the slot size and a dword that zeroes the record's dword sum.
+  The slot size counts from header offset 0Ch, so in a compressed part it includes the two size fields there,
+  and so does the compressed size.
 - **BPL:** only BPLs taken from AMI images (they start with the far jump) fit the AMI boot block. Their
   entry is relocated to the new position. Award-native NVDAMC 3.xx BPLs are refused.
   Export writes the AMI BPL as a 19 KB .bpl relocated to F000:0000, the format of the `nvmm*.bpl` files.
@@ -1156,6 +1158,8 @@ sets an item's fail-safe and optimized defaults. All of them change the loaded i
 - Adding and removing PCI ROMs (compressed and stored) verifies, with both checksums.
 - Every compressed part produced passed `lha t`.
 - BPL: export and re-import give an identical image. NVMM 4.35 fits and is relocated; NVDAMC 3.xx is refused.
+- K7NF2-RAID stock 1.20 (Dec 26): saving without changes and re-importing the BPL give a byte-identical file. A ROMSIP edit,
+  replacing, adding and removing parts all verify, and every part record sums to zero.
 
 **Not tested on hardware.** Flash modified images only with a way to recover (hot-flash or a second chip).
 AMI BPL swaps in particular have never been tried on a board. Adding large parts to an AMI image moves the
