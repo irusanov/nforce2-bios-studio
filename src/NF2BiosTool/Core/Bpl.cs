@@ -13,7 +13,7 @@ namespace NF2BiosTool.Core
     ///
     /// .bpl files are 19 KB (4C00h), the BPL area of a 512 KB Award image. BPLs taken from AMI images
     /// start with a far jump to their own code (EA xx xx 00 F0) and end with
-    /// FF AA AA BA 00 00 FF FF FF FF.
+    /// FF AA AA BA 00 00 FF FF FF FF, with one 00 in NVMM 4.08.
     /// </summary>
     public static class Bpl
     {
@@ -24,6 +24,7 @@ namespace NF2BiosTool.Core
             RegexOptions.Compiled);
 
         public static readonly byte[] EndMarker = { 0xFF, 0xAA, 0xAA, 0xBA, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF };
+        private static readonly byte[] ShortMarker = { 0xFF, 0xAA, 0xAA, 0xBA, 0x00, 0xFF, 0xFF, 0xFF, 0xFF };
 
         private static readonly Encoding Latin1 = Encoding.GetEncoding(28591);
 
@@ -97,16 +98,17 @@ namespace NF2BiosTool.Core
             return delta >= 5 && delta <= 0x40;
         }
 
-        /// <summary>End of the FF AA AA BA 00 00 FF FF FF FF marker, or -1.</summary>
+        /// <summary>End of the end marker, or -1. Its four FFh start at an even address, so only one 00h comes before them when it starts at an odd one.</summary>
         public static int FindEndMarker(byte[] d, int from, int to)
         {
             to = Math.Min(to, d.Length);
-            for (int i = Math.Max(0, from); i <= to - EndMarker.Length; i++)
-            {
-                int j = 0;
-                while (j < EndMarker.Length && d[i + j] == EndMarker[j]) j++;
-                if (j == EndMarker.Length) return i + EndMarker.Length;
-            }
+            for (int i = Math.Max(0, from); i <= to - ShortMarker.Length; i++)
+                foreach (var marker in new[] { EndMarker, ShortMarker })
+                {
+                    int j = 0;
+                    while (j < marker.Length && i + j < to && d[i + j] == marker[j]) j++;
+                    if (j == marker.Length) return i + marker.Length;
+                }
             return -1;
         }
 

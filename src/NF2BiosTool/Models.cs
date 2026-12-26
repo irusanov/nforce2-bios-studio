@@ -99,6 +99,7 @@ namespace NF2BiosTool
                     var names = new System.Collections.Generic.List<string>();
                     foreach (var it in info.Items) names.Add(it.IsExtension
                         ? it.Name + " (extension " + it.ExtensionPath + ")"
+                        : it.Ami != null ? string.Format("{0} ({1})", it.Name, it.Ami.PageText)
                         : string.Format("{0} (page {1}, F000:{2:X4})", it.Name, it.Page, it.Offset));
                     if (info.BoardReserved) names.Add(info.ReservedReason);
                     cell.Tip = head + string.Join(System.Environment.NewLine, names);
@@ -144,8 +145,8 @@ namespace NF2BiosTool
         public string OffsetText { get { return Item.IsExtension ? "EXT" : Item.Offset.ToString("X4"); } }
         public string Name { get { return Item.Name; } }
         public string CmosText { get { return Item.CmosText; } }
-        public string RangeText { get { return string.Format("{0}-{1}", Item.Min, Item.Max); } }
-        public string PageText { get { return Item.IsExtension ? Item.ExtensionPath : Item.SubPage != 0 ? string.Format("{0} > {1}", Item.Page, Item.SubPage) : Item.Page.ToString(); } }
+        public string RangeText { get { return Item.Ami != null && Item.Max == 0 ? "" : string.Format("{0}-{1}", Item.Min, Item.Max); } }
+        public string PageText { get { return Item.Ami != null ? Item.Ami.PageText : Item.IsExtension ? Item.ExtensionPath : Item.SubPage != 0 ? string.Format("{0} > {1}", Item.Page, Item.SubPage) : Item.Page.ToString(); } }
         public string FirstOption { get { return Item.FirstOption; } }
 
         /// <summary>Whether the Tweaks ROM table has a field for this item (Tweaks menu tab).</summary>

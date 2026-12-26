@@ -156,14 +156,21 @@ namespace NF2BiosTool.Core
         // Map-only owner. Never pass its descriptor index to the F000 editor.
         public string ExtensionPath { get; internal set; }
         public bool IsExtension => ExtensionPath != null;
+        /// <summary>The AMIBIOS 8 item this map entry stands for; null on Award images. The record words above are empty then.</summary>
+        public AmiSetupItem Ami { get; internal set; }
 
         /// <summary>Stored in real CMOS (index below 80h, or in a loaded upper bank; non-zero mask).</summary>
-        public bool UsesCmos { get { return (CmosIndex < 0x80 || UpperBank) && CmosMask != 0; } }
+        public bool UsesCmos { get { return Ami != null ? Ami.Fields.Count > 0 : (CmosIndex < 0x80 || UpperBank) && CmosMask != 0; } }
 
         /// <summary>(CMOS index, bit mask) pairs this item stores its value in.</summary>
         public IEnumerable<KeyValuePair<int, byte>> CmosBytes()
         {
             if (!UsesCmos) yield break;
+            if (Ami != null)
+            {
+                foreach (var used in Ami.CmosBytes()) yield return used;
+                yield break;
+            }
             byte lo = (byte)(CmosMask & 0xFF);
             byte hi = (byte)(CmosMask >> 8);
             if (lo != 0) yield return new KeyValuePair<int, byte>(CmosIndex, lo);
@@ -174,6 +181,7 @@ namespace NF2BiosTool.Core
         {
             get
             {
+                if (Ami != null) return Ami.CmosText;
                 if (CmosIndex >= 0x80 && !UpperBank) return CmosIndex == 0xFD ? "submenu/info" : string.Format("virtual {0:X2}h", CmosIndex);
                 if (CmosMask == 0) return string.Format("{0:X2}h (no mask)", CmosIndex);
                 return string.Format("{0:X2}h / {1}", CmosIndex, CmosMask > 0xFF ? CmosMask.ToString("X4") + "h" : CmosMask.ToString("X2") + "h");
@@ -198,20 +206,76 @@ namespace NF2BiosTool.Core
         public bool BoardReserved { get; internal set; }
     }
 
+    /// <summary>Which setup item uses which CMOS bit; filled by the setup parser of each BIOS family.</summary>
+    public abstract class CmosMap
+    {
+        /// <summary>Indexes the map covers: 80h with only the lower bank, more when the BIOS uses the upper bank too.</summary>
+        public int MapSize { get; protected set; } = 0x80;
+
+        /// <summary>[index, bit] -> usage.</summary>
+        public CmosBitInfo[,] Bits { get; } = new CmosBitInfo[0x100, 8];
+
+        public abstract IEnumerable<SetupItem> MapItems { get; }
+
+        /// <summary>Setup items and reserved notes for one CMOS byte.</summary>
+        public abstract string Describe(int index);
+
+        /// <summary>The map as text, one line per CMOS byte.</summary>
+        public abstract string ExportText();
+
+        protected CmosMap()
+        {
+            for (int i = 0; i < 0x100; i++)
+                for (int b = 0; b < 8; b++)
+                    Bits[i, b] = new CmosBitInfo();
+        }
+
+        /// <summary>Bits of a CMOS byte that are in the given state.</summary>
+        public byte MaskOf(int index, CmosBitState state)
+        {
+            int m = 0;
+            for (int b = 0; b < 8; b++)
+                if (Bits[index, b].State == state) m |= 1 << b;
+            return (byte)m;
+        }
+
+        /// <summary>Bits used by setup items (single or shared).</summary>
+        public byte UsedMask(int index)
+        {
+            return (byte)(MaskOf(index, CmosBitState.Setup) | MaskOf(index, CmosBitState.Shared));
+        }
+
+        public int CountBits(CmosBitState state)
+        {
+            int n = 0;
+            for (int i = 0; i < MapSize; i++)
+                for (int b = 0; b < 8; b++)
+                    if (Bits[i, b].State == state) n++;
+            return n;
+        }
+
+        public List<SetupItem> ItemsAt(int index)
+        {
+            var list = new List<SetupItem>();
+            for (int b = 7; b >= 0; b--)
+                foreach (var it in Bits[index, b].Items)
+                    if (!list.Contains(it)) list.Add(it);
+            return list;
+        }
+    }
+
     /// <summary>The setup items of an Award 6.00PG BIOS and the CMOS bits they use.</summary>
-    public sealed class AwardSetup
+    public sealed class AwardSetup : CmosMap
     {
         /// <summary>The lower bank (ports 70h/71h).</summary>
         public const int CmosSize = 0x80;
-        /// <summary>Indexes the map covers: 80h with only the lower bank, F0h when the BIOS loads the upper bank too.</summary>
-        public int MapSize { get; private set; } = CmosSize;
         /// <summary>The upper CMOS bank of this BIOS (UpperCmos.Detect).</summary>
         public UpperCmos.Info Upper { get; private set; }
         private const int F000 = 0x10000;
 
         public List<SetupItem> Items { get; } = new List<SetupItem>();
         public List<SetupItem> ExtensionItems { get; } = new List<SetupItem>();
-        public IEnumerable<SetupItem> MapItems => Items.Concat(ExtensionItems);
+        public override IEnumerable<SetupItem> MapItems => Items.Concat(ExtensionItems);
 
         /// <summary>(start, end) ranges of item records in the F000 segment, from the range table.</summary>
         public List<KeyValuePair<int, int>> Ranges { get; } = new List<KeyValuePair<int, int>>();
@@ -223,9 +287,6 @@ namespace NF2BiosTool.Core
         public LayoutFormat Format { get; private set; } = LayoutFormat.Standard;
 
         public bool HasStrings { get; private set; }
-
-        /// <summary>[index, bit] -> usage.</summary>
-        public CmosBitInfo[,] Bits { get; } = new CmosBitInfo[0x100, 8];
 
         /// <summary>
         /// CMOS locations the BIOS uses outside setup items. The RTC, status, checksum and standard AT
@@ -281,13 +342,6 @@ namespace NF2BiosTool.Core
             if (blocks.Count == 0) blocks.AddRange(new[] { 0x1E, 0x26, 0x68, 0x71 }); // standard Award places
             blocks.Sort();
             return blocks;
-        }
-
-        private AwardSetup()
-        {
-            for (int i = 0; i < 0x100; i++)
-                for (int b = 0; b < 8; b++)
-                    Bits[i, b] = new CmosBitInfo();
         }
 
         /// <summary>
@@ -580,32 +634,8 @@ namespace NF2BiosTool.Core
             foreach (var run in runs.OrderBy(r => r.Item3)) yield return Tuple.Create(run.Item1, run.Item2);
         }
 
-        /// <summary>Bits of a CMOS byte that are in the given state.</summary>
-        public byte MaskOf(int index, CmosBitState state)
-        {
-            int m = 0;
-            for (int b = 0; b < 8; b++)
-                if (Bits[index, b].State == state) m |= 1 << b;
-            return (byte)m;
-        }
-
-        /// <summary>Bits used by setup items (single or shared).</summary>
-        public byte UsedMask(int index)
-        {
-            return (byte)(MaskOf(index, CmosBitState.Setup) | MaskOf(index, CmosBitState.Shared));
-        }
-
-        public int CountBits(CmosBitState state)
-        {
-            int n = 0;
-            for (int i = 0; i < MapSize; i++)
-                for (int b = 0; b < 8; b++)
-                    if (Bits[i, b].State == state) n++;
-            return n;
-        }
-
         /// <summary>The map as text, one line per CMOS byte.</summary>
-        public string ExportText()
+        public override string ExportText()
         {
             var sb = new StringBuilder();
             sb.AppendLine("CMOS map from the BIOS setup items");
@@ -643,7 +673,7 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>Setup items and reserved notes for one CMOS byte.</summary>
-        public string Describe(int index)
+        public override string Describe(int index)
         {
             var parts = new List<string>();
             foreach (var item in ItemsAt(index))
@@ -656,15 +686,6 @@ namespace NF2BiosTool.Core
             for (int b = 1; reserved == null && b < 8; b++) reserved = Bits[index, b].ReservedReason;
             if (reserved != null) parts.Add("(" + reserved + ")");
             return string.Join("; ", parts);
-        }
-
-        public List<SetupItem> ItemsAt(int index)
-        {
-            var list = new List<SetupItem>();
-            for (int b = 7; b >= 0; b--)
-                foreach (var it in Bits[index, b].Items)
-                    if (!list.Contains(it)) list.Add(it);
-            return list;
         }
 
         private static ushort Word(byte[] d, int o)

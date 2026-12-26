@@ -56,6 +56,13 @@ namespace NF2BiosTool.Core
         public bool Halted;
         public IX86Bus Bus;
 
+        /// <summary>
+        /// Lets a program enter protected mode and leave it at once, as BIOS code does to lift the 64 KB segment limits.
+        /// There are no limits here, so only the instructions have to pass: LGDT, LIDT and MOV CR0.
+        /// </summary>
+        public bool SegmentLimitSwitch;
+        private uint control0;
+
         /// <summary>CS:IP the machine treats as "the caller got control back".</summary>
         public int ExitSegment = -1, ExitOffset = -1;
         public bool Exited;
@@ -1242,12 +1249,22 @@ namespace NF2BiosTool.Core
 
             switch (op)
             {
-                case 0x00: case 0x01:
+                case 0x01:
+                    if (!SegmentLimitSwitch) goto case 0x00;
+                    DecodeModrm(ad32);
+                    if (mMod == 3 || mReg < 2 || mReg > 3) goto case 0x00;
+                    return;                           // lgdt / lidt
+                case 0x00:
                     throw new EmuFault(string.Format("Descriptor table / protected mode instruction (0F {0:X2}) at {1:X4}:{2:X4} is not emulated", op, S[CS], startIp));
                 case 0x06: return;                    // clts
                 case 0x08: case 0x09: return;         // invd / wbinvd
                 case 0x0B: throw new EmuFault(string.Format("UD2 at {0:X4}:{1:X4}", S[CS], startIp));
                 case 0x20: case 0x22:                 // mov cr
+                    if (SegmentLimitSwitch)
+                    {
+                        DecodeModrm(false);
+                        if (mReg == 0) { if (op == 0x20) R[mRm] = control0; else control0 = R[mRm]; return; }
+                    }
                     throw new EmuFault(string.Format("Control register access (MOV CRn) at {0:X4}:{1:X4} is not emulated", S[CS], startIp));
                 case 0x31:
                     R[0] = (uint)Count; R[2] = 0;

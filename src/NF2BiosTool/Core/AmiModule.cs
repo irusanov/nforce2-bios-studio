@@ -44,8 +44,9 @@ namespace NF2BiosTool.Core
             { 0x37, "Online Menu" }, { 0x80, "Image Info" },
         };
 
-        // Parts the BIOS cannot run without: they may be replaced, not removed
-        private static readonly HashSet<byte> EssentialIds = new HashSet<byte> { 0x00, 0x01, 0x02, 0x04, 0x08, 0x0C, 0x1B, 0x80 };
+        // Parts the BIOS or its setup cannot run without: they may be replaced, not removed. Setup draws its screens
+        // with the display manager and its font (18h, 19h) and takes every text from the language part (21h).
+        private static readonly HashSet<byte> EssentialIds = new HashSet<byte> { 0x00, 0x01, 0x02, 0x04, 0x08, 0x0C, 0x18, 0x19, 0x1B, 0x21, 0x80 };
 
         private byte[] stored;        // compressed or stored bytes
         private byte[] decompressed;

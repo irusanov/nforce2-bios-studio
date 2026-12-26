@@ -556,7 +556,7 @@ namespace NF2BiosTool
         {
             panel.Children.Clear();
             var sel = Selected();
-            if (model == null) { panel.Children.Add(Text("Load an Award BIOS to edit its setup items.", "Hint")); return; }
+            if (model == null) { panel.Children.Add(Text("Load a BIOS to see its setup items.", "Hint")); return; }
             if (sel.Count == 0)
             {
                 panel.Children.Add(Text("Select an item to edit it, or several to change them together.", "Hint"));

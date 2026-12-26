@@ -83,12 +83,14 @@ static class ImageRegression
         }
         TestAmi();
         TestAmiCompressed();
+        TestAmiSetup();
         if (args.Length == 0)
         {
             Console.WriteLine("Skipped NF7 tests (pass NF7D_27.BIN to run them)");
             return;
         }
         byte[] b = File.ReadAllBytes(args[0]);
+        if (AmiBios.IsAmiImage(b)) { TestAmiScreen(b); TestAmiClkCtl(b); TestAmiRoom(b); return; }
         var a = AwardBios.Load(b);
         Check(a.ChecksumOffset == Global && a.Modules.Count == 10 && a.RomsipOffset == 0xAD25 &&
             b[0x33A94] == 0x90 && a.Build(null).SequenceEqual(b), "NF7D_27 baseline");
@@ -2417,6 +2419,348 @@ static class ImageRegression
         Check(AmiBios.Load(ami.Build(null)).Modules.Count == 2, "AMI compressed part removed");
     }
 
+    /// <summary>A small AMI setup: a menu bar with two pages, one item of each kind, a dependency and a command.</summary>
+    static void TestAmiSetup()
+    {
+        var texts = new[] { "BIOS SETUP UTILITY", "Main", "Exit", "Clock", "Clock\rhelp", "Auto", "Manual", "Speed", "Time", "Date", "Password", "Leave", "More", "Sub page" };
+        var language = new System.Collections.Generic.List<byte>(Encoding.ASCII.GetBytes("GNALSU").Concat(new byte[18]));
+        int at = texts.Length * 2;
+        foreach (var t in texts) { language.Add((byte)at); language.Add((byte)(at >> 8)); at += t.Length + 1; }
+        foreach (var t in texts) language.AddRange(Encoding.ASCII.GetBytes(t + "\0"));
+
+        const int start = 0x10, items = start + 12;
+        var code = new byte[0x200];
+        int p = items;
+        Action<int[]> bytes = list => { foreach (int v in list) code[p++] = (byte)v; };
+        Action<int> word = v => { code[p++] = (byte)v; code[p++] = (byte)(v >> 8); };
+        bytes(new[] { 1 }); word(3); word(0x2000 | 0x52 * 8 + 4); bytes(new[] { 0x81, 2 }); word(4); bytes(new[] { 3 }); word(5); word(0xFFFF); word(6);
+        int speed = p;
+        bytes(new[] { 6 }); word(7); word(0x8000 | 0x80 * 8); bytes(new[] { 0xB0 }); word(100); word(300); bytes(new[] { 3 }); word(4); word(0x1234); word(items); bytes(new[] { 0x80 });
+        int time = p;
+        bytes(new[] { 3 }); word(8); word(0x8000); word(0x8010); word(0x8020); bytes(new[] { 0 });
+        int date = p;
+        bytes(new[] { 2 }); word(9); word(0x8038); word(0x8040); word(0x8048); word(0x83F8); bytes(new[] { 0 });
+        int password = p;
+        bytes(new[] { 4 }); word(10); word(0x1234); bytes(new[] { 0x80 }); word(4);
+        int listed = p;
+        bytes(new[] { 1 }); word(12); word(0x0000 | 0x60 * 8); bytes(new[] { 0xC0, 0 }); word(4); word(0x1234);
+        bytes(new[] { 0 });
+        int bar = p, main = bar + 17;
+        bytes(new[] { 0x42 }); word(1); bytes(new[] { 1 }); word(main); word(1);
+        int exitLink = p + 4;
+        bytes(new[] { 0x42 }); word(2); bytes(new[] { 1 }); word(0); word(1);
+        bytes(new[] { 0 });
+        Action<int> title = t => { bytes(new[] { 0x44, 1 }); word(0); bytes(new[] { 0x44, 0 }); word(t); };
+        title(1); bytes(new[] { 0x43, 1 });
+        foreach (int i in new[] { items, speed, time, date }) { bytes(new[] { 0x41 }); word(i); }
+        bytes(new[] { 0x45, 0 }); word(7); word(0x1234); bytes(new[] { 0x42 }); word(12); bytes(new[] { 1 });
+        int subLink = p;
+        word(0); word(0xA3); word(4); word(0x1234); bytes(new[] { 0 });
+        int exit = p;
+        title(2);
+        bytes(new[] { 0x42 }); word(11); bytes(new[] { 6 }); word(1); bytes(new[] { 0xA6, 0 }); word(4); word(0x1234); word(0x4400); // F10
+        bytes(new[] { 0x41 }); word(password);
+        bytes(new[] { 0x42 }); word(11); bytes(new[] { 6 }); word(1); bytes(new[] { 0xA2, 0 }); word(4); word(0x1234); // no key, end of page
+        bytes(new[] { 0 });
+        int sub = p;
+        title(13); bytes(new[] { 0x41 }); word(listed); bytes(new[] { 0 });
+        code[exitLink] = (byte)exit; code[exitLink + 1] = (byte)(exit >> 8);
+        code[subLink] = (byte)sub; code[subLink + 1] = (byte)(sub >> 8);
+        p = start;
+        bytes(new[] { '$', 'M', 'P', 'T', ' ', 6 }.Select(c => (int)c).ToArray()); word(items); word(bar);
+
+        // two sections, the first without data
+        var names = new[] { "EMPTY", "SETSVR_CSEG" };
+        var slab = new System.Collections.Generic.List<byte>();
+        slab.AddRange(new byte[] { 2, 0, 0x40, 0 });
+        slab.AddRange(BitConverter.GetBytes(0)); slab.AddRange(BitConverter.GetBytes(0x100));
+        slab.AddRange(BitConverter.GetBytes(0)); slab.AddRange(BitConverter.GetBytes(0x80000000u | (uint)code.Length));
+        for (int i = 0; i < 2; i++) { slab.Add((byte)(4 + 8 * i)); slab.Add(0); slab.AddRange(Encoding.ASCII.GetBytes(names[i] + "\0")); slab.Add(1); }
+        slab.AddRange(new byte[0x40 - slab.Count]);
+        slab.AddRange(code);
+
+        var setup = AmiSetup.Parse(slab.ToArray(), language.ToArray());
+        Check(setup.Items.Count == 6 && setup.Pages.Count == 3 && setup.Tabs.Select(t => t.Title).SequenceEqual(new[] { "Main", "Exit" }), "AMI setup items and pages");
+        var clock = setup.Items[0];
+        Check(clock.Help == "Clock\nhelp" && clock.Options.SequenceEqual(new[] { "Auto", "(not used)", "Manual" }) && clock.CmosText == "52h / 30h", "AMI setup list item");
+        Check(setup.Items[1].DependsOn == clock && setup.Items[1].Min == 100 && setup.Items[1].Max == 300 && setup.Items[1].Fields.Single().Key == 0x400, "AMI setup number item");
+        Check(setup.Items[3].CmosBytes().Select(c => c.Key).SequenceEqual(new[] { 7, 8, 9, 0x7F }) && setup.Items[4].Fields.Count == 0, "AMI setup date and password");
+        Check(setup.Items[5].OptionsFromCode && setup.Items[5].CmosText == "60h / FFh, 61h / FFh" && setup.Items[5].Pages.Single().Title == "Sub page", "AMI setup item with options from code");
+        Check(setup.Pages[1].Lines.Count(l => l.Kind == AmiLineKind.Command) == 2 && setup.Pages[1].Lines.Count == 3, "AMI setup commands with and without a key");
+        Check(setup.MapSize == 0x100 && setup.MaskOf(0x52, CmosBitState.Free) == 0xCF && setup.UsedMask(0x80) == 0xFF && setup.UsedMask(0) == 0 && setup.MapItems.All(i => i.Ami != null), "AMI CMOS map");
+        Check(setup.ExportText().Contains("Clock [30h, Main]"), "AMI CMOS map text");
+        for (int cut = 0; cut < slab.Count; cut += 7)
+        {
+            bool refused = false;
+            try { AmiSetup.Parse(slab.Take(cut).ToArray(), language.ToArray()); }
+            catch (FormatException) { refused = true; }
+            if (!refused) throw new Exception("AMI setup cut at " + cut + " accepted");
+        }
+        Check(true, "AMI setup cut short is refused");
+
+        // texts: the boot texts (here the first two) end where the third starts
+        language[8] = 0x18;
+        language[0x14] = language[0x18 + 4]; language[0x15] = language[0x18 + 5];
+        setup = AmiSetup.Parse(slab.ToArray(), language.ToArray());
+        clock = setup.Items[0];
+        var line = setup.Pages[0].Lines.Single(l => l.Item == clock);
+        var edit = setup.EditTexts(line, "Clocks", "Clock\nhelp", new[] { "Auto", "Speed", "" });
+        var after = AmiSetup.Parse(edit.Slab, edit.Language);
+        Check(edit.Changes.Count == 3 && after.Items[0].Name == "Clocks" && after.Items[0].Help == clock.Help &&
+            after.Items[0].Options.SequenceEqual(new[] { "Auto", "Speed", AmiSetup.HiddenOption }), "AMI setup texts changed");
+        Func<byte[], int, int> at2 = (d, o) => d[o] | d[o + 1] << 8;
+        Check(at2(edit.Language, 0x14) == at2(edit.Language, 0x18 + 4) && edit.Language.Length == language.Count + 2 + 7, "AMI language part extended, boot texts keep their end");
+        Check(after.Items.Skip(1).Select(i => i.Name).SequenceEqual(setup.Items.Skip(1).Select(i => i.Name)) &&
+            after.Items[1].Help == clock.Help, "AMI setup texts of other items kept");
+        edit = after.EditTexts(after.Pages[0].Lines.Single(l => l.Item == after.Items[0]), null, "Help", new[] { "Auto", "", "Manual" });
+        after = AmiSetup.Parse(edit.Slab, edit.Language);
+        Check(after.Items[0].Help == "Help" && after.Items[1].Help == clock.Help && after.Items[0].Options.SequenceEqual(clock.Options), "AMI setup texts changed again");
+        var more = setup.Pages[0].Lines.Single(l => l.Kind == AmiLineKind.Page);
+        edit = setup.EditTexts(more, "Less", null, null);
+        after = AmiSetup.Parse(edit.Slab, edit.Language);
+        Check(after.Pages[0].Lines.Single(l => l.Kind == AmiLineKind.Page).Text == "Less" && after.Items[5].Name == "More", "AMI submenu label changed, the item with the same text kept");
+        Check(setup.EditTexts(line, "Clock", clock.Help, clock.Options).Changes.Count == 0, "AMI setup texts unchanged");
+        Action<string, Action> refuse = (what, act) =>
+        {
+            bool refused = false;
+            try { act(); } catch (InvalidOperationException) { refused = true; }
+            Check(refused, "AMI setup refuses " + what);
+        };
+        refuse("an empty label", () => setup.EditTexts(line, " ", null, null));
+        refuse("a label that is too long", () => setup.EditTexts(line, new string('x', 60), null, null));
+        refuse("a character it can't show", () => setup.EditTexts(line, "Cl\u00F6ck", null, null));
+        refuse("hiding every option", () => setup.EditTexts(line, null, null, new[] { "", "", "" }));
+        refuse("another number of options", () => setup.EditTexts(line, null, null, new[] { "Auto" }));
+        refuse("a label drawn by code", () => setup.EditTexts(setup.Pages[0].Lines.Single(l => l.Kind == AmiLineKind.Info), "x", null, null));
+        TestAmiLayout(code, language.ToArray(), refuse);
+    }
+
+    /// <summary>An AMI SLAB part of named sections, all with data.</summary>
+    static byte[] AmiSlab(params System.Collections.Generic.KeyValuePair<string, byte[]>[] sections)
+    {
+        var slab = new System.Collections.Generic.List<byte> { (byte)sections.Length, 0, 0x80, 0 };
+        foreach (var s in sections) { slab.AddRange(new byte[4]); slab.AddRange(BitConverter.GetBytes(0x80000000u | (uint)s.Value.Length)); }
+        for (int i = 0; i < sections.Length; i++) { slab.Add((byte)(4 + 8 * i)); slab.Add(0); slab.AddRange(Encoding.ASCII.GetBytes(sections[i].Key + "\0")); slab.Add(1); }
+        slab.AddRange(new byte[0x80 - slab.Count]);
+        foreach (var s in sections) slab.AddRange(s.Value);
+        return slab.ToArray();
+    }
+
+    static void TestAmiLayout(byte[] code, byte[] language, Action<string, Action> refuse)
+    {
+        // defaults: CMOS 10h to 8Fh, counted up to 85h; 53h outside the checksum, a password field of 6 bytes at 37h
+        const int last = 0x8F, counted = 0x85;
+        var run = new System.Collections.Generic.List<byte>(new byte[5]);
+        Action<System.Collections.Generic.List<byte>, int> word = (list, v) => { list.Add((byte)v); list.Add((byte)(v >> 8)); };
+        run.AddRange(Encoding.ASCII.GetBytes("$SDS")); run.AddRange(new byte[6]);
+        foreach (int v in new[] { last, 0x2E, 0x53, 0, 0x61B8, 0 }) word(run, v);
+        var table = new byte[last - 0x10 + 1];
+        table[0x52 - 0x10] = 0xEF; // Clock = Manual, all the bits around it set
+        table[0x80 - 0x10] = 200;
+        run.AddRange(table);
+        foreach (int v in new[] { last, counted, last }) word(run, v);
+        var post = new System.Collections.Generic.List<byte>(Encoding.ASCII.GetBytes("xx$SDSPOST"));
+        word(post, 0x88); post.Add(0xD8);
+        table[0x52 - 0x10] = 0; table[0x80 - 0x10] = 150;
+        post.AddRange(table); post.AddRange(new byte[8]);
+        code = (byte[])code.Clone();
+        int password = AmiSetup.Parse(AmiSlab(new System.Collections.Generic.KeyValuePair<string, byte[]>("SETSVR_CSEG", code)), language).Items[4].Offset;
+        code[password + 3] = 0xB8; code[password + 4] = 0x61;
+        var slab = AmiSlab(new System.Collections.Generic.KeyValuePair<string, byte[]>("RUN_CSEG", run.ToArray()),
+            new System.Collections.Generic.KeyValuePair<string, byte[]>("POST_CSEG", post.ToArray()),
+            new System.Collections.Generic.KeyValuePair<string, byte[]>("SETSVR_CSEG", code));
+        var setup = AmiSetup.Parse(slab, language);
+        AmiSetup after = null;
+        Func<AmiSetupEdit, AmiSetup> read = e => after = AmiSetup.Parse(e.Slab, e.Language);
+        Func<AmiSetup, int, string> show = (s, page) => string.Join(",", s.Pages[page].Lines.Select(AmiSetup.LineName));
+        var clock = setup.Items[0];
+        var speed = setup.Items[1];
+        Check(setup.DefaultsProblem == null && clock.OptimalDefault == 0 && clock.FailSafeDefault == 2 && speed.OptimalDefault == 150 && speed.FailSafeDefault == 200, "AMI defaults read");
+        Check(setup.UsedMask(0x37) == 0xFF && setup.UsedMask(0x3C) == 0xFF && setup.MaskOf(0x53, CmosBitState.Reserved) == 0xFF && setup.MaskOf(0x3E, CmosBitState.Reserved) == 0xFF, "AMI password and checksum bytes reserved");
+        var edit = setup.SetDefaults(clock, 2, 0);
+        Check(read(edit).Items[0].OptimalDefault == 2 && after.Items[0].FailSafeDefault == 0 && edit.Slab.Zip(slab, (x, y) => x == y ? 0 : 1).Sum() == 2, "AMI defaults changed, only two bytes differ");
+        refuse("the default of a hidden option", () => setup.SetDefaults(clock, 1, null));
+        refuse("a default outside the range", () => setup.SetDefaults(speed, 99, null));
+        Check(AmiSetup.Parse(AmiSlab(new System.Collections.Generic.KeyValuePair<string, byte[]>("SETSVR_CSEG", code)), language).DefaultsProblem != null, "AMI setup without the tables of defaults still opens");
+
+        Check(speed.DependsText == "Hidden when Clock is Auto" && setup.MaxHeading > 0, "AMI dependency read");
+        string before = show(setup, 0);
+        var lines = setup.Pages[0].Lines;
+        Check(before == "separator,Clock,Speed,Time,Date,Speed,More", "AMI page lines");
+        read(setup.MoveLines(setup.Pages[0], new[] { lines[1], lines[2] }, 1));
+        Check(show(after, 0) == "separator,Time,Clock,Speed,Date,Speed,More" && show(after, 1) == show(setup, 1), "AMI lines moved as a block");
+        Check(setup.MoveLines(setup.Pages[0], new[] { lines[0], lines[1] }, -1).Changes.Count == 0, "AMI lines stay at the edge");
+        read(setup.MoveToPage(setup.Pages[0], new[] { lines[1], lines[6] }, setup.Pages[1]));
+        Check(show(after, 0) == "separator,Speed,Time,Date,Speed" && show(after, 1).EndsWith("Clock,More") && after.Pages[1].Lines.Last().Target == after.Pages[2] && show(after, 2) == show(setup, 2), "AMI lines moved to another page, links follow");
+        refuse("hiding the way to a page", () => setup.TakeOff(setup.Pages[0], new[] { lines[6] }));
+        refuse("cutting a page off", () => setup.MoveToPage(setup.Pages[0], new[] { lines[6] }, setup.Pages[2]));
+
+        read(setup.TakeOff(setup.Pages[0], new[] { lines[0], lines[2], lines[3] }));
+        int free = after.FreeBytes;
+        var off = AmiSetup.Parse(setup.SetHidden(setup.Pages[0], new[] { lines[0], lines[1], lines[6] }, true).Slab, language);
+        Check(off.Pages[0].Lines.Select(l => l.Hidden).SequenceEqual(lines.Select(l => l == lines[0] || l == lines[1] || l == lines[6])) && show(off, 0) == before &&
+            off.FreeBytes == setup.FreeBytes && off.Pages[0].Lines[0].GapStyle == lines[0].GapStyle, "AMI lines switched off in their place");
+        var on = off.SetHidden(off.Pages[0], off.Pages[0].Lines, false);
+        Check(on.Slab.SequenceEqual(slab), "AMI lines switched on again");
+        var access = AmiSetup.Parse(setup.SetAccess(setup.Pages[0], new[] { lines[1], lines[6] }, 0).Slab, language);
+        Check(access.Items[0].Access == 0 && access.Pages[0].Lines[6].Access == 0 && access.Items[0].Help == clock.Help && lines[1].Access == 1, "AMI access level changed");
+        // an image edited by hand: zeros where an item was
+        int sectionAt;
+        AmiSetup.Section(after.TakeOff(after.Pages[0], new AmiSetupLine[0]).Slab, "SETSVR_CSEG", out sectionAt);
+        var wiped = after.TakeOff(after.Pages[0], new AmiSetupLine[0]);
+        for (int k = 0; k < after.Items[2].Length; k++) wiped.Slab[sectionAt + after.Items[2].Offset + k] = 0;
+        var gapped = AmiSetup.Parse(wiped.Slab, wiped.Language);
+        Check(gapped.Items.Count == after.Items.Count - 1 && gapped.FreeBytes == free + after.Items[2].Length && show(gapped, 0) == show(after, 0), "AMI image with zeros between items");
+        var tidy = gapped.InsertGap(gapped.Pages[0], null, 0);
+        Check(AmiSetup.Parse(tidy.Slab, tidy.Language).FreeBytes == gapped.FreeBytes - 2, "AMI zeros between items become room");
+        Check(show(after, 0) == "Clock,Date,Speed,More" && after.Items.Count == 6 && free == setup.FreeBytes + 8 && after.Items[1].Pages.Count == 0 && after.Items[1].DependsOn == after.Items[0], "AMI lines hidden, their bytes are free");
+        refuse("removing an item others depend on", () => after.RemoveItems(new[] { after.Items[0] }));
+        var shown = AmiSetup.Parse(after.ShowItems(new[] { after.Items[1], after.Items[2] }, after.Pages[2], after.Pages[2].Lines[0]).Slab, language);
+        Check(show(shown, 2) == "More,Speed,Time", "AMI hidden items shown on another page");
+        read(after.RemoveItems(new[] { after.Items[1], after.Items[2] }));
+        Check(after.Items.Select(i => i.Name).SequenceEqual(new[] { "Clock", "Date", "Password", "More" }) && show(after, 0) == "Clock,Date,Speed,More" && after.FreeBytes > free + 20 && after.Pages[1].Lines.Any(l => l.Item != null && l.Item.Kind == AmiItemKind.Password), "AMI items removed");
+
+        read(after.InsertGap(after.Pages[0], after.Pages[0].Lines[0], 0));
+        read(after.InsertLabel(after.Pages[0], null, "New text"));
+        Check(show(after, 0) == "Clock,blank line,Date,Speed,More,New text", "AMI blank line and label line added");
+        int room = after.FreeBytes;
+        read(after.SetDepends(after.Items[0], after.Items[3], new[] { 5, 1 }));
+        Check(after.Items[0].DependsOn == after.Items[3] && after.Items[0].HiddenBy.SequenceEqual(new[] { 1, 5 }) && after.Items[0].Options.SequenceEqual(clock.Options) && after.FreeBytes == room - 4, "AMI dependency added");
+        refuse("an item that depends on itself", () => after.SetDepends(after.Items[0], after.Items[0], new[] { 0 }));
+        Check(read(after.SetDepends(after.Items[0], null, null)).Items[0].DependsOn == null && after.FreeBytes == room, "AMI dependency removed");
+        refuse("a dependency of an item set up by code", () => after.SetDepends(after.Items[3], after.Items[0], new[] { 0 }));
+        refuse("more lines than there is room for", () => { for (int i = 0; i < 100; i++) read(after.InsertGap(after.Pages[0], null, 0)); });
+        Check(after.FreeBytes < 2 && after.Items[0].Options.SequenceEqual(clock.Options), "AMI setup room used up");
+        TestAmiPages(setup, refuse);
+    }
+
+    static void TestAmiPages(AmiSetup setup, Action<string, Action> refuse)
+    {
+        AmiSetup after = null;
+        Func<AmiSetupEdit, AmiSetup> read = e => after = AmiSetup.Parse(e.Slab, e.Language);
+        Func<AmiSetup, AmiSetupPage, string> show = (s, page) => string.Join(",", page.Lines.Select(AmiSetup.LineName));
+        var lines = setup.Pages[0].Lines;
+        setup = read(setup.TakeOff(setup.Pages[0], new[] { lines[3], lines[4] }));
+        setup = read(setup.RemoveItems(new[] { setup.Items[2], setup.Items[3] })); // room for a page
+        lines = setup.Pages[0].Lines;
+        Check(setup.UnusedPages.Count == 0 && setup.Tabs.Count == 2 && setup.Pages.Count == 3, "AMI pages and menu bar");
+        read(setup.AddPage(setup.Pages[0], null, new[] { lines[1], lines[2] }, "Tune", "help"));
+        var added = after.Pages.Single(p => p.Title == "Tune");
+        Check(show(after, after.Pages[0]) == "separator,Tune,Speed,More" && after.Pages[0].Lines[1].Target == added && show(after, added).EndsWith("Clock,Speed") &&
+            after.Items.Count == setup.Items.Count && after.UnusedPages.Count == 0, "AMI submenu page added around lines");
+        read(after.RenamePage(added, "Fast"));
+        Check(after.Pages.Any(p => p.Title == "Fast") && after.Pages[0].Lines[1].Text == "Tune", "AMI page renamed, its submenu line is not");
+        read(after.RemovePage(after.Pages.Single(p => p.Title == "Fast")));
+        Check(show(after, after.Pages[0]) == "separator,Speed,More" && after.Pages.Count == 3 && after.Items[0].Pages.Count == 0 && after.Items.Count == setup.Items.Count &&
+            after.FreeBytes == setup.FreeBytes + 6, "AMI page removed, its items stay");
+        read(setup.AddTab("Xtra"));
+        Check(string.Join(",", after.Tabs.Select(p => p.Title)) == "Main,Xtra,Exit" && show(after, after.Pages[0]) == show(setup, setup.Pages[0]), "AMI page added to the menu bar");
+        read(after.RenamePage(after.Tabs[1], "Else"));
+        Check(after.Tabs[1].Title == "Else", "AMI menu bar page renamed");
+        read(after.RemovePage(after.Tabs[1]));
+        Check(after.Tabs.Count == 2 && after.FreeBytes == setup.FreeBytes, "AMI menu bar page removed");
+        refuse("a menu bar name longer than the bar", () => setup.AddTab(new string('x', setup.MaxTab + 1)));
+        refuse("a page without a title", () => setup.AddPage(setup.Pages[0], null, new AmiSetupLine[0], " ", ""));
+        Check(setup.RemovePageProblem(setup.Tabs.Last()) != null, "AMI exit page can't be removed");
+        refuse("removing the exit page", () => setup.RemovePage(setup.Tabs.Last()));
+    }
+
+    /// <summary>Runs the setup program of an AMI image: every page the menus open is drawn with its title, and an edit shows up.</summary>
+    static void TestAmiScreen(byte[] image)
+    {
+        var bios = AmiBios.Load(image);
+        var screen = AmiSetupScreen.Load(bios);
+        AmiSetupLine line;
+        Func<string> text = () => { var s = screen.Draw(); var b = new StringBuilder(); for (int y = 0; y < 25; y++) { for (int x = 0; x < 80; x++) b.Append(s.Ch[y, x]); b.Append('\n'); } return b.ToString(); };
+        int opened = 0;
+        foreach (var page in screen.Setup.Pages)
+        {
+            if (screen.Setup.UnusedPages.Contains(page) || !screen.Open(page, null)) continue;
+            Check(screen.Error == null && screen.CurrentPage(out line) == page && text().Contains(page.Title), "AMI setup screen " + page.Title);
+            opened++;
+        }
+        Check(opened > screen.Setup.Tabs.Count, "AMI setup screens opened");
+        for (var setup = AmiSetup.Load(bios); setup.UnusedPages.Count > 0; setup = AmiSetup.Load(bios))
+            AmiSetup.Replace(bios, setup.RemovePage(setup.UnusedPages[0])); // room for a page
+        string title = "Tuning".Substring(0, Math.Min(6, AmiSetup.Load(bios).MaxTab));
+        AmiSetup.Replace(bios, AmiSetup.Load(bios).AddTab(title));
+        screen = AmiSetupScreen.Load(bios);
+        Check(screen.Open(screen.Setup.Pages.Single(p => p.Title == title), null) && text().Contains(" " + title + " "), "AMI setup screen shows an added page");
+    }
+
+    /// <summary>Make room on a real AMI image: pages move into the added memory, survive a save, and the BIOS's setup draws them.</summary>
+    static void TestAmiRoom(byte[] image)
+    {
+        var bios = AmiBios.Load(image);
+        var setup = AmiSetup.Load(bios);
+        int add = setup.RoomToAdd, free = setup.FreeBytes, pages = setup.Pages.Count;
+        Check(!setup.RoomAdded && add > 1000, "AMI room to add: " + add);
+        AmiSetup.Replace(bios, setup.AddRoom());
+        setup = AmiSetup.Load(bios);
+        Check(setup.RoomAdded && setup.RoomToAdd == 0 && setup.FreeBytes == free + add && setup.Pages.Count == pages, "AMI room added");
+        bool twice = false;
+        try { setup.AddRoom(); } catch (InvalidOperationException) { twice = true; }
+        Check(twice, "AMI room is added once");
+
+        var parent = setup.Pages.First(p => p.Title == "ACPI Settings");
+        const int made = 8, labels = 12;
+        for (int i = 0; i < made; i++)
+        {
+            AmiSetup.Replace(bios, setup.AddPage(setup.Pages.First(p => p.Title == "ACPI Settings"), null, new AmiSetupLine[0], "Page " + i, "Help " + i));
+            setup = AmiSetup.Load(bios);
+            for (int k = 0; k < labels; k++)
+            {
+                AmiSetup.Replace(bios, setup.InsertLabel(setup.Pages.Single(p => p.Title == "Page " + i), null, "Line " + k));
+                setup = AmiSetup.Load(bios);
+            }
+        }
+        var saved = AmiBios.Load(bios.Build(null));
+        var screen = AmiSetupScreen.Load(saved);
+        setup = screen.Setup;
+        Check(saved.AreaChecksumOk && setup.Pages.Count == pages + made && setup.UnusedPages.Count == AmiSetup.Load(AmiBios.Load(image)).UnusedPages.Count, "AMI pages in the added room, saved");
+        bool drawn = true;
+        for (int i = 0; i < made && drawn; i++)
+        {
+            screen.Start();
+            drawn = screen.Open(setup.Pages.Single(p => p.Title == "Page " + i), null) && screen.Error == null;
+            var text = screen.Draw();
+            string all = string.Concat(Enumerable.Range(0, SetupText.Rows).SelectMany(r => Enumerable.Range(0, SetupText.Cols).Select(c => text.Ch[r, c])));
+            drawn &= all.Contains("Page " + i) && all.Contains("Line " + (labels - 1));
+        }
+        Check(drawn, "AMI pages in the added room drawn by the BIOS");
+        for (int i = 0; i < made; i++)
+        {
+            AmiSetup.Replace(saved, setup.RemovePage(setup.Pages.Single(p => p.Title == "Page " + i)));
+            setup = AmiSetup.Load(saved);
+        }
+        Check(setup.FreeBytes == free + add && setup.Pages.Count == pages, "AMI pages removed, the room is free again");
+    }
+
+    /// <summary>The CLK_CTL table of a real AMI image: the presets, a save, and the stock values back.</summary>
+    static void TestAmiClkCtl(byte[] image)
+    {
+        var bios = AmiBios.Load(image);
+        var slab = bios.Modules.First(m => m.PartId == 0x1B);
+        var info = ClkCtl.Detect(slab.GetData());
+        Check(info.Ami && info.Found && info.IsStock && info.Entries.Count == 5, "AMI CLK_CTL table: " + info);
+        var stock = info.Entries.Select(e => e.Values).ToList();
+        var bit15 = ClkCtl.PresetBit15(info, stock);
+        Check(bit15.Select(r => r[0]).SequenceEqual(new uint[] { 0xFFF0D22F, 0x60039223, 0x20039223, 0x6003D22F, 0x2003D22F }), "AMI CLK_CTL bit 15 preset");
+
+        var data = (byte[])slab.GetData().Clone();
+        Check(ClkCtl.Write(data, ClkCtl.PresetAmd(info, stock)).Count == 2, "AMI CLK_CTL AMD preset changes two values");
+        Check(data.Where((b, i) => b != slab.GetData()[i]).Count() <= 8, "AMI CLK_CTL changes only the values");
+        bios.ReplaceModule(slab, data, null);
+        var saved = AmiBios.Load(bios.Build(null));
+        var part = saved.Modules.First(m => m.PartId == 0x1B);
+        info = ClkCtl.Detect(part.GetData());
+        Check(saved.AreaChecksumOk && saved.BootChecksumOk && part.GetData().SequenceEqual(data) && info.ChangedValues == 2 && info.CanRestore &&
+            info.Entries[2].Values[0] == ClkCtl.AmdValue, "AMI CLK_CTL save and readback");
+        data = (byte[])part.GetData().Clone();
+        ClkCtl.Restore(data);
+        Check(data.SequenceEqual(AmiBios.Load(image).Modules.First(m => m.PartId == 0x1B).GetData()), "AMI CLK_CTL restore");
+    }
+
     static void TestAmi()
     {
         var b = new byte[0x20000];
@@ -2459,7 +2803,9 @@ static class ImageRegression
         foreach (var bad in new[] { tiny, tiny.Concat(Bpl.EndMarker).ToArray(), good.Take(128).ToArray() })
         {
             string message;
-            Check(!ami.CheckBpl(bad, out message), "invalid AMI entry or missing marker");
+            var odd = new byte[] { 1, 0xFF, 0xAA, 0xAA, 0xBA, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0 };
+        Check(Bpl.FindEndMarker(odd, 0, odd.Length) == 10, "NVMM 4.08 end marker with one zero");
+        Check(!ami.CheckBpl(bad, out message), "invalid AMI entry or missing marker");
             bool rejected = false;
             try { ami.ReplaceBpl(bad); } catch (InvalidOperationException) { rejected = true; }
             Check(rejected && !ami.IsModified && ami.Build(null).SequenceEqual(b), "AMI rejection preserves image");

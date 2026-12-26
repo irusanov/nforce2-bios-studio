@@ -26,7 +26,7 @@ MMTool, AMIBCP and a hex editor:
   in the Setup editor), or, experimental, as an extra module for an nForce2 device without a ROM (USB, SMBus, IDE) so
   the LAN boot ROM stays; whether the BIOS runs a ROM for such a device is up to its POST code, so test it.
 - **Modules**: extract, replace or remove modules, add to available Award slots, and export everything at once. Supported Award logos convert to editable Windows BMPs with a separate raw extraction option.
-- **CMOS bit map** (Award): read the BIOS setup items and show which CMOS bits they use and which are free,
+- **CMOS bit map**: read the BIOS setup items and show which CMOS bits they use and which are free,
   e.g. to pick bits for an option ROM's own setup values.
 - **Setup editor** (Award): every setup page and item in one tree. Edit labels, help, options, defaults and status, move,
   hide and link items. On nForce2 Award 6.00PG BIOSes also add pages and settings of your own: label, help text, options,
@@ -34,7 +34,7 @@ MMTool, AMIBCP and a hex editor:
   sets and put on another BIOS in one step. A preview window draws the setup screens as the BIOS does.
 - **Setup extension**: one menu entry that opens settings pages drawn by the tool's own code, classic or tabbed, for more
   settings than the BIOS's own setup tables have room for.
-- **BIOS patches** (Award): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, Plop USB
+- **BIOS patches** (Award; room and CLK_CTL also on AMI): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, Plop USB
   boot, chipset/DDR/CPU voltage ranges and the POST memory frequency display.
 - **Option ROM emulator**: run a legacy option ROM (the one in the BIOS, the one you are about to insert, or a file)
   on a model of an nForce2 PC and see what it does to the chipset registers, CMOS and screen.
@@ -97,11 +97,12 @@ first (*Apply and save*) or leave them out (*Save without them*). Closing with u
 | | BPL memory init | [Replace, convert or export the BPL](#bpl-memory-init) |
 | Firmware structure | Option ROMs | [Legacy (ISA) and PCI option ROMs](#option-roms) |
 | | Modules | [Extract, add, replace and remove modules](#modules) |
-| CMOS & Setup | CMOS bit map | [Used and free CMOS bits, and the list of setup items](#cmos-bit-map-award) |
+| CMOS & Setup | CMOS bit map | [Used and free CMOS bits, and the list of setup items](#cmos-bit-map) |
 | | Setup editor | [Setup pages, items, settings and the Setup extension](#setup-editor) |
 | | BIOS patches | [One card per patch](#bios-patches) |
 
-*CMOS bit map*, *Setup editor* and *BIOS patches* need an Award BIOS.
+*BIOS patches* needs an Award BIOS, except the cards *Make room* and *CPU clock control*. *CMOS bit map* and most of the
+*Setup editor* also work on AMI images ([AMI setup](#ami-setup)).
 
 ### BIOS info (Award)
 
@@ -285,7 +286,76 @@ Layout of the 512 KB ASRock K7NF2-RAID 1.30 image:
 - **BPL:** only BPLs taken from AMI images (they start with the far jump) fit the AMI boot block. Their
   entry is relocated to the new position. Award-native NVDAMC 3.xx BPLs are refused.
   Export writes the AMI BPL as a 19 KB .bpl relocated to F000:0000, the format of the `nvmm*.bpl` files.
+- **Setup texts and screens:** the Multilanguage (21h), ADM (18h) and ADM Font (19h) parts can be replaced but not removed.
 - **Not supported:** images larger than 1 MB, and AMI images without the `AMIBOOT ROM` boot block.
+
+### AMI setup
+
+The *Setup editor* shows the pages, items, help texts, options, defaults and CMOS bits of an AMI image, and the *CMOS bit map* which
+bits they use (00h-FFh, both banks). The format was worked out on the K7NF2-RAID 1.20 BIOS (155 items on 27 pages) and checked on
+1.30 and on eleven images digitalbath modded by hand, line by line against the report of AMIBCP 3.37 for three of them. An image that does
+not match it is refused with the reason instead of being shown half read.
+
+What can be changed, with the same buttons and keys as on Award images:
+- **Texts:** label, help and options of an item, labels of submenus, commands and text lines. An empty option line hides that value.
+  An item shown on two pages changes on both. Lengths are limited to the longest text of that kind the image already has, because
+  setup does not wrap text.
+- **Defaults:** the optimal ones (setup's *Load Optimal Defaults*) and the fail-safe ones (POST loads them when the CMOS battery or
+  checksum is bad).
+- **Lines:** move up or down, move to another page, add blank lines, separators and label lines.
+- **Hide / Show again** (Del): switches lines off in their place, also submenus and commands. It is the *Show* column of AMIBCP. Setup
+  ignores the switch for pages of the menu bar; remove those instead.
+- **Take off the page** (Ctrl+Del): removes the line, which makes room. The item stays under *Not on a page*, and *Add item...* brings it
+  back. Submenus and commands can't be taken off.
+- **Access level:** Supervisor, User, Extended User or Reserved, as AMIBCP names them.
+- **Depends on:** setup hides the item while another item has one of the ticked values. It can't be set for items that BIOS code sets
+  up, because that code decides it.
+- **Remove:** takes an item that is on no page out for good, which makes room.
+- **Pages:** the *Page* button adds a submenu page or a page in the menu bar, renames a page and removes one. *Move to new page...* puts
+  the selected lines on a page of their own. The items only a removed page showed go to *Not on a page*.
+
+*Show in setup screen* (Ctrl+Enter) opens the page as the board draws it: the setup program of the image runs in the tool, with your
+changes in it. Its own keys work, a click selects a line, F2 goes to that line in the editor and F11 shows the screen alone. It runs on
+a CMOS of its own with the optimal or the fail-safe defaults, so nothing you set there changes the image. There is no board behind it:
+temperatures, voltages, memory, processor and drives are not real, and the pages that list boot drives stay hidden.
+
+Not possible yet: new settings.
+
+The room is small. The setup lines sit between other data, so new ones must fit in the bytes left there (13 on the K7NF2-RAID 1.20).
+An item line takes 3 bytes, a label line 4, a blank line 2, a dependency 2 and one for each value,
+a page 9 to 11 and its menu entry 8 to 10. Lines taken off, removed items (9 bytes and up) and removed pages give theirs back. The 1.20
+BIOS has two pages nothing opens, *System Clock Settings* and *RAID Disk Configuration*; without them the room is 77 bytes.
+
+*Make room* on the *BIOS patches* page adds 1,207 bytes (experimental). `SETSVR_CSEG` can't grow, because `SMBIOS_CSEG` follows it in
+memory at 2F180h. That one ends at 2FB43h, and no section uses the memory from there to 30000h, which the 16-bit pointers of setup
+still reach. The tool makes `SMBIOS_CSEG` longer by that gap, so POST copies the added bytes along with it. They start with `$NFS` and
+their length. Pages that don't fit in the old place go there; items and the menu bar stay. Checked by running the BIOS's own loader and
+setup, not on a board: BIOS code that uses the gap without declaring it would show only there.
+
+*Enable upper CMOS* is not needed on AMI. The BIOS saves both banks, and its checksum and defaults reach up to A6h.
+
+How it is stored:
+- **Where:** the SLAB part (1Bh) holds the BIOS segments. Setup is in its `SETSVR_CSEG`: `$MPT`, then words pointing at the item
+  list and the menu bar, which the pages follow. Texts are numbered strings of the Multilanguage part (21h).
+- **Item:** type (1 list, 2 date, 3 time, 4 password, 6 number), name, CMOS word (low 12 bits = index * 8 + bit, top 4 = number of
+  bits, 0 = 16), flags, help, the item it depends on with the values that hide it, and the options of a list or the range of a number.
+- **Moving lines:** the block of items and pages is laid out again and the pointers in it follow. No BIOS code points into it on this
+  image. Freed bytes are filled with F4h, which is how the tool finds them again.
+- **Changed texts:** the new strings are added at the end of part 21h and only the edited line points to them, so other items that
+  shared the old text keep it. A hidden value is string FFFFh, which setup skips.
+- **Part 21h:** `GNALSU`, a dword at 14h that marks the end of the texts POST copies for use after boot, then at 18h the table of word
+  offsets (counted from 18h) and the strings. Added strings make the table longer, so all offsets and that dword move with it.
+- **Defaults:** `$SDS` in `RUN_CSEG` (fail-safe) and `$SDSPOST` in `POST_CSEG` (optimal), a byte for each CMOS index from 10h. They
+  count up to A6h on this BIOS.
+- **Checksums:** 10h-2Dh in 2Eh/2Fh and 37h-A6h in 3Eh/3Fh. Bytes on the list behind `$SDS` are left out; BIOS code uses them, so the
+  map shows them as reserved. The passwords are 6 bytes each at 37h and 58h.
+- **List, set by BIOS code:** the options are chosen while setup runs, so the image has no list of them (TRAS, boot devices). Their
+  defaults are shown as numbers.
+- **Flags** of items, submenus and commands: bits 0-1 access level, 08h hidden, 10h depends on, 20h/40h BIOS code, 80h help; 04h on a
+  submenu or command = a key does the same. Text lines and gaps have a byte with the same 08h.
+- **Images edited by hand** can have zeros or items between the pages. They are read too, and the first change of the layout tidies them up.
+- **AMIBCP and dates:** AMIBCP 3.37 reads the flags of date and time items at the wrong place. Don't change *Show* or *Access* of those
+  there: it damages their CMOS address.
 
 ## Option ROM emulator
 
@@ -640,6 +710,21 @@ clear (Barton: 2007_1263h). *Edit CLK_CTL table...* shows the table with hex fie
 known stock table back. Values are changed in place (12 bytes for the bit 15 preset). Experimental and untested on hardware:
 whether this lets nForce2 change the multiplier on the fly is what the test is for.
 
+**AMI** (ASRock K7NF2-RAID) has the same patch. Its table is in `RUN_CSEG` of the SLAB part (3279h, the code at 2B58h) and has one
+value for each group of CPUs:
+
+| CPUID | CPUs | Stock |
+|---|---|---|
+| below 660h | Thunderbird, Spitfire | FFF0_D22Fh |
+| 660h to 680h | Palomino, Thoroughbred A, Morgan | 6003_1223h |
+| 681h and up | Thoroughbred B, Barton (also mobile), Sempron, Applebred | 2003_1223h |
+| below 681h, MP | CPUs that report multiprocessor support | 6003_D22Fh |
+| 681h and up, MP | the same | 2003_D22Fh |
+
+The BIOS also has values for CPUs with power management (Barton 2007_1263h, as in the Award table), but a byte at 733Eh switches
+them off and nothing sets it, so mobile CPUs get the values above. The table and code are the same in all 14 images checked (1.20,
+1.30 and digitalbath's mods). The presets set bit 15 (Barton 2003_9223h) or AMD's 6007_9263h for 660h and up without the MP rows.
+
 ### CPU multiplier change from Windows
 
 *BIOS patches* page, card *CPU multiplier change*. *Add multiplier patch* appends a handler to the BIOS's SMM
@@ -874,7 +959,7 @@ menu all read back correctly. **Not tested on a board:** before flashing, boot t
 writer into that area can't be ruled out statically. The submenu page title, the Item Help text on the new page and
 the growth of `_EN_CODE.BIN` are also unverified on hardware.
 
-## CMOS bit map (Award)
+## CMOS bit map
 
 The *CMOS bit map* page reads the setup item records from the system BIOS and shows, for CMOS 00h-7Fh (00h-EFh when the BIOS
 loads the upper bank, see Upper CMOS bank), which bits are taken: **S** native Award item, **E** extension setting, **M** shared by

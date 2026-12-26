@@ -539,7 +539,7 @@
                             <Border DockPanel.Dock="Top" Style="{StaticResource CommandBar}">
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" x:Name="CmosExportButton" Style="{StaticResource GhostButton}" Content="Export map..." Click="CmosExportButton_Click" IsEnabled="False" />
-                                    <WrapPanel>
+                                    <WrapPanel x:Name="SetupItemBar">
                                         <Button x:Name="SetupEditButton" Content="Edit label / help..." Click="SetupEditButton_Click" IsEnabled="False"
                                                 ToolTip="Change the label, help and option texts of the selected setup item (any page, stock items too)" />
                                         <Button x:Name="SetupMoveButton" Content="Move / hide..." Click="SetupMoveButton_Click" IsEnabled="False"
@@ -564,16 +564,18 @@
                                 <Border Background="{DynamicResource BitFreeBgBrush}" BorderBrush="{DynamicResource BitFreeBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitFreeBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
                                 <TextBlock Text="free" VerticalAlignment="Center" Margin="0,0,12,6" />
                                 <Border Background="{DynamicResource BitNativeBgBrush}" BorderBrush="{DynamicResource BitNativeBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="S" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitNativeTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
-                                <TextBlock Text="native Award item" VerticalAlignment="Center" Margin="0,0,12,6" />
-                                <Border Background="{DynamicResource BitExtBgBrush}" BorderBrush="{DynamicResource BitExtBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="E" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitExtTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
-                                <TextBlock Text="extension setting" VerticalAlignment="Center" Margin="0,0,12,6" />
+                                <TextBlock Text="native setup item" VerticalAlignment="Center" Margin="0,0,12,6" />
+                                <StackPanel x:Name="CmosExtensionKey" Orientation="Horizontal">
+                                    <Border Background="{DynamicResource BitExtBgBrush}" BorderBrush="{DynamicResource BitExtBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="E" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitExtTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <TextBlock Text="extension setting" VerticalAlignment="Center" Margin="0,0,12,6" />
+                                </StackPanel>
                                 <Border Background="{DynamicResource BitSharedBgBrush}" BorderBrush="{DynamicResource BitSharedBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="M" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitSharedTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
                                 <TextBlock Text="shared by items" VerticalAlignment="Center" Margin="0,0,12,6" />
                                 <Border Background="{DynamicResource BitReservedBgBrush}" BorderBrush="{DynamicResource BitReservedBorderBrush}" CornerRadius="3" BorderThickness="1" Width="16" Height="16" Margin="0,0,5,6"><TextBlock Text="R" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource BitReservedTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
                                 <TextBlock Text="reserved" VerticalAlignment="Center" Margin="0,0,10,6" />
                             </WrapPanel>
                             <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}"
-                                       Text="CMOS bits used by native Award items and applied extension settings. Edit EXT rows in the Setup editor. Free means no setup item and no known BIOS location uses the bit; bits that BIOS code uses on its own are not detected, so check a bit before using it in an option ROM." />
+                                       Text="CMOS bits used by native setup items and applied extension settings. Edit EXT rows in the Setup editor. Free means no setup item and no known BIOS location uses the bit; bits that BIOS code uses on its own are not detected, so check a bit before using it in an option ROM." />
                             <TextBlock DockPanel.Dock="Top" x:Name="CmosSummaryText" Style="{StaticResource Value}" Margin="0,0,0,6" Text="-" />
                             <Grid>
                                 <Grid.RowDefinitions>
@@ -609,11 +611,11 @@
                                         </ContextMenu>
                                     </DataGrid.ContextMenu>
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="F000" Binding="{Binding OffsetText}" Width="62" FontFamily="{StaticResource MonoFont}" />
+                                        <DataGridTextColumn x:Name="SetupOffsetColumn" ElementStyle="{StaticResource MonoCell}" Header="F000" Binding="{Binding OffsetText}" Width="62" FontFamily="{StaticResource MonoFont}" />
                                         <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" />
                                         <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="CMOS / mask" Binding="{Binding CmosText}" Width="122" FontFamily="{StaticResource MonoFont}" />
                                         <DataGridTextColumn ElementStyle="{StaticResource MonoCell}" Header="Min-max" Binding="{Binding RangeText}" Width="92" />
-                                        <DataGridTextColumn Header="Page" Binding="{Binding PageText}" Width="82" />
+                                        <DataGridTextColumn x:Name="SetupPageColumn" Header="Page" Binding="{Binding PageText}" Width="82" />
                                         <DataGridTextColumn Header="First option" Binding="{Binding FirstOption}" Width="152" />
                                     </DataGrid.Columns>
                                 </DataGrid>
@@ -641,7 +643,7 @@
                                     <local:CardGrid MaxColumns="2" MinCardWidth="330">
                                         <local:PatchCard x:Name="RoomCard" Header="Make room" StateMaxHeight="Infinity"
                                             Summary="Frees space in the setup menus for new settings, label lines and pages."
-                                            Details="Moves the main menu's item range to free F000 space, leaving room for new records (settings, label lines, pages, current values). Adds no page.">
+                                            Details="Moves the main menu's item range to free F000 space, leaving room for new records (settings, label lines, pages, current values). Adds no page.&#10;&#10;AMI: the setup pages have only a few bytes left. Make room adds about 1,200 bytes behind the next section in memory, enough for around 100 lines or some new pages.">
                                             <StackPanel Margin="0,0,0,-6">
                                                 <WrapPanel>
                                                     <Button x:Name="TweaksRoomButton" Content="Make room..." Click="TweaksRoomButton_Click" IsEnabled="False" Style="{StaticResource PrimaryButton}" />
@@ -650,7 +652,7 @@
                                         </local:PatchCard>
                                         <local:PatchCard x:Name="UpperCmosCard" Header="Upper CMOS" StateMaxHeight="Infinity"
                                             Summary="Adds storage for more settings than the free CMOS bits can hold."
-                                            Details="Opens the upper CMOS bank (90h and up, ports 72h/73h) for settings: setup loads, saves and checksums it. More room than the free bits of 40h-79h.&#10;&#10;After flashing, enter setup and save once so the new checksum is written.">
+                                            Details="Opens the upper CMOS bank (90h and up, ports 72h/73h) for settings: setup loads, saves and checksums it. More room than the free bits of 40h-79h.&#10;&#10;After flashing, enter setup and save once so the new checksum is written.&#10;&#10;AMI BIOSes already do all this themselves.">
                                             <StackPanel Margin="0,0,0,-6">
                                                 <WrapPanel>
                                                     <Button x:Name="TweaksUpperButton" Content="Enable upper CMOS..." Click="TweaksUpperButton_Click" IsEnabled="False" Style="{StaticResource PrimaryButton}" />
@@ -722,7 +724,7 @@
                                 </local:PatchCard>
                                 <local:PatchCard x:Name="ClkCtlCard" Header="CPU clock control"
                                     Summary="Edits the CLK_CTL values POST sets for each CPU. Experimental."
-                                    Details="The per-CPU values the BIOS writes to MSR C001001Bh at POST. AMD asks for 6007_9263h before an on-the-fly multiplier change; stock PowerNow values have bit 15 clear (mobile Barton 2007_1263h). Edit the table, with presets for bit 15 and the AMD value. Experimental, in place in the system BIOS.">
+                                    Details="The per-CPU values the BIOS writes to MSR C001001Bh at POST. AMD asks for 6007_9263h before an on-the-fly multiplier change; stock PowerNow values have bit 15 clear (mobile Barton 2007_1263h). Edit the table, with presets for bit 15 and the AMD value. Works on Award and AMI images; the AMI table has one value for each group of CPUs. Experimental, in place in the system BIOS.">
                                     <StackPanel Margin="0,0,0,-6">
                                         <WrapPanel>
                                             <Button x:Name="ClkCtlButton" Content="Edit CLK__CTL table..." Click="ClkCtlButton_Click" IsEnabled="False" />

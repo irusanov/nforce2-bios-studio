@@ -26,7 +26,9 @@ namespace NF2BiosTool
         private PendingRom pendingIsa;
         private PendingRom pendingPci;
 
+        /// <summary>The setup of the loaded Award image; null for AMI. cmosMap is the same object, or the AMI setup.</summary>
         private AwardSetup setup;
+        private CmosMap cmosMap;
 
         private NftRom tableRom;
         private int tweaksOffset = -1;   // record being edited, -1 = new setting
@@ -1801,10 +1803,16 @@ namespace NF2BiosTool
             SetupScreenButton.IsEnabled = false;
             TweaksScreenButton.IsEnabled = false;
 
-            var award = bios as AwardBios;
-            if (award == null)
+            cmosMap = null;
+            var ami = bios as AmiBios;
+            bool known = ami != null || bios is AwardBios;
+            // the button bar and the legend entries that only Award images can use
+            SetupItemBar.Visibility = CmosExtensionKey.Visibility = ami == null ? Visibility.Visible : Visibility.Collapsed;
+            SetupOffsetColumn.Header = ami == null ? "F000" : "Offset";
+            SetupPageColumn.Width = ami == null ? 82 : 170; // page numbers, or page titles
+            if (!known)
             {
-                CmosSummaryText.Text = "Only Award 6.00PG images: AMIBIOS 8 setup data is not parsed.";
+                CmosSummaryText.Text = "Load a BIOS to see its CMOS map.";
                 CmosGrid.ItemsSource = null;
                 SetupItemGrid.ItemsSource = null;
                 return;
@@ -1812,6 +1820,14 @@ namespace NF2BiosTool
 
             try
             {
+                if (ami != null)
+                {
+                    cmosMap = AmiSetup.Load(ami);
+                    ShowCmosMap();
+                    return;
+                }
+
+                var award = (AwardBios)bios;
                 var system = award.SystemModule;
                 if (system == null) throw new InvalidOperationException("No system BIOS module (5000h).");
 
@@ -1828,51 +1844,61 @@ namespace NF2BiosTool
             }
             catch (Exception ex)
             {
+                cmosMap = null;
                 CmosSummaryText.Text = "Setup items not found: " + ex.Message;
                 CmosGrid.ItemsSource = null;
                 SetupItemGrid.ItemsSource = null;
                 return;
             }
 
-            for (int i = 0; i < setup.MapSize; i++)
+            cmosMap = setup;
+            ShowCmosMap();
+            SetupScreenButton.IsEnabled = setup.HasStrings;
+            TweaksScreenButton.IsEnabled = setup.HasStrings;
+        }
+
+        /// <summary>Fills the map rows, summary and item list from cmosMap.</summary>
+        private void ShowCmosMap()
+        {
+            for (int i = 0; i < cmosMap.MapSize; i++)
             {
                 var bits = new CmosBitCell[8];
-                for (int k = 0; k < 8; k++) bits[k] = CmosBitCell.From(i, 7 - k, setup.Bits[i, 7 - k]);
-                byte free = setup.MaskOf(i, CmosBitState.Free);
+                for (int k = 0; k < 8; k++) bits[k] = CmosBitCell.From(i, 7 - k, cmosMap.Bits[i, 7 - k]);
+                byte free = cmosMap.MaskOf(i, CmosBitState.Free);
                 cmosRows.Add(new CmosRow
                 {
                     Index = i,
                     Bits = bits,
-                    UsedText = setup.UsedMask(i).ToString("X2"),
+                    UsedText = cmosMap.UsedMask(i).ToString("X2"),
                     FreeText = free.ToString("X2"),
                     HasFree = free != 0,
-                    Description = setup.Describe(i),
+                    Description = cmosMap.Describe(i),
                 });
             }
 
-            int freeBits = setup.CountBits(CmosBitState.Free);
-            int freeBytes = cmosRows.Count(r => setup.MaskOf(r.Index, CmosBitState.Free) == 0xFF);
-            int cmosItems = setup.MapItems.Count(it => it.UsesCmos);
-            int shared = setup.CountBits(CmosBitState.Shared);
+            int freeBits = cmosMap.CountBits(CmosBitState.Free);
+            int freeBytes = cmosRows.Count(r => cmosMap.MaskOf(r.Index, CmosBitState.Free) == 0xFF);
+            int cmosItems = cmosMap.MapItems.Count(it => it.UsesCmos);
+            int shared = cmosMap.CountBits(CmosBitState.Shared);
+            var ami = cmosMap as AmiSetup;
+            string source = ami != null ? string.Format("{0} pages", ami.Pages.Count)
+                : string.Format("range table at F000:{0:X4}{1}", setup.RangeTableOffset, setup.HasStrings ? "" : ", no language module (names are string ids)");
             CmosSummaryText.Text = string.Format(
-                "{0} setup items ({1} stored in CMOS), range table at F000:{2:X4}{3}. Free: {4} bits, {5} whole bytes. Setup items use {6} bits{7}.",
-                setup.Items.Count + setup.ExtensionItems.Count, cmosItems, setup.RangeTableOffset, setup.HasStrings ? "" : ", no language module (names are string ids)",
-                freeBits, freeBytes, setup.CountBits(CmosBitState.Setup) + shared,
+                "{0} setup items ({1} stored in CMOS), {2}. Free: {3} bits, {4} whole bytes. Setup items use {5} bits{6}.",
+                cmosMap.MapItems.Count(), cmosItems, source, freeBits, freeBytes, cmosMap.CountBits(CmosBitState.Setup) + shared,
                 shared > 0 ? string.Format(", {0} of them shared by more than one item", shared) : "");
 
-            if (setup.ExtensionItems.Count > 0)
+            if (ami == null && setup.ExtensionItems.Count > 0)
                 CmosSummaryText.Text += " Includes " + setup.ExtensionItems.Count + " extension settings.";
-            if (setup.MapSize > 0x80)
+            if (cmosMap.MapSize > AwardSetup.CmosSize)
                 CmosSummaryText.Text += " Upper-bank free bits are candidates. Firmware may use them outside Setup.";
             CmosExportButton.IsEnabled = true;
-            SetupScreenButton.IsEnabled = setup.HasStrings;
-            TweaksScreenButton.IsEnabled = setup.HasStrings;
             ApplyCmosFilter();
         }
 
         private void ApplyCmosFilter()
         {
-            if (setup == null) return;
+            if (cmosMap == null) return;
             bool freeOnly = CmosFreeOnly.IsChecked == true;
             CmosGrid.ItemsSource = freeOnly ? cmosRows.Where(r => r.HasFree).ToList() : cmosRows;
             RefreshSetupItems();
@@ -1880,7 +1906,7 @@ namespace NF2BiosTool
 
         private void RefreshSetupItems()
         {
-            if (setup == null)
+            if (cmosMap == null)
             {
                 SetupItemGrid.ItemsSource = null;
                 return;
@@ -1889,9 +1915,9 @@ namespace NF2BiosTool
             var row = CmosGrid.SelectedItem as CmosRow;
             IEnumerable<SetupItem> items;
             if (CmosAllItems.IsChecked == true || row == null)
-                items = CmosAllItems.IsChecked == true ? setup.MapItems : setup.MapItems.Where(it => it.UsesCmos);
+                items = CmosAllItems.IsChecked == true ? cmosMap.MapItems : cmosMap.MapItems.Where(it => it.UsesCmos);
             else
-                items = setup.ItemsAt(row.Index);
+                items = cmosMap.ItemsAt(row.Index);
 
             SetupItemGrid.ItemsSource = items.Select(it => new SetupItemRow { Item = it }).ToList();
         }
@@ -1908,14 +1934,14 @@ namespace NF2BiosTool
 
         private void CmosExportButton_Click(object sender, RoutedEventArgs e)
         {
-            if (setup == null) return;
+            if (cmosMap == null) return;
             string path = ChooseSaveFile("Export CMOS map", "Text files (*.txt)|*.txt|All files (*.*)|*.*",
                 Path.GetFileNameWithoutExtension(biosPath) + "_cmos_map.txt");
             if (path == null) return;
 
             try
             {
-                File.WriteAllText(path, setup.ExportText());
+                File.WriteAllText(path, cmosMap.ExportText());
                 Log("CMOS map exported to " + path);
             }
             catch (Exception ex)
@@ -2883,7 +2909,6 @@ namespace NF2BiosTool
                 AddTab = AddSetupTab,
                 MakeRoom = () => { RefreshTweaks(); TweaksRoomButton_Click(null, null); return true; },
             }));
-            SetupEditorHost.Content = setupEditor;
         }
 
         /// <summary>
@@ -3187,10 +3212,74 @@ namespace NF2BiosTool
             }
         }
 
+        private AmiSetupView amiSetupView;
+
+        /// <summary>Runs the setup program of the AMI image on a page, then selects the line it was left on in the editor when asked.</summary>
+        private void OpenAmiScreen(AmiSetupPage page, AmiSetupLine line)
+        {
+            var amiSetup = cmosMap as AmiSetup;
+            if (amiSetup == null) return;
+            try
+            {
+                Mouse.OverrideCursor = Cursors.Wait;
+                AmiSetupScreen screen;
+                // the window has its own copy of the setup data, so pages and lines go by their number
+                int pageIndex = amiSetup.Pages.IndexOf(page), lineIndex = line == null ? -1 : page.Lines.IndexOf(line);
+                try
+                {
+                    screen = AmiSetupScreen.Load((AmiBios)bios);
+                    var start = screen.Setup.Pages[pageIndex];
+                    screen.Open(start, lineIndex < 0 ? null : start.Lines[lineIndex]);
+                }
+                finally { Mouse.OverrideCursor = null; }
+                var window = new AmiSetupScreenWindow(screen, Path.GetFileName(biosPath ?? "BIOS")) { Owner = this };
+                window.ShowDialog();
+                if (window.EditPage < 0) return;
+                var edit = amiSetup.Pages[window.EditPage];
+                amiSetupView.Reveal(edit, window.EditLine < 0 ? null : edit.Lines[window.EditLine]);
+            }
+            catch (Exception ex) { ShowError("Show AMI setup screen", ex); }
+        }
+
+        /// <summary>Makes a change in the AMI setup and puts the changed parts into the image.</summary>
+        private bool ApplyAmiEdit(string what, Func<AmiSetup, AmiSetupEdit> change)
+        {
+            var ami = bios as AmiBios;
+            var amiSetup = cmosMap as AmiSetup;
+            if (ami == null || amiSetup == null) return false;
+            try
+            {
+                var edit = change(amiSetup);
+                if (edit.Changes.Count == 0) return false;
+                AmiSetup.Replace(ami, edit);
+                foreach (var line in edit.Changes) Log("Setup, " + what + ": " + line);
+                RefreshAll();
+                return true;
+            }
+            catch (InvalidOperationException ex)
+            {
+                Dialogs.Show(this, ex.Message, "Setup editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                ShowError("Edit AMI setup", ex);
+                return false;
+            }
+        }
+
         private void RefreshSetupEditor()
         {
+            if (bios is AmiBios)
+            {
+                if (amiSetupView == null) amiSetupView = new AmiSetupView(ApplyAmiEdit, OpenAmiScreen);
+                amiSetupView.Show(cmosMap as AmiSetup, CmosSummaryText.Text); // the summary says why it could not be read
+                SetupEditorHost.Content = amiSetupView;
+                return;
+            }
             if (setupEditor == null) CreateSetupEditor();
             setupEditor.Reload();
+            SetupEditorHost.Content = setupEditor;
         }
 
         #endregion
@@ -3310,6 +3399,30 @@ namespace NF2BiosTool
             catch (Exception ex) { ShowError("POST frequency", ex); }
         }
 
+        /// <summary>The two "Start here" cards for an AMI image: setup reads both CMOS banks itself, and its pages can get more room.</summary>
+        private void RefreshAmiRoom()
+        {
+            var ami = cmosMap as AmiSetup;
+            if (!(bios is AmiBios) || ami == null)
+            {
+                RoomCard.State = bios is AmiBios ? "The setup of this AMI image could not be read." : "Award 6.00PG (nForce2) and AMI images only.";
+                RoomCard.Status = PatchStatus.Unavailable;
+                return;
+            }
+            int add = ami.RoomToAdd;
+            RoomCard.State = ami.RoomAdded ? string.Format("Added. {0:N0} bytes are free for setup pages.", ami.FreeBytes)
+                : add > 0 ? string.Format("{0:N0} bytes are free for setup pages. Make room adds {1:N0} (experimental).", ami.FreeBytes, add)
+                : string.Format("{0:N0} bytes are free for setup pages. This BIOS has no free memory in their reach.", ami.FreeBytes);
+            RoomCard.Status = StatusOf(add > 0 || ami.RoomAdded, ami.RoomAdded);
+            TweaksRoomButton.IsEnabled = add > 0;
+            if (ami.LastDefault >= 0x80)
+            {
+                UpperCmosCard.State = string.Format("Not needed. This BIOS already saves the upper CMOS, with checksum and defaults up to {0:X2}h. Setup leaves {1} bits of 80h-{0:X2}h unused.",
+                    ami.LastDefault, Enumerable.Range(0x80, ami.LastDefault - 0x7F).Sum(i => Enumerable.Range(0, 8).Count(b => ami.Bits[i, b].State == CmosBitState.Free)));
+                UpperCmosCard.Status = PatchStatus.None;
+            }
+        }
+
         private void RefreshTweaks()
         {
             TweaksPrepareButton.IsEnabled = false;
@@ -3344,7 +3457,7 @@ namespace NF2BiosTool
             if (award == null || award.SystemModule == null)
             {
                 FillTweaksPrepare(null);
-                RoomCard.State = "Award 6.00PG (nForce2) images only.";
+                RefreshAmiRoom();
                 return;
             }
 
@@ -3467,12 +3580,12 @@ namespace NF2BiosTool
             VoltChipsetRestoreButton.IsEnabled = false;
             VoltDdrButton.IsEnabled = false;
             VoltDdrRestoreButton.IsEnabled = false;
-            VoltChipsetCard.State = VoltDdrCard.State = VoltAsusVcoreCard.State = CpuNameCard.State = ClkCtlCard.State = "Award BIOS images only.";
-            VoltChipsetCard.Status = VoltDdrCard.Status = VoltAsusVcoreCard.Status = CpuNameCard.Status = ClkCtlCard.Status = PatchStatus.Unavailable;
+            VoltChipsetCard.State = VoltDdrCard.State = VoltAsusVcoreCard.State = CpuNameCard.State = "Award BIOS images only.";
+            VoltChipsetCard.Status = VoltDdrCard.Status = VoltAsusVcoreCard.Status = CpuNameCard.Status = PatchStatus.Unavailable;
             VoltAsusVcoreButton.IsEnabled = false;
             VoltAsusVcoreRestoreButton.IsEnabled = false;
             CpuNameBox.IsEnabled = CpuNameButton.IsEnabled = false;
-            ClkCtlButton.IsEnabled = ClkCtlRestoreButton.IsEnabled = false;
+            RefreshClkCtl();
             RefreshMultiplier(award);
             RefreshPlop(award);
             if (award == null || award.SystemModule == null) return;
@@ -3498,7 +3611,6 @@ namespace NF2BiosTool
             VoltAsusVcoreButton.IsEnabled = vcore.State == VoltageExtensions.State.Stock;
             VoltAsusVcoreRestoreButton.IsEnabled = vcore.State == VoltageExtensions.State.Extended;
             RefreshCpuName();
-            RefreshClkCtl(award);
         }
 
         private static AwardModule SmmModule(AwardBios award)
@@ -3862,10 +3974,19 @@ namespace NF2BiosTool
             return true;
         }
 
-        private void RefreshClkCtl(AwardBios award)
+        /// <summary>The part that holds the CLK_CTL table: the system BIOS (Award) or SLAB (AMI).</summary>
+        private BiosModule ClkCtlModule()
+        {
+            var award = bios as AwardBios;
+            if (award != null) return award.SystemModule;
+            var ami = bios as AmiBios;
+            return ami == null ? null : ami.Modules.FirstOrDefault(m => m.PartId == 0x1B);
+        }
+
+        private void RefreshClkCtl()
         {
             ClkCtl.Info info;
-            try { info = ClkCtl.Detect(award.SystemModule.GetData()); }
+            try { info = ClkCtl.Detect(SafeData(ClkCtlModule())); }
             catch (Exception) { info = new ClkCtl.Info(); }
             ClkCtlCard.State = info.ToString();
             ClkCtlCard.Status = StatusOf(info.Found, info.Found && info.CanRestore && !info.IsStock);
@@ -3875,18 +3996,18 @@ namespace NF2BiosTool
 
         private void ClkCtlButton_Click(object sender, RoutedEventArgs e)
         {
-            var award = bios as AwardBios;
-            if (award == null || award.SystemModule == null) return;
-            var info = ClkCtl.Detect(award.SystemModule.GetData());
+            var module = ClkCtlModule();
+            if (module == null) return;
+            var info = ClkCtl.Detect(module.GetData());
             if (!info.Found) return;
             var dlg = new ClkCtlDialog(info, values =>
             {
                 try
                 {
-                    byte[] sys = (byte[])award.SystemModule.GetData().Clone();
+                    byte[] sys = (byte[])module.GetData().Clone();
                     var log = ClkCtl.Write(sys, values);
                     if (log.Count == 0) return true;
-                    bios.ReplaceModule(award.SystemModule, sys, null);
+                    bios.ReplaceModule(module, sys, null);
                     foreach (var l in log) Log("CLK_CTL: " + l);
                     return true;
                 }
@@ -3901,14 +4022,14 @@ namespace NF2BiosTool
 
         private void ClkCtlRestoreButton_Click(object sender, RoutedEventArgs e)
         {
-            var award = bios as AwardBios;
-            if (award == null || award.SystemModule == null) return;
+            var module = ClkCtlModule();
+            if (module == null) return;
             try
             {
-                byte[] sys = (byte[])award.SystemModule.GetData().Clone();
+                byte[] sys = (byte[])module.GetData().Clone();
                 var log = ClkCtl.Restore(sys);
                 if (log.Count == 0) return;
-                bios.ReplaceModule(award.SystemModule, sys, null);
+                bios.ReplaceModule(module, sys, null);
                 foreach (var l in log) Log("CLK_CTL restore: " + l);
                 RefreshAll();
             }
@@ -4491,6 +4612,16 @@ namespace NF2BiosTool
         /// <summary>Only the relocation: room for new records, no page, no set, no option ROM.</summary>
         private void TweaksRoomButton_Click(object sender, RoutedEventArgs e)
         {
+            var amiSetup = cmosMap as AmiSetup;
+            if (bios is AmiBios && amiSetup != null)
+            {
+                if (amiSetup.RoomToAdd > 0 && Dialogs.Confirm(this, "Make room",
+                        string.Format("Adds {0:N0} bytes for setup pages, submenus and lines ({1} are free now).{2}{2}", amiSetup.RoomToAdd, amiSetup.FreeBytes, Environment.NewLine) +
+                        "They go into memory behind another part of the BIOS that no part claims. Checked with the BIOS's own loader and setup in the emulator, not on a board. " +
+                        "AMIBCP may not open the image once pages use the added room.", "Make room", "Cancel"))
+                    ApplyAmiEdit("room", s => s.AddRoom());
+                return;
+            }
             var award = bios as AwardBios;
             var st = tweaksState;
             if (award == null || st == null || (st.Unsupported != null && !st.NoRoom) || st.Relocated || st.BlanksOnly) return;
