@@ -320,12 +320,21 @@ namespace NF2BiosTool.Core
         /// <summary>The image holds copies of the tables for settings that change them.</summary>
         internal bool HasRomsipCopies { get { return RomsipSettingsProblem == null && RomsipAmi.HasCopies(RomsipSector()); } }
 
-        /// <summary>Keeps the copies while settings change the tables, and takes them out again, with the tables as they were.</summary>
-        internal void SetRomsipCopies(bool on)
+        /// <summary>The tables a setting can choose from.</summary>
+        internal List<byte[]> RomsipStored { get { return HasRomsipCopies ? RomsipAmi.ReadProfiles(RomsipSector()) : new List<byte[]>(); } }
+
+        /// <summary>
+        /// Keeps the copies while settings change the tables, and takes them out again, with the tables as they were.
+        /// stored: the tables a setting chooses from.
+        /// </summary>
+        internal void SetRomsipCopies(bool on, IList<byte[]> stored)
         {
-            if (RomsipSettingsProblem != null || on == HasRomsipCopies) return;
-            byte[] sector = RomsipSector();
-            (on ? RomsipAmi.AddCopies(sector) : RomsipAmi.RemoveCopies(sector)).CopyTo(image, RomsipSectorOffset);
+            if (RomsipSettingsProblem != null) return;
+            byte[] before = RomsipSector(), sector = before;
+            if (on != RomsipAmi.HasCopies(sector)) sector = on ? RomsipAmi.AddCopies(sector) : RomsipAmi.RemoveCopies(sector);
+            if (on) sector = RomsipAmi.WriteProfiles(sector, stored);
+            if (sector.SequenceEqual(before)) return;
+            sector.CopyTo(image, RomsipSectorOffset);
             FixBootChecksum(image);
             bootModified = true;
         }

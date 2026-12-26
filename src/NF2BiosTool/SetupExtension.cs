@@ -290,6 +290,7 @@ namespace NF2BiosTool
             liftedExtension = true;
             award.SkipExtensionRom = true;
             AwardSetup.HeldBits = held;
+            TweaksMenu.HeldPage = tail.HostPage;
             bool result = false;
             try
             {
@@ -303,6 +304,7 @@ namespace NF2BiosTool
                 award.SkipExtensionRom = false;
                 award.LiftedEarly = null;
                 AwardSetup.HeldBits = null;
+                TweaksMenu.HeldPage = 0;
                 try
                 {
                     AwardModule sm2, lm2;

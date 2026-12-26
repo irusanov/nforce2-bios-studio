@@ -1033,7 +1033,7 @@ namespace NF2BiosTool
             add("Add setup tab...", model.Tabbed && room && actions.AddTab != null, actions.AddTab);
             add("Current values...", !slotsOnly && holds && actions.CurrentValues != null, () => actions.CurrentValues(p));
             add("Export page's settings as set...", holds && actions.ExportPage != null, () => actions.ExportPage(p));
-            add("Remove page...", custom && actions.RemovePage != null, () => actions.RemovePage(p));
+            add(model.Tabs.Any(t => t.Page == p) ? "Remove setup tab..." : "Remove page...", custom && actions.RemovePage != null, () => actions.RemovePage(p));
             add("Make room for new items...", !room && !slotsOnly && actions.MakeRoom != null, () => actions.MakeRoom());
             if (actions.OpenScreen != null && p != 0) list.Add(Tuple.Create("Show in setup screen", (Func<bool>)(() => { actions.OpenScreen(p, -1); return true; })));
             return list;

@@ -82,8 +82,13 @@ namespace NF2BiosTool.Core
             public List<Profile> Profiles = new List<Profile>();
             public byte[] OriginalCheck;
 
+            /// <summary>An AMI image: RomsipAmi stores the tables, a setting of the setup chooses one.</summary>
+            public bool Ami;
+            /// <summary>Characters of a label that fit.</summary>
+            public int LongestLabel = LabelMax;
+
             public bool Supported { get { return State != HookState.Unsupported; } }
-            public int Capacity { get { return RawStart < 0 ? 0 : Math.Min(MaxProfiles, (RawEnd - RawStart) / RecordSize); } }
+            public int Capacity { get { return Ami ? RomsipAmi.MaxProfiles : RawStart < 0 ? 0 : Math.Min(MaxProfiles, (RawEnd - RawStart) / RecordSize); } }
 
             public string Sites { get { return string.Join(", ", Copies.Select(c => c.Site.ToString("X4"))); } }
 

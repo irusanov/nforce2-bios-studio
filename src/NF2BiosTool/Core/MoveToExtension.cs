@@ -141,7 +141,10 @@ namespace NF2BiosTool.Core
             var records = selected.Select(i => remaining.Single(r => r.Page == page && r.NameWord == i.NameWord &&
                 r.CmosIndex == i.CmosIndex && r.CmosMask == i.CmosMask)).OrderByDescending(i => i.Offset);
             foreach (var record in records) TweaksMenu.RemoveItem(sys, lang, ext, record.Offset);
-            TweaksMenu.EnsureNotEmpty(sys, ref lang, page);
+            // the extension's entry may be on this page; it goes back below
+            TweaksMenu.HeldPage = tail?.HostPage ?? 0;
+            try { TweaksMenu.EnsureNotEmpty(sys, ref lang, page); }
+            finally { TweaksMenu.HeldPage = 0; }
             TweaksMenu.RestoreExtension(sys, ref lang, tail);
             SystemModule.SetData(sys);
             lm.SetData(lang);

@@ -981,9 +981,9 @@ namespace NF2BiosTool
                 Current = () => bios != null && bios.RomsipCount > 0 ? bios.GetRomsipTables() : null,
                 Loaded = LoadedRomsip,
                 Roles = RomsipRoles,
-                ProfilesInfo = () => (bios as AwardBios)?.RomsipProfilesInfo,
-                ProfileFields = RomsipProfileFields,
-                ApplyProfiles = ApplyRomsipProfiles,
+                ProfilesInfo = () => bios is AmiBios ? AmiProfilesInfo() : (bios as AwardBios)?.RomsipProfilesInfo,
+                ProfileFields = () => bios is AmiBios ? AmiProfileFields() : RomsipProfileFields(),
+                ApplyProfiles = (profiles, index, mask) => bios is AmiBios ? ApplyAmiProfiles(profiles, index) : ApplyRomsipProfiles(profiles, index, mask),
                 Where = k => bios != null ? Hex(bios.RomsipTablesOffset + k * Romsip.TableSize) : "",
                 Apply = ApplyRomsip,
                 ExportCurrent = ExportRomsip,
@@ -2903,7 +2903,7 @@ namespace NF2BiosTool
                 CustomPages = () =>
                 {
                     var st = CurrentTweaksState();
-                    return st != null ? new HashSet<int>(st.CustomPages.Select(c => c.Page)) : new HashSet<int>();
+                    return st != null ? new HashSet<int>(st.CustomPages.Select(c => c.Page).Concat(st.AddedTabs.Select(t => t.Page))) : new HashSet<int>();
                 },
                 HasRoom = () => { var st = CurrentTweaksState(); return st != null && st.Unsupported == null && st.Relocated; },
                 SlotsOnly = () => CurrentTweaksState()?.BlanksOnly == true,
@@ -5553,7 +5553,10 @@ namespace NF2BiosTool
         {
             var award = bios as AwardBios;
             var st = tweaksState;
-            if (award == null || st == null || !st.SubmenuPresent) return;
+            if (award == null || st == null) return;
+            bool tab = st.StockPageSelected && st.AddedTabs.Any(t => t.Page == st.Page);
+            if (!st.SubmenuPresent && !tab) return;
+            string title = tab ? "Remove setup tab" : "Remove custom page";
             try
             {
                 using (var selection = new TweaksMenu.PageSelectionEdit())
@@ -5563,14 +5566,15 @@ namespace NF2BiosTool
                     byte[] sys = sysModule.GetData(), lang = langModule.GetData();
                     byte[] ext = SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F));
                     var settings = AwardSetup.Parse(sys, lang).Items.Where(i => st.IsSetting(i)).ToList();
-                    if (!Confirm(string.Format("Remove the custom page '{0}' (page {1})? Its entry, its label lines and its {2} settings go, with the option ROM entries no other page uses. " +
-                        "Their CMOS bits become free. Stock items moved onto the page must be moved off first.", st.Label, st.Page, settings.Count), "Remove custom page")) return;
+                    if (!Confirm(string.Format("Remove the {3} '{0}' (page {1})? {4} its label lines and its {2} settings go, with the option ROM entries no other page uses. " +
+                        "Their CMOS bits become free. Stock items and pages moved onto it must be moved off first.", st.Label, st.Page, settings.Count,
+                        tab ? "setup tab" : "custom page", tab ? "The tab," : "Its entry,"), title)) return;
                     var legacy = bios.FindLegacyRomModule();
                     var rom = settings.Count == 0 ? null : EditableRom(legacy);
                     foreach (var it in settings.OrderByDescending(i => i.Offset)) TweaksMenu.DeleteItem(sys, it.Offset, lang);
                     var done = TweaksMenu.RemovePage(sys, ref lang, ext, st.Page);
                     if (rom != null) done.AddRange(TweakSet.PruneRom(sys, lang, rom));
-                    if (rom != null && st.CustomPages.Count == 1)
+                    if (rom != null && !tab && st.CustomPages.Count == 1)
                         done.Add("no custom page is left; the option ROM stays (adding a page in the Setup editor uses it again)");
                     byte[] pageRom = rom == null ? null : BuildRom(rom);
                     SyncSetup(rom, sys, ref lang);
@@ -5585,7 +5589,7 @@ namespace NF2BiosTool
             }
             catch (Exception ex)
             {
-                ShowError("Remove custom page", ex);
+                ShowError(title, ex);
             }
         }
 

@@ -11,6 +11,10 @@ namespace NF2BiosTool.Core
         public string Label { get; set; }
         /// <summary>F000 offset of the 3-byte entry (page, label pointer).</summary>
         public int Entry { get; set; }
+        /// <summary>For a tab made by Add: the blank label the slot had before. -1 on the BIOS's own tabs.</summary>
+        internal int BlankLabel { get; set; } = -1;
+        /// <summary>The tab was added by the tool (it can be removed again).</summary>
+        public bool Added { get { return BlankLabel >= 0; } }
         public override string ToString() { return Label + " (page " + Page + ")"; }
     }
 
@@ -65,11 +69,60 @@ namespace NF2BiosTool.Core
                         if (raw != null) label = new string(raw.Where(b => b >= 0x20 && b < 0x7F).Select(b => (char)b).ToArray()).Trim();
                     }
                     catch (Exception) { }
-                    list.Add(new SetupTab { Page = page, Label = string.IsNullOrEmpty(label) ? "Tab " + (list.Count + 1) : label, Entry = e });
+                    list.Add(new SetupTab { Page = page, Label = string.IsNullOrEmpty(label) ? "Tab " + (list.Count + 1) : label, Entry = e,
+                        BlankLabel = BlankLabelOf(sys, lang, table, ptr) });
                 }
                 if (ok && list.Count >= 2) return list;
             }
             return tabs;
+        }
+
+        /// <summary>
+        /// The blank string an added tab's label record had. The label records lie side by side (5 bytes each) and use
+        /// consecutive string numbers, so the other tabs give the original number. -1 when the record still has it,
+        /// or when that string isn't blank (one of the BIOS's own tabs).
+        /// </summary>
+        private static int BlankLabelOf(byte[] sys, byte[] lang, KeyValuePair<int, int> table, int ptr)
+        {
+            if (lang == null || !IsLabelRecord(sys, ptr)) return -1;
+            var votes = new List<int>();
+            for (int e = table.Key; e < table.Value; e += 3)
+            {
+                int p = W(sys, F + e + 1);
+                if (p != ptr && (p - ptr) % 5 == 0 && IsLabelRecord(sys, p)) votes.Add(W(sys, F + p + 2) + (ptr - p) / 5);
+            }
+            var best = votes.GroupBy(v => v).OrderByDescending(g => g.Count()).FirstOrDefault();
+            if (best == null || best.Count() < 2 || best.Key == W(sys, F + ptr + 2)) return -1;
+            var text = TweaksMenu.RawTextOf(sys, lang, best.Key);
+            return text != null && text.Length > 0 && text.All(b => b == 32) ? best.Key : -1;
+        }
+
+        private static bool IsLabelRecord(byte[] sys, int p)
+        {
+            return p >= 0x100 && p + 5 <= 0x10000 && sys[F + p] == 0x20 && sys[F + p + 1] == 0x15 && sys[F + p + 4] == 0;
+        }
+
+        /// <summary>F000 offsets of the string words of all tab labels.</summary>
+        internal static List<int> LabelWords(byte[] sys, IEnumerable<KeyValuePair<int, int>> tables)
+        {
+            var words = new List<int>();
+            foreach (var table in tables)
+                for (int e = table.Key; e < table.Value; e += 3)
+                {
+                    int p = W(sys, F + e + 1);
+                    if (IsLabelRecord(sys, p) && !words.Contains(p + 2)) words.Add(p + 2);
+                }
+            return words;
+        }
+
+        /// <summary>Frees the slot of an added tab: page FFh and the blank label again. The page's records are not touched.</summary>
+        internal static void Release(byte[] sys, SetupTab tab)
+        {
+            if (!tab.Added) throw new InvalidOperationException("'" + tab.Label + "' is one of the BIOS's own tabs.");
+            int word = F + W(sys, F + tab.Entry + 1) + 2;
+            sys[word] = (byte)tab.BlankLabel;
+            sys[word + 1] = (byte)(tab.BlankLabel >> 8);
+            sys[F + tab.Entry] = 0xFF;
         }
 
         public static int Add(byte[] sys, ref byte[] lang, string label)
@@ -84,23 +137,27 @@ namespace NF2BiosTool.Core
             if (label.Length == 0 || label.Any(c => c < 32 || c > 126))
                 throw new ArgumentException("Enter a nonempty plain ASCII tab label.");
             var pages = new HashSet<int>(AwardSetup.Parse(sys, lang).Items.Select(i => i.Page));
+            var abandoned = tabs.Where(t => t.Added && !pages.Contains(t.Page)).ToList();
             int width = tabs.Where(t => pages.Contains(t.Page)).Sum(t => t.Label.Length + 3);
             if (width + label.Length + 3 > 79)
                 throw new ArgumentException("The tab bar has insufficient space for this label.");
+            var work = (byte[])sys.Clone();
+            // tabs that lost their last line in an earlier version still hold their slots
+            foreach (var t in abandoned) Release(work, t);
             for (int e = table.Key; e < table.Value; e += 3)
             {
-                if (sys[F + e] != 0xFF) continue;
+                if (work[F + e] != 0xFF) continue;
                 int p = W(sys, F + e + 1);
-                if (p < 0x100 || p + 5 > 65536 || sys[F + p] != 0x20 || sys[F + p + 1] != 0x15 ||
-                    sys[F + p + 4] != 0) continue;
+                if (p < 0x100 || p + 5 > 65536 || work[F + p] != 0x20 || work[F + p + 1] != 0x15 ||
+                    work[F + p + 4] != 0) continue;
                 bool shared = false;
                 for (int at = table.Key; at < table.Value; at += 3)
                     if (at != e && W(sys, F + at + 1) == p) shared = true;
                 if (shared) continue;
-                var blank = TweaksMenu.RawTextOf(sys, lang, W(sys, F + p + 2));
+                var blank = TweaksMenu.RawTextOf(work, lang, W(work, F + p + 2));
                 if (blank == null || blank.Length < label.Length || blank.Any(b => b != 32)) continue;
                 // Stage both allocations before publishing the new table entry.
-                var copy = (byte[])sys.Clone();
+                var copy = (byte[])work.Clone();
                 int index;
                 var strings = TweaksMenu.AddStrings(lang, new[] { label + " " }, out index, st.StringGroup);
                 copy[F + p + 2] = (byte)index;

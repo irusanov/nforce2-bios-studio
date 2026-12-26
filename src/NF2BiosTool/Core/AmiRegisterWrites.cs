@@ -311,7 +311,7 @@ namespace NF2BiosTool.Core
             }
         }
 
-        private const int RomsipCases = 12;
+        private const int RomsipCases = 16;
 
         /// <summary>
         /// A flash chip with random tables, some of them changed by a start before, and the flash functions of the BIOS as interrupts.
@@ -323,8 +323,10 @@ namespace NF2BiosTool.Core
             const int Size = 2 * RomsipAmi.SectorSize;
             var sector = new byte[RomsipAmi.SectorSize];
             for (int i = RomsipAmi.TablesAt; i < sector.Length; i++) sector[i] = (byte)random.Next(256);
-            byte[] list = RomsipProfiles.EncodeOverrides(fields.Where(ChangesRomsip));
+            byte[] list = RomsipAmi.Encode(fields.Where(ChangesRomsip));
             if (n != 1) sector = RomsipAmi.AddCopies(sector);       // 1: flashed without the boot block
+            if (n != 1 && fields.Any(RomsipAmi.IsChooser))
+                sector = RomsipAmi.WriteProfiles(sector, Enumerable.Range(0, random.Next(RomsipAmi.MaxProfiles + 1)).Select(i => { var t = new byte[Romsip.TableSize]; random.NextBytes(t); return t; }).ToList());
             byte[] expected = RomsipAmi.Expected(sector, list, i => bus.Cmos[i]);
             if (n == 2) sector = expected;                          // nothing to do
             else if (n > 2 && n % 2 == 0)                           // other settings before

@@ -130,6 +130,8 @@ namespace NF2BiosTool.Core
         public byte[] Language { get; internal set; }
         /// <summary>What changed, for the log. Empty when the texts are the same as before.</summary>
         public List<string> Changes { get; } = new List<string>();
+        /// <summary>The ROMSIP tables a setting chooses from, null when the edit leaves them as they are.</summary>
+        internal List<byte[]> RomsipStored { get; set; }
         /// <summary>Settings of the changed setup write the ROMSIP tables (RomsipAmi).</summary>
         public bool ChangesRomsip { get { return AmiRegisterWrites.Detect(Slab).Fields.Any(AmiRegisterWrites.ChangesRomsip); } }
     }
@@ -214,6 +216,7 @@ namespace NF2BiosTool.Core
             if (language == null) throw new FormatException("No Multilanguage part (21h).");
             var setup = Parse(slab.GetData(), language.GetData());
             setup.romsipProblem = bios.RomsipSettingsProblem ?? RomsipAmi.Problem(setup.slabData);
+            setup.romsipStored = bios.RomsipStored;
             return setup;
         }
 
@@ -227,7 +230,8 @@ namespace NF2BiosTool.Core
             var language = Part(bios, 0x21);
             if (!language.GetData().SequenceEqual(edit.Language)) bios.ReplaceModule(language, edit.Language, null);
             bios.ReplaceModule(Part(bios, 0x1B), edit.Slab, null);
-            bios.SetRomsipCopies(romsip);
+            bool chooses = AmiRegisterWrites.Detect(edit.Slab).Fields.Any(RomsipAmi.IsChooser);
+            bios.SetRomsipCopies(romsip, chooses ? edit.RomsipStored ?? bios.RomsipStored : new List<byte[]>());
         }
 
         public static AmiSetup Parse(byte[] slab, byte[] language)

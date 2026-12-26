@@ -29,6 +29,14 @@ namespace NF2BiosTool.Core
         private string romsipProblem;
         /// <summary>Why settings can't change the ROMSIP tables of this image, null when they can.</summary>
         public string RomsipProblem { get { return romsipProblem; } }
+        private List<byte[]> romsipStored = new List<byte[]>();
+        /// <summary>The setting that chooses a stored ROMSIP table, null when there is none.</summary>
+        public AmiSetupItem RomsipChooser { get { return Items.FirstOrDefault(IsRomsipChooser); } }
+        private bool IsRomsipChooser(AmiSetupItem item)
+        {
+            var field = WritesOf(item);
+            return field != null && RomsipAmi.IsChooser(field);
+        }
         /// <summary>Settings with register writes.</summary>
         public int WritesCount { get { return Writes.Fields.Count; } }
 
@@ -164,6 +172,7 @@ namespace NF2BiosTool.Core
         {
             var field = WritesOf(item);
             if (field == null) return "";
+            if (RomsipAmi.IsChooser(field)) return string.Format("In the flash, with a restart: one of {0} stored ROMSIP tables", romsipStored.Count);
             if (AmiRegisterWrites.ChangesRomsip(field) && field.Actions.All(a => a.IsRomsip)) return "In the flash, with a restart: " + string.Join(", ", field.Actions.Select(NftRom.Describe));
             return (field.Early ? "Early in POST" : "At the end of POST") + (field.Relative ? ", added to what is there: " : ": ") +
                 string.Join(", ", field.Actions.Select(a => a.IsRomsip ? NftRom.Describe(a) : string.Format("{0:X2}:{1:X2}.{2} {3:X2}h mask {4:X8}", a.Bus, a.Device, a.Function, a.Register, a.WriteMask)));
@@ -203,7 +212,9 @@ namespace NF2BiosTool.Core
                 setting.DependsValue = Enumerable.Range(0, item.DependsOn.Options.Count).First(v => !item.HiddenBy.Contains(v));
             }
             var field = WritesOf(item);
-            if (field != null)
+            if (field != null && RomsipAmi.IsChooser(field))
+                setting.Profiles.AddRange(romsipStored.Take(item.Options.Count - 1).Select((t, i) => new RomsipProfiles.Profile { Label = item.Options[i + 1].Trim(), Table = (byte[])t.Clone() }));
+            else if (field != null)
             {
                 setting.Writes.AddRange(field.Actions.Select(a => a.Clone()));
                 setting.Lut.AddRange(field.Lut);
@@ -287,7 +298,9 @@ namespace NF2BiosTool.Core
             if (first == null) return next(this);
             var copy = Parse(first.Slab, first.Language);
             copy.romsipProblem = romsipProblem;
+            copy.romsipStored = first.RomsipStored ?? romsipStored;
             var second = next(copy);
+            second.RomsipStored = second.RomsipStored ?? first.RomsipStored;
             second.Changes.InsertRange(0, first.Changes);
             return second;
         }
@@ -327,6 +340,23 @@ namespace NF2BiosTool.Core
                 string romsip = RomsipAmi.SettingProblem(setting.Writes);
                 if (romsip != null) throw new InvalidOperationException(name + ": " + romsip + ".");
             }
+            if (setting.Profiles.Count > 0)
+            {
+                if (RomsipProblem != null) throw new InvalidOperationException(name + " chooses a ROMSIP table, which is not possible on this image: " + RomsipProblem);
+                string stored = ProfilesProblem(setting);
+                if (stored != null) throw new InvalidOperationException(name + ": " + stored + ".");
+                var other = RomsipChooser;
+                if (other != null && other != item) throw new InvalidOperationException(string.Format("{0}: there is already a setting that chooses the ROMSIP table, '{1}'. Delete that one first, or leave this one out.", name, other.Name.Trim()));
+                if (def.KeyInMax > 0 || def.Options.Count != setting.Profiles.Count + 1 || def.Options.Any(IsHidden))
+                    throw new InvalidOperationException(string.Format("{0}: this setting needs the option Auto and one for each of its {1} stored tables. To add or remove tables, use Profiles > Setup profiles on the ROMSIP tables page.", name, setting.Profiles.Count));
+                if (setting.Writes.Count > 0 || setting.Lut.Count > 0) throw new InvalidOperationException(name + ": this setting chooses the ROMSIP table and can't write anything else.");
+            }
+        }
+
+        private static string ProfilesProblem(TweakSetting setting)
+        {
+            if (setting.Profiles.Count > RomsipAmi.MaxProfiles) return string.Format("They choose between {0} stored ROMSIP tables, and {1} fit", setting.Profiles.Count, RomsipAmi.MaxProfiles);
+            return setting.Profiles.All(p => p.Table != null && p.Table.Length == Romsip.TableSize && Romsip.IsTableAt(p.Table, 0)) ? null : "They store something that is not a ROMSIP table";
         }
 
         /// <summary>Help as setup shows it: lines that are too long are wrapped.</summary>
@@ -425,14 +455,58 @@ namespace NF2BiosTool.Core
             var before = item == null ? null : WritesOf(item);
             int position = before == null ? fields.Count : Writes.Fields.IndexOf(before);
             if (before != null) fields.RemoveAt(position);
-            if (setting.Writes.Count > 0)
+            if (setting.Writes.Count > 0 || setting.Profiles.Count > 0)
             {
                 var write = new NftField { CmosIndex = (byte)def.CmosIndex, CmosMask = (byte)def.CmosMask, Relative = setting.Relative, Early = setting.Early };
                 write.Actions.AddRange(setting.Writes.Select(a => a.Clone()));
                 write.Lut.AddRange(setting.Lut);
+                if (setting.Profiles.Count > 0)
+                {
+                    write.Actions.Add(RomsipAmi.Chooser());
+                    write.Early = write.Relative = false;
+                }
                 fields.Insert(position, write);
             }
-            return SyncWrites(edit, fields);
+            edit = SyncWrites(edit, fields);
+            if (setting.Profiles.Count > 0)
+            {
+                edit.RomsipStored = setting.Profiles.Select(p => (byte[])p.Table.Clone()).ToList();
+                if (!SameTables(edit.RomsipStored, romsipStored)) edit.Changes.Add(string.Format("'{0}' chooses between {1} stored ROMSIP tables: {2}", name, edit.RomsipStored.Count, string.Join(", ", setting.Profiles.Select(p => p.Label))));
+            }
+            return edit;
+        }
+
+        /// <summary>Stores ROMSIP tables with the setting that chooses one of them. The setting is made on the page when there is none yet.</summary>
+        public AmiSetupEdit SetProfiles(AmiSetupPage page, IList<RomsipProfiles.Profile> profiles)
+        {
+            var item = RomsipChooser;
+            var setting = item != null ? ReadSetting(item) : new TweakSetting { Item = new TweaksMenu.ItemDef { Name = "ROMSIP Table", Help = "Loads a whole ROMSIP table. Auto = BIOS default" } };
+            var run = item == null ? null : Tuple.Create(setting.Item.CmosIndex, setting.Item.CmosMask);
+            if (run == null || run.Item2 / (run.Item2 & -run.Item2) < profiles.Count) run = FreeRuns(profiles.Count + 1, item).FirstOrDefault();
+            if (run == null) throw new InvalidOperationException("There are no free CMOS bits left for this setting.");
+            setting.Item.CmosIndex = run.Item1;
+            setting.Item.CmosMask = run.Item2;
+            setting.Item.Options.Clear();
+            setting.Item.Options.Add("Auto");
+            setting.Item.Options.AddRange(profiles.Select(p => p.Label.Trim()));
+            setting.Profiles.Clear();
+            setting.Profiles.AddRange(profiles.Select(p => p.Clone()));
+            return item != null ? ChangeSetting(item, setting) : AddSetting(page, null, setting);
+        }
+
+        /// <summary>Takes out the setting that chooses a stored ROMSIP table, with the tables.</summary>
+        public AmiSetupEdit RemoveProfiles()
+        {
+            var item = RomsipChooser;
+            var page = item == null ? null : Pages.FirstOrDefault(p => p.Lines.Any(l => l.Item == item));
+            if (page == null) throw new InvalidOperationException("The setting that chooses the ROMSIP table is on no page. Put it on a page first.");
+            return DeleteSettings(page, page.Lines.Where(l => l.Item == item).ToList());
+        }
+
+        /// <summary>Equal in the bytes that are stored.</summary>
+        private static bool SameTables(List<byte[]> a, List<byte[]> b)
+        {
+            return a.Count == b.Count && Enumerable.Range(0, a.Count).All(i => a[i].Skip(0x10).SequenceEqual(b[i].Skip(0x10)));
         }
 
         /// <summary>
@@ -480,7 +554,7 @@ namespace NF2BiosTool.Core
         public string SetProblem(TweakSetting setting)
         {
             if (setting.IsLabelLine) return null;
-            if (setting.Profiles.Count > 0) return "They choose one of several stored ROMSIP tables, which only works with the Award BIOS code (on AMI, edit the tables on the ROMSIP tables page)";
+            if (setting.Profiles.Count > 0) return RomsipProblem != null ? "They choose the ROMSIP table from Setup, which is not possible on this image" : ProfilesProblem(setting);
             if (setting.Writes.Any(w => w.IsRomsip))
             {
                 if (RomsipProblem != null) return "They change the ROMSIP tables from Setup, which is not possible on this image";

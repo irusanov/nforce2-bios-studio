@@ -240,6 +240,8 @@ namespace NF2BiosTool.Core
 
             /// <summary>All custom pages (each a [Press Enter] entry added by the tool); Page/SubmenuRecord/HostPage/Label are the selected one.</summary>
             public List<CustomPage> CustomPages { get; } = new List<CustomPage>();
+            /// <summary>Tabs of a tabbed setup that the tool added (SetupTabs.Add).</summary>
+            public List<SetupTab> AddedTabs { get; } = new List<SetupTab>();
             internal HashSet<int> InvalidHosts { get; set; } = new HashSet<int>();
             /// <summary>The page ID a new custom page gets, or -1.</summary>
             public int NextFreePage { get; set; } = -1;
@@ -311,6 +313,7 @@ namespace NF2BiosTool.Core
             // Empty tabs still own their page IDs, even when the preview hides them.
             var tabs = SetupTabs.ReadTabs(sys, lang, st.Format.TabTables);
             st.Tabbed = tabs.Any(t => setup.Items.Any(i => i.Page == t.Page));
+            st.AddedTabs.AddRange(tabs.Where(t => t.Added));
             var opened = new HashSet<int>(setup.Items.Where(i => i.SubPage != 0).Select(i => i.SubPage));
             var roots = setup.Items.Where(i => i.Page != 0 && !opened.Contains(i.Page) && i.SubPage != 0 && i.CmosIndex == 0xFD)
                 .GroupBy(i => i.Page).OrderByDescending(g => g.Count()).ToList();
@@ -1394,15 +1397,26 @@ namespace NF2BiosTool.Core
         /// </summary>
         public const string PlaceholderLabel = "DUMMY";
 
+        /// <summary>The page of the installed Setup extension's entry while it is taken off for an edit (0 = none): it needs the page.</summary>
+        internal static int HeldPage { get; set; }
+
         /// <summary>
         /// Gives a custom page with no visible line a label line (PlaceholderLabel), so it never opens empty. Stock BIOSes
         /// open pages that only hold show-only lines (AN7 voltages page 36, MSI PC Health), but none opens a page with no
-        /// lines at all. Returns what was done.
+        /// lines at all. An added tab that lost its last line goes instead. Returns what was done.
         /// </summary>
         public static List<string> EnsureNotEmpty(byte[] sys, ref byte[] lang, int page)
         {
             var log = new List<string>();
             var st = Detect(sys, lang);
+            var tab = st.AddedTabs.FirstOrDefault(t => t.Page == page);
+            if (tab != null && page != HeldPage && !AwardSetup.Parse(sys, lang).Items.Any(i => i.Page == page))
+            {
+                SetupTabs.Release(sys, tab);
+                if (SelectedPage == page) SelectedPage = 0;
+                log.Add(string.Format("removed the tab '{0}' (page {1}), it has no lines left", tab.Label, page));
+                return log;
+            }
             if (!st.CustomPages.Any(c => c.Page == page)) return log;
             if (AwardSetup.Parse(sys, lang).Items.Any(i => i.Page == page && (i.Flags & 0x0008) == 0)) return log;
             AddLabelLine(sys, ref lang, page, PlaceholderLabel);
@@ -1416,8 +1430,9 @@ namespace NF2BiosTool.Core
         {
             var log = new List<string>();
             var targets = new HashSet<int>(pages);
-            foreach (var custom in Detect(sys, lang).CustomPages.Where(c => targets.Contains(c.Page)))
-                log.AddRange(EnsureNotEmpty(sys, ref lang, custom.Page));
+            var st = Detect(sys, lang);
+            foreach (int page in st.CustomPages.Select(c => c.Page).Concat(st.AddedTabs.Select(t => t.Page)).Where(targets.Contains))
+                log.AddRange(EnsureNotEmpty(sys, ref lang, page));
             return log;
         }
 
@@ -1977,6 +1992,7 @@ namespace NF2BiosTool.Core
             internal byte[] Data;      // the page data at the end of _EN_CODE.BIN (4000-byte buffer, descriptors, texts, renderer); null with NF2PAGE.BIN
             internal int Start;        // where Data started
             public int Size => Records.Length + Hook.Length;
+            internal int HostPage;     // the page the launcher is on
         }
 
         /// <summary>CMOS bits of the installed Setup extension's fields (index, mask, label), from its descriptors.</summary>
@@ -2017,13 +2033,14 @@ namespace NF2BiosTool.Core
             int launcher = st.ExtensionOffset, first = launcher;
             while (first - RecordSize >= st.RangeStart && SetupItem.IsExtensionDefaults(sys, F + first - RecordSize)) first -= RecordSize;
             int list = st.RangeEnd, stub = list + 12;
-            int hook = 12 + StubLength(sys, F + stub);
+            int hook = 12 + StubLength(sys, F + stub), host = st.Format.Page(W(sys, F + launcher + 0x11));
             if (StubUsesModule(sys, F + stub))
             {
                 var m = new ExtensionTail
                 {
                     Records = sys.Skip(F + first).Take(list - first).ToArray(),
                     Hook = sys.Skip(F + list).Take(hook).ToArray(),
+                    HostPage = host,
                 };
                 Array.Clear(sys, F + first, list + hook - first);
                 SetEnd(sys, st, first);
@@ -2041,6 +2058,7 @@ namespace NF2BiosTool.Core
                 Hook = sys.Skip(F + list).Take(51).ToArray(),
                 Data = lang.Skip(start).ToArray(),
                 Start = start,
+                HostPage = host,
             };
             Array.Clear(sys, F + first, list + 51 - first);
             SetEnd(sys, st, first);
@@ -2251,28 +2269,33 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>
-        /// Removes a custom page: its entry and its label lines. Its settings must be deleted first (with their option
+        /// Removes a custom page or an added tab: its entry and its label lines. Its settings must be deleted first (with their option
         /// ROM entries), and stock items or submenu entries moved onto it must be moved off.
         /// </summary>
         public static List<string> RemovePage(byte[] sys, ref byte[] lang, byte[] ext, int page)
         {
             var st = Detect(sys, lang);
             var cp = st.CustomPages.FirstOrDefault(c => c.Page == page);
-            if (cp == null) throw new ArgumentException("Page " + page + " is not a custom page.");
+            var tab = st.AddedTabs.FirstOrDefault(t => t.Page == page);
+            if (cp == null && tab == null) throw new ArgumentException("Page " + page + " is not a custom page.");
+            if (page == HeldPage)
+                throw new InvalidOperationException("The Setup extension's entry is on this page. Move it to another page or remove the extension first.");
             var setup = AwardSetup.Parse(sys, lang);
             var on = setup.Items.Where(i => i.Page == page).ToList();
-            var keep = on.Where(i => i.Offset < st.RangeStart || i.Offset >= st.RangeEnd || i.SubPage != 0).ToList();
+            var keep = on.Where(i => i.Offset < st.RangeStart || i.Offset >= st.RangeEnd || i.SubPage != 0 ||
+                (tab != null && st.StockRecords.Contains(i.Offset))).ToList();
             if (keep.Count > 0)
                 throw new InvalidOperationException("Move these off the page first: " + string.Join(", ", keep.Select(i => Clean(i.Name))));
             if (on.Any(i => UpperCmos.IsReal(i.CmosIndex) && i.CmosMask != 0))
                 throw new InvalidOperationException("Delete the page's settings first.");
             var log = new List<string>();
-            var gone = on.Select(i => i.Offset).Concat(new[] { cp.Record }).OrderByDescending(o => o).ToList();
-            string why = RefBlocker(sys, lang, ext, st, gone.Last());
+            var gone = on.Select(i => i.Offset).Concat(cp != null ? new[] { cp.Record } : new int[0]).OrderByDescending(o => o).ToList();
+            string why = gone.Count > 0 ? RefBlocker(sys, lang, ext, st, gone.Last()) : null;
             if (why != null) throw new InvalidOperationException(why);
             foreach (int o in gone) ShiftOut(sys, Detect(sys, lang), o);
-            log.AddRange(EnsureNotEmpty(sys, ref lang, cp.HostPage));
-            log.Add(string.Format("removed the page '{0}' (page {1})", cp.Label, page) + (on.Count > 0 ? " and its " + on.Count + " label lines" : ""));
+            if (tab != null) SetupTabs.Release(sys, tab);
+            if (cp != null) log.AddRange(EnsureNotEmpty(sys, ref lang, cp.HostPage));
+            log.Add(string.Format("removed the {0} '{1}' (page {2})", cp != null ? "page" : "tab", cp != null ? cp.Label : tab.Label, page) + (on.Count > 0 ? " and its " + on.Count + " label lines" : ""));
             int freed = CompactStrings(sys, ref lang, ext);
             if (freed > 0) log.Add(string.Format("freed {0} bytes of unused texts in _EN_CODE.BIN", freed));
             if (SelectedPage == page) SelectedPage = 0;
@@ -2462,7 +2485,7 @@ namespace NF2BiosTool.Core
             if (offs.Skip(stock).Any(o => o < start)) return 0;           // a tool entry inside the BIOS's data: leave it alone
             if (start >= lang.Length) return 0;
 
-            // who uses the entries: setup records (name, options, help)
+            // who uses the entries: setup records (name, options, help) and tab labels
             var used = new Dictionary<int, int>();   // index -> option parts (0 = one NUL-ended string)
             Action<int, int> use = (word, parts) =>
             {
@@ -2476,6 +2499,8 @@ namespace NF2BiosTool.Core
                 use(it.HelpWord, 0);
                 if (it.OptionWord != 0) use(it.OptionWord, Math.Max(1, it.Max - it.Min + 1));
             }
+            var tabWords = SetupTabs.LabelWords(sys, st.Format.TabTables);
+            foreach (int o in tabWords) use(W(sys, F + o), 0);
             // The tool never writes code that loads one of its own entry numbers (a scan for mov/push imm16 finds
             // chance matches and would keep dead entries forever), so only records count for them.
             var pinned = new HashSet<int>();
@@ -2546,6 +2571,11 @@ namespace NF2BiosTool.Core
                     int w = W(sys, F + it.Offset + field), k;
                     if (w >> 8 == g && renumber.TryGetValue(w & 0xFF, out k)) PutW(newSys, F + it.Offset + field, (g << 8) | k);
                 }
+            foreach (int o in tabWords)
+            {
+                int w = W(sys, F + o), k;
+                if (w >> 8 == g && renumber.TryGetValue(w & 0xFF, out k)) PutW(newSys, F + o, (g << 8) | k);
+            }
             // every record's texts must read the same afterwards
             foreach (var it in before)
                 foreach (int field in new[] { 0x02, 0x0B, 0x17 })

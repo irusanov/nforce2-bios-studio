@@ -75,6 +75,64 @@ namespace NF2BiosTool.Core
 
         private static int Word(byte[] d, int o) { return d[o] | d[o + 1] << 8; }
 
+        #region Stored tables
+
+        /// <summary>Tables a setting can choose from: they lie behind the copies in the sector.</summary>
+        public const int MaxProfiles = (TablesAt - StoredAt) / StoredSize;
+        private const int CountAt = 9, StoredAt = 0x310, StoredFrom = 0x10, StoredSize = Romsip.TableSize - StoredFrom;
+        private const int BoardAt = 0x50, BoardSize = 8;    // bytes the board keeps, as Award does
+
+        /// <summary>
+        /// The setting that chooses a stored table is kept with the register writes as a write to table offset 0, where no setting may
+        /// write. Its value is the number of the table.
+        /// </summary>
+        internal static NftAction Chooser() { return new NftAction { PciAddress = NftAction.MakeRomsipAddress(0, false), WriteMask = 0xFFFFFFFF, Multiplier = 1 }; }
+        internal static bool IsChooser(NftAction a) { return a.IsRomsip && a.Register == 0; }
+        internal static bool IsChooser(NftField f) { return f.Actions.Any(IsChooser); }
+
+        /// <summary>The list for the code, the choice of a stored table first, as the other settings change the chosen one.</summary>
+        internal static byte[] Encode(IEnumerable<NftField> fields)
+        {
+            var list = new List<byte>();
+            var all = fields.ToList();
+            foreach (var chooser in all.Where(IsChooser))
+            {
+                var c = chooser.Clone();
+                if (c.Lut.Count > 0 || c.Actions.Count != 1) throw new InvalidOperationException("The setting that chooses a ROMSIP table can't write anything else.");
+                c.Actions[0].PciAddress = NftAction.MakeRomsipAddress(4, false);
+                var entry = RomsipProfiles.EncodeOverrides(new[] { c });
+                entry[5] = 0;
+                list.AddRange(entry.Take(entry.Length - 1));
+            }
+            var others = RomsipProfiles.EncodeOverrides(all.Where(f => !IsChooser(f)));
+            if (others == null) list.Add(0); else list.AddRange(others);
+            return list.ToArray();
+        }
+
+        /// <summary>The stored tables. Bytes 00-0Fh are those of the 200 MHz table, as only the rest is kept.</summary>
+        internal static List<byte[]> ReadProfiles(byte[] sector)
+        {
+            var result = new List<byte[]>();
+            if (!HasCopies(sector)) return result;
+            for (int i = 0; i < sector[CountAt] && i < MaxProfiles; i++)
+                result.Add(Enumerable.Range(0, Romsip.TableSize).Select(k => (byte)~(k < StoredFrom ? sector[CopiesAt + 2 * Romsip.TableSize + k] : sector[StoredAt + i * StoredSize + k - StoredFrom])).ToArray());
+            return result;
+        }
+
+        /// <summary>The sector with these stored tables; it has the copies already.</summary>
+        internal static byte[] WriteProfiles(byte[] sector, IList<byte[]> tables)
+        {
+            if (tables.Count > MaxProfiles) throw new InvalidOperationException(string.Format("There is room for {0} stored ROMSIP tables.", MaxProfiles));
+            var r = (byte[])sector.Clone();
+            Array.Clear(r, StoredAt, TablesAt - StoredAt);
+            r[CountAt] = (byte)tables.Count;
+            for (int i = 0; i < tables.Count; i++)
+                for (int k = StoredFrom; k < Romsip.TableSize; k++) r[StoredAt + i * StoredSize + k - StoredFrom] = (byte)~tables[i][k];
+            return Balance(r, sector);
+        }
+
+        #endregion
+
         /// <summary>Why a setting can't change the tables of an AMI image, null when it can.</summary>
         public static string SettingProblem(IEnumerable<NftAction> writes)
         {
@@ -85,7 +143,7 @@ namespace NF2BiosTool.Core
         internal static byte[] Build(byte[] slab, IEnumerable<NftField> fields, out int entry)
         {
             var p = Find(slab);
-            var list = RomsipProfiles.EncodeOverrides(fields);
+            var list = Encode(fields);
             int buffer = Code.Length + list.Length + 15 & ~15;
             var d = new byte[buffer + SectorSize];
             Code.CopyTo(d, 0);
@@ -141,10 +199,18 @@ namespace NF2BiosTool.Core
         {
             if (!HasCopies(sector)) return sector;
             var r = (byte[])sector.Clone();
+            var stored = ReadProfiles(sector);
+            // on a table of zeros only the choice of a stored table writes to offset 0
+            uint choice = BitConverter.ToUInt32(RomsipProfiles.Patch(new byte[Romsip.TableSize], list, cmos), 0);
             for (int t = 0; t < 3; t++)
             {
-                var stock = sector.Skip(CopiesAt + t * Romsip.TableSize).Take(Romsip.TableSize).Select(b => (byte)~b).ToArray();
-                RomsipProfiles.Patch(stock, list, cmos).CopyTo(r, LiveAt + t * Romsip.TableSize);
+                var table = sector.Skip(CopiesAt + t * Romsip.TableSize).Take(Romsip.TableSize).Select(b => (byte)~b).ToArray();
+                var signature = table.Take(4).ToArray();
+                if (choice > 0 && choice <= stored.Count)
+                    for (int k = StoredFrom; k < table.Length; k++) if (k < BoardAt || k >= BoardAt + BoardSize) table[k] = stored[(int)choice - 1][k];
+                table = RomsipProfiles.Patch(table, list, cmos);
+                signature.CopyTo(table, 0);
+                table.CopyTo(r, LiveAt + t * Romsip.TableSize);
             }
             return Balance(r, sector);
         }

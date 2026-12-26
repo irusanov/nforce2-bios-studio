@@ -96,12 +96,15 @@ namespace NF2BiosTool
             head.Children.Add(new TextBlock { Text = "Whole ROMSIP tables picked in BIOS Setup", FontWeight = FontWeights.SemiBold, FontSize = 14 });
             head.Children.Add(new TextBlock
             {
-                Text = "The setup field's value 0 is Auto (the BIOS picks its own table as before), 1 is the first profile, 2 the second and so on. " +
+                Text = info.Ami ? "The setting's value 0 is Auto (the BIOS's own tables), 1 is the first profile, 2 the second and so on. After a change in setup the next start " +
+                       "writes the chosen table over the ones for 133, 166 and 200 MHz in the flash chip and restarts. The one for 100 MHz never changes. The table's FSB bytes " +
+                       "(00h-0Fh) and board bytes (50h-57h) stay those of this BIOS. Other ROMSIP settings change the chosen table." :
+                       "The setup field's value 0 is Auto (the BIOS picks its own table as before), 1 is the first profile, 2 the second and so on. " +
                        "Auto leaves Award in control. Returning from a profile requests one stock update. POST copies the selected table " +
                        "the way the BIOS handles a CPU Interface change. The BIOS keeps its own bytes " + info.KeptText + " from the slot (FSB clock row and board fields).",
                 Foreground = muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0),
             });
-            head.Children.Add(new TextBlock { Text = info.Describe(), Foreground = info.Supported ? muted : warn, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+            if (!info.Ami || !info.Supported) head.Children.Add(new TextBlock { Text = info.Ami ? "Not available on this image: " + info.Reason : info.Describe(), Foreground = info.Supported ? muted : warn, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             DockPanel.SetDock(head, Dock.Top);
             root.Children.Add(head);
 
@@ -112,7 +115,8 @@ namespace NF2BiosTool
             {
                 var remove = CommandUi.Button("Remove profiles", () =>
                 {
-                    if (!Dialogs.Confirm(this, "Remove ROMSIP profiles", "Remove the profiles and both hooks? A verified selector will return to Auto only. If it can no longer be identified safely, its menu will stay unchanged.", "Remove", "Cancel", true)) return;
+                    if (!Dialogs.Confirm(this, "Remove ROMSIP profiles", info.Ami ? "Remove the profiles and the setting that chooses one?" :
+                        "Remove the profiles and both hooks? A verified selector will return to Auto only. If it can no longer be identified safely, its menu will stay unchanged.", "Remove", "Cancel", true)) return;
                     RemoveAll = true;
                     DialogResult = true;
                 }, null, false, "Take the profiles and hooks out (the BIOS's own tables are untouched)");
@@ -122,7 +126,7 @@ namespace NF2BiosTool
                 buttons.Children.Add(remove);
             }
             var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 90, Margin = new Thickness(0, 0, 8, 0) };
-            apply = CommandUi.Button("Apply to image", Finish, CommandUi.Check, true, "Write the profiles and hooks into the BIOS image (emulator-checked)");
+            apply = CommandUi.Button("Apply to image", Finish, CommandUi.Check, true, info.Ami ? "Write the profiles and the setting into the BIOS image" : "Write the profiles and hooks into the BIOS image (emulator-checked)");
             apply.Margin = new Thickness(0);
             buttons.Children.Add(cancel);
             buttons.Children.Add(apply);
@@ -137,7 +141,7 @@ namespace NF2BiosTool
             var fieldRow = new StackPanel { Orientation = Orientation.Horizontal };
             fieldRow.Children.Add(fieldBox);
             var copy = CommandUi.Button("Copy option names", CopyOptionNames, null, false, "Auto plus the profile labels, one per line, to paste as the item's options in the Setup editor");
-            fieldRow.Children.Add(copy);
+            if (!info.Ami) fieldRow.Children.Add(copy);
             ((StackPanel)fieldCard.Child).Children.Add(fieldRow);
             manual.Children.Add(new TextBlock { Text = "CMOS index (hex)", VerticalAlignment = VerticalAlignment.Center });
             manual.Children.Add(indexBox);
@@ -146,7 +150,7 @@ namespace NF2BiosTool
             ((StackPanel)fieldCard.Child).Children.Add(manual);
             ((StackPanel)fieldCard.Child).Children.Add(fieldInfo);
             foreach (var f in fields) fieldBox.Items.Add(f);
-            fieldBox.Items.Add(ManualText);
+            if (!info.Ami) fieldBox.Items.Add(ManualText);
             DockPanel.SetDock(fieldCard, Dock.Top);
             root.Children.Add(fieldCard);
 
@@ -184,6 +188,7 @@ namespace NF2BiosTool
                 if (match != null) fieldBox.SelectedItem = match;
                 else { fieldBox.SelectedItem = ManualText; indexBox.Text = info.CmosIndex.ToString("X2"); maskBox.Text = info.CmosMask.ToString("X2"); }
             }
+            else if (info.Ami) fieldBox.SelectedIndex = 0;
             else if (fields.Count(f => f.Text.IndexOf("ROMSIP", StringComparison.OrdinalIgnoreCase) >= 0) == 1)
                 fieldBox.SelectedItem = fields.Single(f => f.Text.IndexOf("ROMSIP", StringComparison.OrdinalIgnoreCase) >= 0);
             else fieldBox.SelectedItem = ManualText;
@@ -228,7 +233,15 @@ namespace NF2BiosTool
             string set = src.Name.StartsWith("Set: ", StringComparison.Ordinal) ? src.Name.Substring(5) : src.Name;
             int paren = set.LastIndexOf(" (", StringComparison.Ordinal);
             if (paren > 0) set = set.Substring(0, paren);
-            AddRow(string.Format("{0} T{1}", set, k + 1), string.Format("{0}, table {1}", src.Name, k + 1), t[k]);
+            string number = " T" + (k + 1);
+            if (set.Length + number.Length > info.LongestLabel)
+            {
+                // the names of the library files are longer than an option of AMI setup
+                if (set.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)) set = set.Substring(0, set.Length - 4);
+                if (set.StartsWith("ROMSIP-", StringComparison.OrdinalIgnoreCase)) set = set.Substring(7);
+                set = set.Substring(0, Math.Min(set.Length, info.LongestLabel - number.Length)).TrimEnd();
+            }
+            AddRow(set + number, string.Format("{0}, table {1}", src.Name, k + 1), t[k]);
         }
 
         private void AddFromFile(Func<string> chooseFile)
@@ -254,11 +267,13 @@ namespace NF2BiosTool
             }
         }
 
+        private string Fit(string label) { return label.Length <= info.LongestLabel ? label : label.Substring(0, info.LongestLabel).TrimEnd(); }
+
         private void AddRow(string label, string from, byte[] table)
         {
             if (!Romsip.IsTableAt(table, 0)) { Dialogs.Warning(this, "Add profile", "That is not a ROMSIP table (no 65 D0 16 2B signature)."); return; }
             if (rows.Count >= Math.Max(1, info.Capacity)) { Dialogs.Warning(this, "Add profile", string.Format("This BIOS has room for {0} profiles.", info.Capacity)); return; }
-            rows.Add(new Row { Label = RomsipProfiles.CleanLabel(label), From = from, Table = (byte[])table.Clone() });
+            rows.Add(new Row { Label = Fit(RomsipProfiles.CleanLabel(label)), From = from, Table = (byte[])table.Clone() });
             Rebuild();
         }
 
@@ -283,7 +298,7 @@ namespace NF2BiosTool
                 actions.Children.Add(CommandUi.Icon(CommandUi.Delete, "Remove", () => { rows.RemoveAt(k); Rebuild(); }));
                 DockPanel.SetDock(actions, Dock.Right);
                 line.Children.Add(actions);
-                var name = new TextBox { Text = r.Label, Width = 230, MaxLength = RomsipProfiles.LabelMax, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Label (stored in the BIOS, up to 26 characters)" };
+                var name = new TextBox { Text = r.Label, Width = 230, MaxLength = info.LongestLabel, VerticalAlignment = VerticalAlignment.Center, ToolTip = string.Format("Label (stored in the BIOS, up to {0} characters)", info.LongestLabel) };
                 name.TextChanged += (s, e) => { r.Label = name.Text; Validate(); };
                 line.Children.Add(name);
                 string same = SameAs(k);
@@ -330,15 +345,15 @@ namespace NF2BiosTool
             bool ok = ReadField(out index, out mask, out field);
             if (!info.Supported) error = "ROMSIP profiles are not available in this BIOS: " + info.Reason;
             else if (rows.Count == 0 && info.State == RomsipProfiles.HookState.Applied)
-                note = "Apply to remove all profiles. Only verified selectors are reset to Auto.";
+                note = info.Ami ? "Apply to remove all profiles and the setting." : "Apply to remove all profiles. Only verified selectors are reset to Auto.";
             else if (rows.Count == 0) error = "Add at least one profile.";
             else if (RomsipProfiles.LabelError(rows.Select(r => r.Label)) is string labelError) error = labelError;
             else if (rows.Count > info.Capacity) error = string.Format("This BIOS has room for {0} profiles.", info.Capacity);
-            else if (ok && AwardSetup.ReservedIndex(index)) error = "This CMOS byte is reserved by the RTC or BIOS.";
-            else if (!ok) error = "Pick the setup field that chooses the profile (or type its CMOS index and mask).";
+            else if (ok && !info.Ami && AwardSetup.ReservedIndex(index)) error = "This CMOS byte is reserved by the RTC or BIOS.";
+            else if (!ok) error = info.Ami ? "Pick where the setting goes." : "Pick the setup field that chooses the profile (or type its CMOS index and mask).";
             else
             {
-                if (RomsipProfiles.MaskCapacity(mask) < rows.Count)
+                if (!info.Ami && RomsipProfiles.MaskCapacity(mask) < rows.Count)
                     error = "Use consecutive CMOS bits with room for Auto and all profiles.";
                 if (field == null)
                     field = fieldBox.Items.OfType<RomsipProfileField>().FirstOrDefault(f => f.CmosIndex == index && f.Mask == mask);
@@ -352,7 +367,7 @@ namespace NF2BiosTool
             fieldInfo.Foreground = error != null ? warn : muted;
             fieldInfo.Text = note ?? "";
             fieldInfo.Visibility = string.IsNullOrEmpty(fieldInfo.Text) ? Visibility.Collapsed : Visibility.Visible;
-            footer.Text = error ?? string.Format("{0} profile(s) ready. Apply writes them and both hooks, then checks every case in the emulator.", rows.Count);
+            footer.Text = error ?? string.Format(info.Ami ? "{0} profile(s) ready." : "{0} profile(s) ready. Apply writes them and both hooks, then checks every case in the emulator.", rows.Count);
             footer.Foreground = error != null ? warn : muted;
             if (apply != null) apply.IsEnabled = error == null;
             return error;
@@ -380,7 +395,7 @@ namespace NF2BiosTool
             RomsipProfileField field;
             ReadField(out index, out mask, out field);
             field = field ?? fieldBox.Items.OfType<RomsipProfileField>().FirstOrDefault(f => f.CmosIndex == index && f.Mask == mask);
-            if (field != null && (!info.RequiresSelector || info.CmosIndex != index || info.CmosMask != mask) &&
+            if (!info.Ami && field != null && (!info.RequiresSelector || info.CmosIndex != index || info.CmosMask != mask) &&
                 !Dialogs.Confirm(this, "Link ROMSIP selector", "Replace the options of " + field.Text +
                     " with Auto and the profile names? Its defaults will start at Auto.", "Link selector", "Cancel", true)) return;
             CmosIndex = index;

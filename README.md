@@ -165,13 +165,15 @@ Edits stay in the editor until *Apply to image*, also when you go to another pag
 then rebuilds the system module (Award) or the boot block (AMI). Changes made elsewhere in the tool keep the edits unless the
 image's tables changed.
 
-#### ROMSIP profiles in Setup (Award)
+#### ROMSIP profiles in Setup
 
 *Profiles* > *Setup profiles...* puts up to 15 whole tables into the BIOS (fewer when it has less room) and lets a setup item choose one. Pick the *Setup field*
 (value 0 is Auto, the BIOS's own table, then one value per profile), choose tables from the image, the opened file or a set, or
 use *From file...*, give each a label and press *Apply to image*. The setup item gets the profile names as its options.
 *Remove profiles* takes them out again. After a change in Setup, the next boot writes the chosen table to the flash slot and
 resets, as the BIOS does for a CPU Interface change.
+
+On AMI there is room for 9 tables, and the window makes the setup item itself. See [ROMSIP settings on AMI](#romsip-settings-on-ami).
 
 ### BPL memory init
 
@@ -315,9 +317,8 @@ What can be changed, with the same buttons and keys as on Award images:
   code sets up. *Delete setting...* (Shift+Del) removes it with its defaults and writes. No option ROM is needed, and the LAN boot ROM stays.
 - **Sets:** *Add set to page...* puts settings of a tweak set on the page and *Save as set...* writes the selected ones to a file
   (*Export page's settings as set...* in the *Page* menu takes the whole page), the
-  same files as on Award. Label lines go with the set. Each setting gets free CMOS bits here. Command Rate and settings that choose
-  between stored ROMSIP tables need the Award code: a question names them before the rest is added, and a label line with nothing
-  left below it stays out too.
+  same files as on Award. Label lines go with the set. Each setting gets free CMOS bits here. Command Rate needs the Award code:
+  a question names such settings before the rest is added, and a label line with nothing left below it stays out too.
 - **Settings that change the ROMSIP tables:** see [below](#romsip-settings-on-ami).
 - **Setup extension:** Award only. AMI pages can grow, so it isn't needed here: *Add submenu page...* makes a page in setup, and
   sets saved from an extension go onto it with *Add set to page...*.
@@ -341,7 +342,10 @@ The chipset loads its table from the flash chip at reset, before any BIOS code r
 - **Recovery:** the table for 100 MHz never changes. If a value keeps the board from starting, clear CMOS, set the FSB jumpers to 100 MHz
   and start once: the code writes the BIOS's own tables back. If the power fails during the write (well under a second), the boot block is
   damaged and only an external programmer helps.
-- The chooser between stored tables (*ROMSIP Table*, profiles) is Award only. Bytes 00h-0Fh of a table can't be a target.
+- **Stored tables:** one setting can choose between up to 9 whole tables, such as *ROMSIP Table* in `EXT_Chipset_Settings`. They come
+  with a set, or from *Profiles* > *Setup profiles...* on the *ROMSIP tables* page. They lie in the same 4 KB. The chosen table takes the
+  place of all three, except its FSB bytes (00h-0Fh) and board bytes (50h-57h), and the other settings change it from there.
+- Bytes 00h-0Fh of a table can't be a target.
 - Tested in an emulator with the BIOS's own startup and flash code and models of four chips, **not on a board**. Have a programmer or
   a spare chip at hand for the first try.
 
@@ -582,7 +586,8 @@ Timer and thermal throttling are left out: stock setup already has them.
 the selected page. The first one asks only for its *Label*. For the next ones the dialog also has *Entry on* (any menu, the main
 menu or another custom page) and *Settings*, to put a set on the page at once (clashing CMOS bits are offered a move to free
 bits). To add a set to the first page, use *Add set to page...* afterwards. To rename an entry later edit its label (F2), to put it
-on another menu move it (F3). On tabbed setups (ASUS) *Add setup tab...* adds a tab instead (experimental).
+on another menu move it (F3). On tabbed setups (ASUS) *Add setup tab...* adds a tab instead (experimental), and
+*Remove setup tab...* on that tab takes it out again. The BIOS's own tabs can't be removed.
 
 Each page has its own settings, and one table programs the registers for all pages (entries are dropped only when no page uses
 them). *Remove page...* deletes the page's settings, their register writes, its label lines and its entry; stock items moved onto
@@ -1086,6 +1091,7 @@ The *Setup editor* page shows every setup item of the image, stock and custom, i
   | Current values... | Show live register values |
   | Export page's settings as set... | Save the page as a `.nf2tweaks` file |
   | Remove page... | Custom pages only |
+  | Remove setup tab... | Tabs added with *Add setup tab...* only |
   | Make room for new items... | Shown until room is made |
   | Show in setup screen | Open the page in the preview |
 

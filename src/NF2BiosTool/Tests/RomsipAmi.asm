@@ -5,7 +5,9 @@
 ; The flash sector FFFFE000h holds the four tables at C00h, one per FSB strap, and otherwise zeros. The Studio puts there
 ; when such settings are in the image:
 ;   000 dword that keeps the sum of the sector the same, 004 "$NFR", 008 version
+;   009 number of stored tables (profiles) a setting can choose
 ;   010 the tables of the straps 133, 166 and 200 MHz as they were, every bit inverted so that nothing takes them for tables
+;   310 bytes 10h-FFh of the stored tables, inverted too
 ; Here those three are made again from the copies and the settings in CMOS. When the flash holds something else, the sector is
 ; written with the BIOS's own flash code, read back, and the board restarts with a reset, which loads the new table. The table
 ; for 100 MHz never changes.
@@ -16,6 +18,8 @@ SECTOR  equ 0FFFFE000h
 SIZE    equ 1000h
 LIVE    equ 0D00h               ; the three tables in the sector
 COPIES  equ 10h
+COUNT   equ 9
+STORED  equ 310h
 
 P_OPEN  dw 0, 0F000h            ; far functions of the BIOS: flash writes on, chip detected
 P_CALL  dw 0, 0F000h            ; BP = place of the function, ESI = flash, EDI = data, ECX = size
@@ -75,10 +79,7 @@ entry:
         lea edi,[esi+LIVE]
         add esi,COPIES
         mov cx,3*100h/4
-.stock: a32 lodsd
-        not eax
-        a32 stosd
-        loop .stock
+        call unpack
 
         mov si,[cs:P_LIST]
 .entry: mov al,[cs:si]
@@ -236,7 +237,9 @@ setting:
         add di,6
         loop .gate
 
-.value: imul ebx,[cs:si+12]
+.value: cmp byte [cs:si+5],0    ; offset 0: the setting that chooses a stored table, first in the list
+        je .choose
+        imul ebx,[cs:si+12]
         mov ecx,[cs:si+8]
         and ebx,ecx
         not ecx
@@ -259,6 +262,36 @@ setting:
         dec dx
         jnz .table
 .off:   ret
+
+; the stored table EBX (1 = first) in place of the three, except bytes 00-0Fh (FSB) and 50-57h (board)
+.choose:
+        mov edi,[cs:buffer]
+        cmp bl,[edi+COUNT]
+        ja .off
+        push si
+        dec bx
+        imul ebx,ebx,0F0h
+        lea ebp,[edi+ebx+STORED]
+        add edi,LIVE+10h
+        mov dx,3
+.copy:  mov esi,ebp
+        mov cx,40h/4
+        call unpack
+        add esi,8
+        add edi,8
+        mov cx,0A8h/4
+        call unpack
+        add edi,10h
+        dec dx
+        jnz .copy
+        pop si
+        ret
+
+unpack: a32 lodsd
+        not eax
+        a32 stosd
+        loop unpack
+        ret
 
 ; AL = CMOS byte AL
 cmos:   out 72h,al

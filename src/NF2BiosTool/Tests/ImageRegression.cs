@@ -202,6 +202,7 @@ static class ImageRegression
             var asus = File.ReadAllBytes(args[3]);
             TestTabbedAward(asus);
             TestTabChanges(asus, Path.Combine(args[1], ".."));
+            TestTabRemoval(asus);
         }
     }
 
@@ -622,6 +623,81 @@ static class ImageRegression
             if (tab) Check(screen.Tabs.Select(t => t.Page).SequenceEqual(new[] { 2, 8, 11, 12, 1, page, 10 }) &&
                 screen.Tabs[5].Label == "Tweaks", "ASUS custom tab survives reopening before Exit");
             else Check(screen.Items.Any(i => i.Page == 2 && i.OpensPage && i.Target == page), "ASUS Main submenu survives reopening");
+        }
+    }
+
+    static void TestTabRemoval(byte[] original)
+    {
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var image = AwardBios.Load(original);
+            var sys = image.SystemModule.GetData();
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var lang = lm.GetData();
+            var em = image.Modules.Single(m => m.TypeId == 0x407F);
+            var ext = em.GetData();
+            LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            TweaksMenu.Relocate(sys, ext);
+            var before = (byte[])sys.Clone();
+            var stock = SetupTabs.Detect(sys, lang, ext);
+            Check(stock.All(t => !t.Added), "ASUS stock tabs are not removable");
+            Func<int[]> added = () => SetupTabs.Detect(sys, lang, ext).Where(t => t.Added).Select(t => t.Page).ToArray();
+            Action<int, string> refuse = (p, what) =>
+            {
+                var copy = (byte[])sys.Clone();
+                var strings = lang;
+                bool refused = false;
+                try { TweaksMenu.RemovePage(copy, ref strings, ext, p); }
+                catch (ArgumentException) { refused = true; }
+                catch (InvalidOperationException) { refused = true; }
+                Check(refused && copy.SequenceEqual(sys) && strings.SequenceEqual(lang), what);
+            };
+            refuse(stock[1].Page, "ASUS stock tab removal refused");
+
+            // two tabs, each with a setting; removing the first keeps the second one's label
+            int one = SetupTabs.Add(sys, ref lang, "A1");
+            int two = SetupTabs.Add(sys, ref lang, "B2");
+            Check(added().OrderBy(p => p).SequenceEqual(new[] { one, two }.OrderBy(p => p)), "ASUS added tabs are recognized");
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image.ReplaceModule(em, ext, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            Check(added().Length == 2, "ASUS added tabs are recognized after reopening");
+
+            TweaksMenu.HeldPage = one;
+            try { refuse(one, "ASUS tab that holds the extension entry stays"); }
+            finally { TweaksMenu.HeldPage = 0; }
+            int entry = AwardSetup.Parse(sys, lang).Items.First(i => i.SubPage == 4).Offset;
+            int home = AwardSetup.Parse(sys, lang).Items.Single(i => i.Offset == entry).Page;
+            var saved = (byte[])sys.Clone();
+            TweaksMenu.MoveToPage(sys, lang, entry, one);
+            refuse(one, "ASUS tab with a stock entry on it stays (page " + home + ")");
+            sys = saved;
+
+            TweaksMenu.RemovePage(sys, ref lang, ext, one);
+            var tabs = SetupTabs.Detect(sys, lang, ext);
+            Check(tabs.Count == stock.Count + 1 && tabs.Single(t => t.Added).Page == two && tabs.Single(t => t.Added).Label == "B2",
+                "ASUS removing one tab keeps the other and its label");
+            Check(!AwardSetup.Parse(sys, lang).Items.Any(i => i.Page == one), "ASUS removed tab leaves no lines");
+
+            // taking the last line off (as in the setup screen) frees the slot too
+            int line = AwardSetup.Parse(sys, lang).Items.Single(i => i.Page == two).Offset;
+            TweaksMenu.RemoveItem(sys, lang, ext, line);
+            TweaksMenu.EnsureNotEmpty(sys, ref lang, two);
+            Check(sys.SequenceEqual(before), "ASUS removing all added tabs restores the system BIOS");
+
+            // a slot left behind by an earlier version is used again
+            int slots = 0;
+            for (; slots < 6; slots++)
+            {
+                int p;
+                try { p = SetupTabs.Add(sys, ref lang, "T"); }
+                catch (InvalidOperationException) { break; }
+                TweaksMenu.RemoveItem(sys, lang, ext, AwardSetup.Parse(sys, lang).Items.Single(i => i.Page == p).Offset);
+            }
+            Check(slots == 6 && added().Length == 1, "ASUS abandoned tab slots are reused");
         }
     }
 
@@ -2876,6 +2952,40 @@ static class ImageRegression
         setup = AmiSetup.Load(bios);
         put(setup.DeleteSettings(page(), page().Lines.Where(l => l.Item != null && (l.Item.Name.Trim() == "Drive" || l.Item.Name.Trim() == "Row")).ToList()));
         Check(!bios.HasRomsipCopies && writes() == 3 && sector(bios.Build(null)).SequenceEqual(stock), "AMI ROMSIP settings deleted, the tables as before");
+
+        // the setting that chooses a stored table, from a set, with another ROMSIP setting on top
+        var random = new Random(3);
+        Func<byte[]> any = () => { var t = new byte[Romsip.TableSize]; random.NextBytes(t); Buffer.BlockCopy(stock, 0xF00, t, 0, 0x10); return t; };
+        var chooser = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = "Chooser", Help = "" } };
+        chooser.Item.Options.AddRange(new[] { "Auto", "One", "Two" });
+        chooser.Item.CmosMask = 3;
+        chooser.Profiles.AddRange(new[] { new RomsipProfiles.Profile { Label = "One", Table = any() }, new RomsipProfiles.Profile { Label = "Two", Table = any() } });
+        var stored = TweakSet.FromXml(new TweakSet { Name = "Stored", Settings = { chooser, plain("Row", NftAction.MakeRomsipAddress(0x84, true)) } }.ToXml());
+        put(setup.AddSet(page(), setup.Usable(stored, notHere)));
+        bios = AmiBios.Load(bios.Build(null));
+        setup = AmiSetup.Load(bios);
+        Func<TweakSetting, bool> kept = s => s.Profiles.Count == 2 && s.Writes.Count == 0 && s.Profiles.Zip(chooser.Profiles, (a, c) => a.Label == c.Label && a.Table.SequenceEqual(c.Table)).All(x => x);
+        Check(setup.RomsipChooser == item("Chooser") && kept(setup.ReadSetting(item("Chooser"))) && kept(setup.ReadSet("Copy", page().Lines).Settings.Single(s => s.Item.Name == "Chooser")) &&
+            bios.BootChecksumOk && sum(sector(bios.Build(null))) == sum(stock), "AMI chooser of stored ROMSIP tables: " + setup.WritesText(item("Chooser")));
+        Check(setup.ChangeSetting(item("Chooser"), setup.ReadSetting(item("Chooser"))).Changes.Count == 0, "AMI chooser saved without a change");
+        var full = Enumerable.Range(1, RomsipAmi.MaxProfiles).Select(i => new RomsipProfiles.Profile { Label = "Table " + i, Table = any() }).ToList();
+        put(setup.SetProfiles(null, full));
+        Check(setup.ReadSetting(item("Chooser")).Profiles.Zip(full, (a, c) => a.Label == c.Label && a.Table.SequenceEqual(c.Table)).Count(x => x) == RomsipAmi.MaxProfiles && item("Chooser").CmosBytes().Single().Value >= 15, "AMI chooser with all stored tables there is room for");
+        full[0].Table = any();
+        var swap = setup.SetProfiles(null, full);
+        Check(swap.Changes.Count > 0, "AMI chooser: another table under the same name is a change");
+        put(swap);
+        Check(setup.ReadSetting(item("Chooser")).Profiles[0].Table.SequenceEqual(full[0].Table), "AMI chooser: the other table is stored");
+        string refused = null;
+        try { setup.AddSet(page(), stored); } catch (InvalidOperationException ex) { refused = ex.Message; }
+        Check(refused != null && refused.Contains("already"), "AMI second chooser refused");
+        put(setup.RemoveProfiles());
+        Check(bios.HasRomsipCopies && setup.RomsipChooser == null && bios.RomsipStored.Count == 0, "AMI chooser removed, the other ROMSIP setting stays");
+        put(setup.DeleteSettings(page(), page().Lines.Where(l => l.Item != null && l.Item.Name.Trim() == "Row").ToList()));
+        put(setup.SetProfiles(page(), full));
+        Check(item("ROMSIP Table").Options.Count == full.Count + 1, "AMI chooser made without a set");
+        put(setup.RemoveProfiles());
+        Check(!bios.HasRomsipCopies && writes() == 3 && sector(bios.Build(null)).SequenceEqual(stock), "AMI chooser gone, the tables as before");
     }
 
     /// <summary>A set saved from an extension goes on a BIOS page, without the readouts that only an extension page has.</summary>

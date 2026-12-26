@@ -912,7 +912,7 @@ namespace NF2BiosTool
         private void EditProfiles()
         {
             var info = actions.ProfilesInfo?.Invoke();
-            if (info == null) { Dialogs.Warning(Window.GetWindow(this), "Setup ROMSIP profiles", "Open an Award BIOS first."); return; }
+            if (info == null) { Dialogs.Warning(Window.GetWindow(this), "Setup ROMSIP profiles", "Open a BIOS first."); return; }
             var sources = new List<RomsipProfilesDialog.Source>();
             if (current != null) sources.Add(new RomsipProfilesDialog.Source { Name = "Image: this BIOS's tables", Tables = () => Clone(current), Role = RoleText });
             if (work != null && current != null && Romsip.CountDifferences(current, work) > 0)

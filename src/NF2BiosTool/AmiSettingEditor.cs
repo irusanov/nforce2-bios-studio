@@ -125,6 +125,50 @@ namespace NF2BiosTool
             return preview.Set.Settings.Any(s => s.Item.CmosIndex == index && s.Item.CmosMask == mask && s.Writes.Any(w => w.IsRomsip));
         }
 
+        /// <summary>The stored ROMSIP tables of an AMI image, for the window that edits them.</summary>
+        private RomsipProfiles.Info AmiProfilesInfo()
+        {
+            var amiSetup = cmosMap as AmiSetup;
+            string problem = amiSetup == null ? "the setup of this image could not be read." : amiSetup.RomsipProblem ?? amiSetup.WritesProblem;
+            var info = new RomsipProfiles.Info { Ami = true, Reason = problem };
+            if (problem != null) return info;
+            info.LongestLabel = Math.Min(info.LongestLabel, amiSetup.MaxOption);
+            var chooser = amiSetup.RomsipChooser;
+            info.State = chooser == null ? RomsipProfiles.HookState.Ready : RomsipProfiles.HookState.Applied;
+            if (chooser == null) return info;
+            var bits = chooser.CmosBytes().First();
+            info.CmosIndex = bits.Key;
+            info.CmosMask = bits.Value;
+            info.Profiles.AddRange(amiSetup.ReadSetting(chooser).Profiles);
+            return info;
+        }
+
+        private const int NewAmiProfileField = 0x100;   // plus the number of the page
+
+        /// <summary>The setting that chooses the table, or the pages a new one can go on.</summary>
+        private List<RomsipProfileField> AmiProfileFields()
+        {
+            var amiSetup = cmosMap as AmiSetup;
+            if (amiSetup == null) return new List<RomsipProfileField>();
+            var chooser = amiSetup.RomsipChooser;
+            if (chooser != null)
+            {
+                var bits = chooser.CmosBytes().First();
+                return new List<RomsipProfileField> { new RomsipProfileField { Text = string.Format("{0}   (CMOS {1})", chooser.Name.Trim(), chooser.CmosText), CmosIndex = bits.Key, Mask = bits.Value } };
+            }
+            return amiSetup.Pages.Select((p, i) => new RomsipProfileField { Text = string.Format("New setting \"ROMSIP Table\" on {0}", p.Title), CmosIndex = NewAmiProfileField + i, Mask = 0x0F }).ToList();
+        }
+
+        /// <summary>Stores these tables with the setting that chooses one; null takes both out.</summary>
+        private bool ApplyAmiProfiles(IList<RomsipProfiles.Profile> profiles, int index)
+        {
+            var amiSetup = cmosMap as AmiSetup;
+            if (amiSetup == null) return false;
+            bool add = amiSetup.RomsipChooser == null;
+            if (add && (profiles == null || AmiSetupWithRoom() == null)) return false;
+            return ApplyAmiEdit("ROMSIP profiles", s => profiles == null ? s.RemoveProfiles() : s.SetProfiles(add ? s.Pages[index - NewAmiProfileField] : null, profiles));
+        }
+
         /// <summary>Asked once per image, when the first setting that changes the ROMSIP tables goes in.</summary>
         private bool ConfirmAmiRomsip(Window owner)
         {
@@ -227,6 +271,8 @@ namespace NF2BiosTool
             public bool Save(TweakSettingData data)
             {
                 var setting = ParseSetting(data);
+                // the stored ROMSIP tables aren't in the dialog
+                if (item >= 0) setting.Profiles.AddRange(Setup.ReadSetting(Item).Profiles);
                 bool same = false;
                 Func<AmiSetup, AmiSetupEdit> change;
                 if (item < 0) change = s => s.AddSetting(s.Pages[page], behind < 0 ? null : s.Pages[page].Lines[behind], setting);
