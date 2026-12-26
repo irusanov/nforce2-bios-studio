@@ -31,6 +31,9 @@ namespace NF2BiosTool.Core
         private readonly Queue<ushort> keys = new Queue<ushort>();
         private int polls, cursor, cmosIndex, cmosHighIndex;
         private byte port61;
+        private Func<uint, uint> registers;
+        private byte[] flash;
+        private uint configAddress;
         private readonly SortedList<uint, uint> blocks = new SortedList<uint, uint>(); // allocated memory: address, size
         private ushort allocatorSegment, allocatorOffset, entrySegment, entryOffset;
         private uint cmosFunctions;
@@ -61,13 +64,21 @@ namespace NF2BiosTool.Core
             {
                 var part = bios.Modules.FirstOrDefault(m => m.PartId == id);
                 if (part == null) throw new FormatException(string.Format("The image has no part {0:X2}h, which setup needs.", id));
-                return part.GetData();
+                return id == 0x04 ? AmiCurrentValues.Preview(part.GetData()) : part.GetData();
             });
         }
 
-        public static AmiSetupScreen Load(Func<byte, byte[]> part)
+        /// <summary>With registers (by the address for port CF8h) and the flash chip, so that current values are read and shown.</summary>
+        internal static AmiSetupScreen Load(AmiBios bios, Func<uint, uint> registers, byte[] flash)
         {
-            var screen = new AmiSetupScreen(part(0x1B), part(0x04), part(0x18), part(0x21));
+            return Load(id => bios.Modules.First(m => m.PartId == id).GetData(), registers, flash);
+        }
+
+        public static AmiSetupScreen Load(Func<byte, byte[]> part) { return Load(part, null, null); }
+
+        private static AmiSetupScreen Load(Func<byte, byte[]> part, Func<uint, uint> registers, byte[] flash)
+        {
+            var screen = new AmiSetupScreen(part(0x1B), part(0x04), part(0x18), part(0x21)) { registers = registers, flash = flash };
             screen.Setup = AmiSetup.Parse(screen.slab, screen.texts);
             screen.Restart(true);
             return screen;
@@ -87,7 +98,7 @@ namespace NF2BiosTool.Core
         public void Start()
         {
             pressed = false;
-            cpu = new X86Cpu(MemorySize) { Bus = this, SegmentLimitSwitch = true };
+            cpu = new X86Cpu(MemorySize) { Bus = this, SegmentLimitSwitch = true, Flash = flash };
             keys.Clear();
             Ended = false;
             Error = null;
@@ -367,6 +378,8 @@ namespace NF2BiosTool.Core
                 case 0x71: return ReadCmos(cmosIndex);
                 case 0x72: return (uint)cmosHighIndex;
                 case 0x73: return ReadCmos(0x80 | cmosHighIndex);
+                case 0xCF8: if (size == 32) return configAddress; break;
+                case 0xCFC: if (size == 32 && registers != null) return registers(configAddress); break;
             }
             return size == 8 ? 0xFF : size == 16 ? 0xFFFF : 0xFFFFFFFF;
         }
@@ -374,6 +387,7 @@ namespace NF2BiosTool.Core
         void IX86Bus.PortOut(ushort port, int size, uint value)
         {
             if (port == 0x70) cmosIndex = (int)(value & 0x7F);
+            else if (port == 0xCF8 && size == 32) configAddress = value;
             else if (port == 0x72) cmosHighIndex = (int)(value & 0x7F);
             else if (port == 0x71) cmos[cmosIndex] = (byte)value;
             else if (port == 0x73) cmos[0x80 | cmosHighIndex] = (byte)value;

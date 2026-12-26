@@ -320,11 +320,27 @@ What can be changed, with the same buttons and keys as on Award images:
   same files as on Award. Label lines go with the set. Each setting gets free CMOS bits here. Command Rate needs the Award code:
   a question names such settings before the rest is added, and a label line with nothing left below it stays out too.
 - **Settings that change the ROMSIP tables:** see [below](#romsip-settings-on-ami).
+- **Current values:** *Current values...* in the *Page* menu, see [below](#current-values-on-ami).
 - **Setup extension:** Award only. AMI pages can grow, so it isn't needed here: *Add submenu page...* makes a page in setup, and
   sets saved from an extension go onto it with *Add set to page...*.
 - **Remove:** takes an item that is on no page out for good, which makes room.
 - **Pages:** the *Page* button adds a submenu page or a page in the menu bar, renames a page and removes one. *Move to new page...* puts
   the selected lines on a page of their own. The items only a removed page showed go to *Not on a page*.
+
+#### Current values on AMI
+
+*Current values...* in the *Page* menu lists the settings of the page that write a register or the ROMSIP table. For the ticked ones setup
+shows the value the board runs with on the same line, in front of the setting's own value: `(8) [Auto]`. A set brings its marks along, so
+`EXT_Chipset_Settings` shows them as on Award, the values from the ROMSIP table too.
+
+- The BIOS's own setup program draws the lines. The tool adds a small piece of code and a list to it (part 04h) and points one entry of its
+  function table there. The part comes from the flash chip into memory of its own size, so the values take no room from the pages. Without
+  current values the part is byte for byte as before.
+- A register value comes from the first register the setting writes. A ROMSIP value comes from the table in the flash chip for the FSB
+  strap the board started with (host bridge F0h bits 0 and 3), and from the row of the CPU's multiplier (bits 31:28).
+- The value is shown as text when the setting has an option for it, otherwise as a number, in hex when the typed number is hex.
+- Label and value share 27 characters. A setting with a longer label shows none, and the log says so.
+- The setup screen preview shows question marks. Checked with the BIOS's own setup in the emulator, not on a board.
 
 #### ROMSIP settings on AMI
 
@@ -467,7 +483,7 @@ The `blankLineAbove` and `subItem` flags preserve spacing and the short line bef
 The sub-item marker is visual only. It does not create a parent link.
 Templates can omit these attributes to keep the destination's existing settings on merge when they still fit.
 
-A set saved from a Setup extension also goes on a BIOS page. Current values that are read from the loaded ROMSIP table show only on extension pages, so those settings come without them.
+A set saved from a Setup extension also goes on a BIOS page. Current values that are read from the loaded ROMSIP table show only on extension pages and AMI pages, so on an Award BIOS page those settings come without them.
 When a change or a save needs more flash space than the image has free, the tool asks before it packs modules tighter. Their contents stay the same.
 
 *Export page's settings as set...* (*Page* menu of the Setup editor) saves every setting and label line you added to the page (label, help, options with their register values, CMOS slot, register

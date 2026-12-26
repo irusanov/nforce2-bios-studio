@@ -280,6 +280,7 @@ namespace NF2BiosTool
             string writes = model.WritesText(item);
             if (writes.Length > 0) Section("Register writes", writes);
             else if (model.IsNewSetting(item)) Section("Register writes", "None: the value is only kept in CMOS.");
+            if (model.ShowsCurrent(item)) Section("Current value", "Shown in front of the setting's value.");
             Section("Page", item.PageText);
         }
 
@@ -473,6 +474,7 @@ namespace NF2BiosTool
             if (unused) add("Add menu entry for this page...", null, LinkPage);
             menu.Items.Add(new Separator());
             add("Rename page...", null, RenamePage);
+            add("Current values...", model.CurrentProblem == null ? null : "Not possible on this image: " + model.CurrentProblem, () => window.CurrentValues(page));
             add("Export page's settings as set...", null, () => window.ExportPage(page));
             add("Remove page...", model.RemovePageProblem(page), RemovePage);
             return menu;

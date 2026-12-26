@@ -187,7 +187,7 @@ namespace NF2BiosTool
             k.Children.Add(keyInMax);
             keyIn.Checked += (s,e) => keyInHex.IsEnabled = true;
             keyIn.Unchecked += (s,e) => keyInHex.IsEnabled = false;
-            if (ami == null) k.Children.Add(keyInHex);
+            k.Children.Add(keyInHex);
             bottom.Children.Add(k);
             bottom.Children.Add(hiddenHint);
             bottom.Children.Add(early);

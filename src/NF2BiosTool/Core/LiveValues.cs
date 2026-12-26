@@ -341,7 +341,7 @@ namespace NF2BiosTool.Core
             return list;
         }
 
-        private static byte[] NativeLabels(byte[] map, IList<string> options)
+        internal static byte[] NativeLabels(byte[] map, IList<string> options)
         {
             var labels = new List<byte> { map[0] };
             for (int i = 1; i < map.Length; i += 4)

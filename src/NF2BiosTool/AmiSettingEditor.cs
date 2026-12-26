@@ -20,6 +20,8 @@ namespace NF2BiosTool
         public Func<AmiSetupPage, bool> AddSet;
         public Func<AmiSetupPage, IList<AmiSetupLine>, bool> SaveSet;
         public Func<AmiSetupPage, bool> ExportPage;
+        /// <summary>Picks which settings of the page show the value the chipset runs with.</summary>
+        public Func<AmiSetupPage, bool> CurrentValues;
         public Func<bool> MakeRoom;
     }
 
@@ -33,7 +35,7 @@ namespace NF2BiosTool
         {
             return new AmiSetupView(new AmiSetupActions
             {
-                Apply = ApplyAmiEdit, OpenScreen = OpenAmiScreen, EditSetting = EditAmiSetting, AddSet = AddAmiSet, SaveSet = SaveAmiSet, ExportPage = ExportAmiPage,
+                Apply = ApplyAmiEdit, OpenScreen = OpenAmiScreen, EditSetting = EditAmiSetting, AddSet = AddAmiSet, SaveSet = SaveAmiSet, ExportPage = ExportAmiPage, CurrentValues = AmiCurrentValuesOf,
                 MakeRoom = () => MakeAmiRoom(cmosMap as AmiSetup),
             });
         }
@@ -220,6 +222,35 @@ namespace NF2BiosTool
             }
         }
 
+        /// <summary>Page menu, Current values: a list of the settings whose value can be read back.</summary>
+        private bool AmiCurrentValuesOf(AmiSetupPage page)
+        {
+            var amiSetup = cmosMap as AmiSetup;
+            if (amiSetup == null) return false;
+            try
+            {
+                var choices = page.Lines.Where(l => l.Item != null).Select(l => l.Item).Distinct().Select(i => new { Item = i, Line = amiSetup.CurrentLine(i) }).Where(c => c.Line != null).ToList();
+                var room = choices.Where(c => amiSetup.CurrentFits(c.Item, c.Line)).ToList();
+                string tight = choices.Count == room.Count ? "" : "\n\nThe label is too long to show the value beside it: " + string.Join(", ", choices.Except(room).Select(c => c.Item.Name.Trim()));
+                if (room.Count == 0)
+                {
+                    Dialogs.Show(this, "No setting on this page has a value that can be read back. Only settings that write a register or the ROMSIP table do." + tight, "Current values", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return false;
+                }
+                var dialog = new CheckListDialog("Current values", "Setup shows the value the board runs with in front of the setting's own value, such as (8) [Auto]. It comes from the first register the setting writes, or from the ROMSIP table the chipset loaded. " +
+                    "The preview shows question marks. Experimental." + tight, room.Select(c => c.Line.Description).ToList(), room.Select(c => amiSetup.ShowsCurrent(c.Item)).ToList(), "Apply") { Owner = this };
+                if (dialog.ShowDialog() != true) return false;
+                var numbers = room.Select(c => amiSetup.Items.IndexOf(c.Item)).ToList();
+                var ticked = dialog.Checked;
+                return ApplyAmiEdit("current values", s => s.SetCurrent(numbers.Where((n, i) => ticked[i]).Select(n => s.Items[n]), numbers.Where((n, i) => !ticked[i]).Select(n => s.Items[n])));
+            }
+            catch (Exception ex)
+            {
+                ShowError("Current values", ex);
+                return false;
+            }
+        }
+
         /// <summary>The settings of an AMI page for the setting dialog. Pages and items go by their number, as every save reads the setup again.</summary>
         private sealed class AmiSettingSource : ISettingSource
         {
@@ -260,6 +291,7 @@ namespace NF2BiosTool
                 data.Mask = def.CmosMask.ToString("X2");
                 data.KeyIn = def.KeyInMax > 0;
                 data.KeyInMax = def.KeyInMax > 0 ? def.KeyInMax.ToString() : "";
+                data.KeyInHex = def.KeyInHex;
                 data.HasHiddenOptions = def.Options.Contains(AmiSetup.HiddenOption);
                 data.Options.AddRange(LookupRows(def, setting.Lut));
                 data.Writes.AddRange(setting.Writes.Select(TweakWriteRow.From));

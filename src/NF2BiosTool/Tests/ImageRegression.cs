@@ -2986,6 +2986,80 @@ static class ImageRegression
         Check(item("ROMSIP Table").Options.Count == full.Count + 1, "AMI chooser made without a set");
         put(setup.RemoveProfiles());
         Check(!bios.HasRomsipCopies && writes() == 3 && sector(bios.Build(null)).SequenceEqual(stock), "AMI chooser gone, the tables as before");
+
+        // current values: made-up registers, the ROMSIP tables of the image, drawn by the BIOS's setup program
+        Func<BiosModule> client = () => bios.Modules.Single(m => m.PartId == 0x04);
+        var program = client().GetData();
+        put(setup.DeleteSettings(page(), page().Lines.Where(l => l.Item != null).ToList()));
+        var hex = plain("Hex Number", 0x80000190);
+        hex.Item.Options.Clear();
+        hex.Item.KeyInMax = 0xFF;
+        hex.Item.KeyInHex = true;
+        hex.Writes[0].WriteMask = 0xFF00;
+        hex.Writes[0].Multiplier = 0x100;
+        var named = plain("Named", 0x800000E4);
+        named.Item.Options.Clear();
+        named.Item.Options.AddRange(new[] { "Auto", "Slow", "Fast" });
+        named.Lut.AddRange(new ushort[] { 2, 1 });
+        named.Writes[0].WriteMask = 0x30;
+        named.Writes[0].Multiplier = 0x10;
+        var lower = plain("From The Table", NftAction.MakeRomsipAddress(0x14, false));
+        lower.Item.Options.Clear();
+        lower.Item.KeyInMax = 0xFF;
+        lower.Writes[0].WriteMask = 0xFF0000;
+        lower.Writes[0].Multiplier = 0x10000;
+        var row5 = plain("From The Row", NftAction.MakeRomsipAddress(0x84, true));
+        row5.Writes[0].WriteMask = 0xF00;
+        row5.Writes[0].Multiplier = 0x100;
+        var values = new TweakSet { Name = "Values", Settings = { hex, named, lower, row5, plain("No Value", 0x80000194) } };
+        foreach (var s in values.Settings.Take(4)) s.ExtensionCurrent = true;
+        put(setup.AddSet(page(), TweakSet.FromXml(values.ToXml())));
+        bios = AmiBios.Load(bios.Build(null));
+        setup = AmiSetup.Load(bios);
+        Check(setup.CurrentProblem == null && setup.Items.Count(setup.ShowsCurrent) == 4 && !setup.ShowsCurrent(item("No Value")) && item("Hex Number").Hex && setup.ReadSetting(item("Named")).ExtensionCurrent, "AMI current values come with a set");
+        var flash = bios.Build(null);
+        for (int n = 0; n < 8; n++)
+        {
+            var registers = new System.Collections.Generic.Dictionary<uint, uint>();
+            Func<uint, uint> register = x => { uint v; if (!registers.TryGetValue(x, out v)) registers[x] = v = (uint)random.Next(0x10000) << 16 | (uint)random.Next(0x10000); return v; };
+            registers[0x800000F0] = (uint)n * 0x23000000 | (uint)((n & 1) | (n & 2) << 2);
+            var live = AmiSetupScreen.Load(bios, register, flash);
+            setup = live.Setup;
+            Check(live.Open(page(), null) && live.Error == null, "AMI page with current values opens");
+            Func<string, string> drawn = name => { var text = live.Draw(); return Enumerable.Range(0, SetupText.Rows).Select(r => string.Concat(Enumerable.Range(1, 52).Select(c => text.Ch[r, c]))).Single(r => r.Contains(name + " ")); };
+            int loaded = Sector + 0xC00 + 0x100 * (n & 3), fid = (int)(registers[0x800000F0] >> 28);
+            uint speed = register(0x800000E4) >> 4 & 3;
+            Action<string, string, string> shows = (name, value, option) => Check(drawn(name).Contains(" (" + value + ") [") == (value.Length > 0) && drawn(name).Contains(option) && drawn(name).IndexOf('[') == 32, "AMI current value " + value + ": " + drawn(name));
+            shows("Hex Number", (register(0x80000190) >> 8 & 0xFF).ToString("X"), "0]");
+            shows("Named", speed == 2 ? "Slow" : speed == 1 ? "Fast" : speed.ToString(), "[Auto]");
+            shows("From The Table", flash[loaded + 0x16].ToString(), "0]");
+            shows("From The Row", (flash[loaded + 0x85 + 8 * fid] & 15).ToString(), "[Auto]");
+            Check(!drawn("No Value").Contains("("), "AMI setting without a current value");
+            if (n > 0) continue;
+            // change settings: the current value stays, the new choice is drawn
+            foreach (char c in "5a") live.Press(c);
+            live.Press(AmiSetupScreen.KeyEnter);
+            shows("Hex Number", (register(0x80000190) >> 8 & 0xFF).ToString("X"), "[5A]");
+            live.Open(page(), page().Lines.Single(l => l.Item == item("Named")));
+            live.Press(0x4E2B);
+            shows("Named", speed == 2 ? "Slow" : speed == 1 ? "Fast" : speed.ToString(), "[Slow]");
+        }
+        var question = AmiSetupScreen.Load(bios);
+        setup = question.Setup;
+        question.Open(page(), null);
+        var shot = question.Draw();
+        Check(Enumerable.Range(0, SetupText.Rows).Any(r => string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => shot.Ch[r, c])).Contains("(????) [Auto]")), "AMI preview has question marks for current values");
+        setup = AmiSetup.Load(bios);
+        var moving2 = setup.ReadSetting(item("Named"));
+        run = setup.FreeRuns(3, null).First();
+        moving2.Item.CmosIndex = run.Item1;
+        moving2.Item.CmosMask = run.Item2;
+        put(setup.ChangeSetting(item("Named"), moving2));
+        Check(setup.ShowsCurrent(item("Named")) && item("Named").CmosBytes().Single().Key == run.Item1, "AMI current value goes with the CMOS bits");
+        put(setup.SetCurrent(new[] { item("No Value") }, new[] { item("Named") }));
+        Check(setup.ShowsCurrent(item("No Value")) && !setup.ShowsCurrent(item("Named")), "AMI current values picked");
+        put(setup.DeleteSettings(page(), page().Lines.Where(l => l.Item != null).ToList()));
+        Check(client().GetData().SequenceEqual(program), "AMI setup program as before without current values");
     }
 
     /// <summary>A set saved from an extension goes on a BIOS page, without the readouts that only an extension page has.</summary>

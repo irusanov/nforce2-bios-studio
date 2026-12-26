@@ -22,6 +22,8 @@ namespace NF2BiosTool.Core
         public bool OptionsFromCode { get; internal set; }
         public int Min { get; internal set; }
         public int Max { get; internal set; }
+        /// <summary>A number that is typed and shown in hex.</summary>
+        public bool Hex { get; internal set; }
         /// <summary>Offset of the item this one depends on, -1 for none.</summary>
         public int DependsOffset { get; internal set; } = -1;
         public AmiSetupItem DependsOn { get; internal set; }
@@ -55,7 +57,7 @@ namespace NF2BiosTool.Core
                     case AmiItemKind.Date: return "Date";
                     case AmiItemKind.Time: return "Time";
                     case AmiItemKind.Password: return "Password";
-                    case AmiItemKind.Number: return string.Format("Number, {0}-{1}", Min, Max);
+                    case AmiItemKind.Number: return string.Format(Hex ? "Hex number, {0:X}-{1:X}" : "Number, {0}-{1}", Min, Max);
                     default: return OptionsFromCode ? "List, set by BIOS code" : Options.Count == 0 ? "List, options not given" : string.Format("List, {0} option{1}", Options.Count, Options.Count == 1 ? "" : "s");
                 }
             }
@@ -71,7 +73,7 @@ namespace NF2BiosTool.Core
         /// <summary>A value as setup shows it.</summary>
         public string ValueText(int value)
         {
-            return Kind == AmiItemKind.Options && value < Options.Count ? Options[value] : value.ToString();
+            return Kind == AmiItemKind.Options && value < Options.Count ? Options[value] : value.ToString(Hex ? "X" : "D");
         }
 
 
@@ -132,6 +134,8 @@ namespace NF2BiosTool.Core
         public List<string> Changes { get; } = new List<string>();
         /// <summary>The ROMSIP tables a setting chooses from, null when the edit leaves them as they are.</summary>
         internal List<byte[]> RomsipStored { get; set; }
+        /// <summary>CMOS fields of the settings that show their current value, null when the edit leaves them as they are.</summary>
+        internal HashSet<int> Shown { get; set; }
         /// <summary>Settings of the changed setup write the ROMSIP tables (RomsipAmi).</summary>
         public bool ChangesRomsip { get { return AmiRegisterWrites.Detect(Slab).Fields.Any(AmiRegisterWrites.ChangesRomsip); } }
     }
@@ -217,6 +221,9 @@ namespace NF2BiosTool.Core
             var setup = Parse(slab.GetData(), language.GetData());
             setup.romsipProblem = bios.RomsipSettingsProblem ?? RomsipAmi.Problem(setup.slabData);
             setup.romsipStored = bios.RomsipStored;
+            var client = Part(bios, 0x04);
+            setup.shownProblem = client == null ? "the image has no setup program." : AmiCurrentValues.Problem(client.GetData());
+            if (setup.shownProblem == null) setup.shown = new HashSet<int>(AmiCurrentValues.Read(client.GetData()));
             return setup;
         }
 
@@ -227,9 +234,14 @@ namespace NF2BiosTool.Core
         {
             bool romsip = edit.ChangesRomsip;
             if (romsip && bios.RomsipSettingsProblem != null) throw new InvalidOperationException("Settings can't change the ROMSIP tables of this image: " + bios.RomsipSettingsProblem);
+            var client = Part(bios, 0x04);
+            byte[] clientData = client == null ? null : client.GetData(), clientNew = clientData;
+            if (client != null && AmiCurrentValues.Problem(clientData) == null)
+                clientNew = Parse(edit.Slab, edit.Language).ShowValues(clientData, edit.Shown ?? new HashSet<int>(AmiCurrentValues.Read(clientData)), edit.Changes);
             var language = Part(bios, 0x21);
             if (!language.GetData().SequenceEqual(edit.Language)) bios.ReplaceModule(language, edit.Language, null);
             bios.ReplaceModule(Part(bios, 0x1B), edit.Slab, null);
+            if (client != null && !clientNew.SequenceEqual(clientData)) bios.ReplaceModule(client, clientNew, null);
             bool chooses = AmiRegisterWrites.Detect(edit.Slab).Fields.Any(RomsipAmi.IsChooser);
             bios.SetRomsipCopies(romsip, chooses ? edit.RomsipStored ?? bios.RomsipStored : new List<byte[]>());
         }
@@ -494,6 +506,7 @@ namespace NF2BiosTool.Core
             {
                 item.Min = Word(code, p);
                 item.Max = Word(code, p + 2);
+                item.Hex = (code[p + 4] & NumberHex) != 0;
                 p += 5;
             }
             else if (item.Kind == AmiItemKind.Options)

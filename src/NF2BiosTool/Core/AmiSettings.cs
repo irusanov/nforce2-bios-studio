@@ -18,7 +18,7 @@ namespace NF2BiosTool.Core
     {
         private const int NewItem = 1;  // stands for the offset of an item that has none yet; the setup tables are never there
         private const byte ItemFlags = 1; // access level User, as most items of the BIOS
-        private const int NumberDigits = 3;
+        private const int NumberDigits = 3, NumberHex = 0x40;   // digits that can be typed, and in hex
         public const int HelpWidth = 22;  // the help box cuts longer lines, also those of the BIOS itself
 
         private AmiRegisterWrites.Info writes;
@@ -193,7 +193,11 @@ namespace NF2BiosTool.Core
             setting.Item.Help = item.Help.TrimEnd();
             setting.Item.CmosIndex = used.Key;
             setting.Item.CmosMask = used.Value;
-            if (item.Kind == AmiItemKind.Number) setting.Item.KeyInMax = item.Max;
+            if (item.Kind == AmiItemKind.Number)
+            {
+                setting.Item.KeyInMax = item.Max;
+                setting.Item.KeyInHex = item.Hex;
+            }
             else
             {
                 setting.Item.Options.AddRange(item.Options);
@@ -221,6 +225,7 @@ namespace NF2BiosTool.Core
                 setting.Relative = field.Relative;
                 setting.Early = field.Early;
             }
+            setting.ExtensionCurrent = ShowsCurrent(item);
             return setting;
         }
 
@@ -299,8 +304,11 @@ namespace NF2BiosTool.Core
             var copy = Parse(first.Slab, first.Language);
             copy.romsipProblem = romsipProblem;
             copy.romsipStored = first.RomsipStored ?? romsipStored;
+            copy.shownProblem = shownProblem;
+            copy.shown = first.Shown ?? shown;
             var second = next(copy);
             second.RomsipStored = second.RomsipStored ?? first.RomsipStored;
+            second.Shown = second.Shown ?? first.Shown;
             second.Changes.InsertRange(0, first.Changes);
             return second;
         }
@@ -401,7 +409,7 @@ namespace NF2BiosTool.Core
                 int text = TextNumber(indent + name, texts);
                 var data = new List<byte> { (byte)(def.KeyInMax > 0 ? AmiItemKind.Number : AmiItemKind.Options), (byte)text, (byte)(text >> 8), (byte)field, (byte)(field >> 8 | width << 4),
                     (byte)(flags | (help.Length > 0 ? ItemFlagHelp : 0)) };
-                if (def.KeyInMax > 0) data.AddRange(new byte[] { 0, 0, (byte)def.KeyInMax, 0, NumberDigits });
+                if (def.KeyInMax > 0) data.AddRange(new byte[] { 0, 0, (byte)def.KeyInMax, 0, (byte)(def.KeyInHex ? NumberHex | (def.KeyInMax > 15 ? 2 : 1) : NumberDigits) });
                 else data.Add(2);
                 if (help.Length > 0)
                 {
@@ -468,6 +476,12 @@ namespace NF2BiosTool.Core
                 fields.Insert(position, write);
             }
             edit = SyncWrites(edit, fields);
+
+            // the current value goes with the CMOS bits
+            var show = new HashSet<int>(shown);
+            bool had = item != null && show.Remove(FieldWord(item));
+            if (had || setting.ExtensionCurrent || setting.CurrentInline.HasValue) show.Add(field | width << 12);
+            if (shownProblem == null && !show.SetEquals(shown)) edit.Shown = show;
             if (setting.Profiles.Count > 0)
             {
                 edit.RomsipStored = setting.Profiles.Select(p => (byte[])p.Table.Clone()).ToList();
@@ -475,6 +489,62 @@ namespace NF2BiosTool.Core
             }
             return edit;
         }
+
+        #region Current values
+
+        private const int LineRoom = 27;    // from the start of a label to the place of a current value, without its brackets
+        private string shownProblem;
+        private HashSet<int> shown = new HashSet<int>();
+
+        /// <summary>Why pages can't show current values on this image, null when they can.</summary>
+        public string CurrentProblem { get { return shownProblem; } }
+
+        private static int FieldWord(AmiSetupItem item) { return item.Fields.Count == 1 ? item.Fields[0].Key | (item.Fields[0].Value & 15) << 12 : 0; }
+
+        /// <summary>The page shows the value the chipset runs with beside the setting.</summary>
+        public bool ShowsCurrent(AmiSetupItem item) { return item.Fields.Count == 1 && shown.Contains(FieldWord(item)); }
+
+        /// <summary>What the current value of a setting is read from, null when there is no such place: without register writes, for example.</summary>
+        public LiveLine CurrentLine(AmiSetupItem item)
+        {
+            var field = WritesOf(item);
+            if (field == null || RomsipAmi.IsChooser(field) || SettingProblem(item) != null) return null;
+            var setting = ReadSetting(item);
+            var line = LiveValues.ExtensionField(setting);
+            if (line == null) return null;
+            byte[] map;
+            line.Format = LiveValues.CurrentFormat(setting, line, out map);
+            if (map != null) line.Labels = LiveValues.NativeLabels(map, setting.Item.Options);
+            return line;
+        }
+
+        /// <summary>The current value has room between the label and the value of the setting.</summary>
+        public bool CurrentFits(AmiSetupItem item, LiveLine line) { return Text(Word(code, item.NameAt)).TrimEnd().Length + line.Placeholder.Length <= LineRoom; }
+
+        /// <summary>Shows or hides current values. Those that don't fit are left out and named in the changes.</summary>
+        public AmiSetupEdit SetCurrent(IEnumerable<AmiSetupItem> on, IEnumerable<AmiSetupItem> off)
+        {
+            if (shownProblem != null) throw new InvalidOperationException("This image can't show current values: " + shownProblem);
+            var edit = new AmiSetupEdit { Slab = slabData, Language = languageData, Shown = new HashSet<int>(shown) };
+            foreach (var item in off) if (edit.Shown.Remove(FieldWord(item))) edit.Changes.Add(item.Name.Trim() + " no longer shows its current value");
+            foreach (var item in on) if (edit.Shown.Add(FieldWord(item))) edit.Changes.Add(item.Name.Trim() + " shows its current value");
+            return edit;
+        }
+
+        /// <summary>The setup program with the current values of these CMOS fields. A field without a setting, a register or room goes.</summary>
+        private byte[] ShowValues(byte[] client, HashSet<int> fields, List<string> log)
+        {
+            var list = new List<AmiCurrentValues.ShownValue>();
+            foreach (var item in Items.Where(i => i.Fields.Count == 1 && fields.Contains(FieldWord(i))))
+            {
+                var line = CurrentLine(item);
+                if (line != null && CurrentFits(item, line)) list.Add(new AmiCurrentValues.ShownValue { Field = FieldWord(item), Line = line });
+                else log.Add(item.Name.Trim() + (line == null ? ": no register shows its current value" : ": the label leaves no room for the current value"));
+            }
+            return AmiCurrentValues.Apply(client, list);
+        }
+
+        #endregion
 
         /// <summary>Stores ROMSIP tables with the setting that chooses one of them. The setting is made on the page when there is none yet.</summary>
         public AmiSetupEdit SetProfiles(AmiSetupPage page, IList<RomsipProfiles.Profile> profiles)

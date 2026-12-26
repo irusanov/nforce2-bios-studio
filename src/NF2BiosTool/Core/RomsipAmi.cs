@@ -59,6 +59,14 @@ namespace NF2BiosTool.Core
         /// <summary>The place of a pattern that must be there once.</summary>
         private static int Only(byte[] d, string pattern)
         {
+            int found = FindOnly(d, pattern);
+            if (found < 0) throw new FormatException(Unknown);
+            return found;
+        }
+
+        /// <summary>The same, -1 when the pattern is not there or more than once.</summary>
+        internal static int FindOnly(byte[] d, string pattern)
+        {
             var what = pattern.Split(' ').Select(x => x == "?" ? -1 : Convert.ToInt32(x, 16)).ToArray();
             int found = -1;
             for (int i = 0; i + what.Length <= d.Length; i++)
@@ -66,10 +74,9 @@ namespace NF2BiosTool.Core
                 int k = 0;
                 while (k < what.Length && (what[k] < 0 || d[i + k] == what[k])) k++;
                 if (k < what.Length) continue;
-                if (found >= 0) throw new FormatException(Unknown);
+                if (found >= 0) return -1;
                 found = i;
             }
-            if (found < 0) throw new FormatException(Unknown);
             return found;
         }
 
