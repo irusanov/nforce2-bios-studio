@@ -1,6 +1,6 @@
 """Assembles MultiplierSmi.asm (nasm) and writes Core/MultiplierSmi.g.cs: the code for origin 0 / port base 0 plus the
 offsets of the 16-bit words that need the origin or the port base added. The variant with the Setup item only appends code,
-which is written as a second array. Run from anywhere: python GenerateMultiplier.py"""
+which is written as a second array, and so does the variant for AMI BIOSes (a third array). Run from anywhere: python GenerateMultiplier.py"""
 import os
 import re
 import subprocess
@@ -11,10 +11,10 @@ SOURCE = os.path.join(HERE, "MultiplierSmi.asm")
 TARGET = os.path.join(HERE, "..", "Core", "MultiplierSmi.g.cs")
 
 
-def build(origin, pm, setup=True):
+def build(origin, pm, tail="SETUP"):
     with tempfile.TemporaryDirectory() as folder:
         out = os.path.join(folder, "out.bin")
-        subprocess.check_call(["nasm", "-f", "bin", "-DORIGIN=%d" % origin, "-DPM=%d" % pm] + ["-DSETUP"] * setup + [SOURCE, "-o", out])
+        subprocess.check_call(["nasm", "-f", "bin", "-DORIGIN=%d" % origin, "-DPM=%d" % pm] + (["-D" + tail] if tail else []) + [SOURCE, "-o", out])
         with open(out, "rb") as f:
             return bytearray(f.read())
 
@@ -23,9 +23,9 @@ def word(d, i):
     return d[i] | d[i + 1] << 8
 
 
-def fixups(origin_step, pm_step):
+def fixups(origin_step, pm_step, tail="SETUP"):
     """Words that follow the step; the low bytes of both steps are not zero, so every fixup shows in its first byte."""
-    a, b = build(0x6458, 0x4400), build(0x6458 + origin_step, 0x4400 + pm_step)
+    a, b = build(0x6458, 0x4400, tail), build(0x6458 + origin_step, 0x4400 + pm_step, tail)
     assert len(a) == len(b)
     found, i, step = [], 0, origin_step + pm_step
     while i < len(a):
@@ -37,25 +37,37 @@ def fixups(origin_step, pm_step):
     return found
 
 
-def main():
-    code = build(0x6458, 0x4400)
-    plain = build(0x6458, 0x4400, False)
-    split = len(plain)
-    assert code[:split] == plain
-    origin, ports = fixups(0x0111, 0), fixups(0, 0x0111)
+def relocatable(split, tail):
+    """The code for origin 0 / port base 0 and its fixups. The part before split is the same in every variant."""
+    code = build(0x6458, 0x4400, tail)
+    assert code[:split] == build(0x6458, 0x4400, None)
+    origin, ports = fixups(0x0111, 0, tail), fixups(0, 0x0111, tail)
     for at, value in [(i, 0x6458) for i in origin] + [(i, 0x4400) for i in ports]:
         v = (word(code, at) - value) & 0xFFFF
         code[at], code[at + 1] = v & 255, v >> 8
+    return code, origin, ports
+
+
+def labels(tail, *names):
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, "out.lst")
-        subprocess.check_call(["nasm", "-f", "bin", "-DORIGIN=0", "-DSETUP", SOURCE, "-o", os.path.join(folder, "out.bin"), "-l", path])
+        subprocess.check_call(["nasm", "-f", "bin", "-DORIGIN=0", "-D" + tail, SOURCE, "-o", os.path.join(folder, "out.bin"), "-l", path])
         with open(path) as f:
             listing = f.read()
     entry = {}
-    for name in ("fidcmd", "fidchg", "acpion", "v_acpi", "setup_tail", "p_tasks", "postcmd", "v_mhz"):
+    for name in names:
         after = re.split(r"(?m)^ *\d+ +%s:" % name, listing)[1]
         entry[name] = int(re.search(r"(?m)^ *\d+ ([0-9A-F]{8}) ", after).group(1), 16)
-    assert entry["setup_tail"] == split
+    return entry
+
+
+def main():
+    split = len(build(0x6458, 0x4400, None))
+    code, origin, ports = relocatable(split, "SETUP")
+    ami, ami_origin, ami_ports = relocatable(split, "AMI")
+    entry = labels("SETUP", "fidcmd", "fidchg", "acpion", "v_acpi", "setup_tail", "p_tasks", "postcmd", "v_mhz")
+    entry.update(labels("AMI", "a_next", "amientry", "a_acpi", "a_ret"))
+    assert entry["setup_tail"] == split and entry["a_next"] == split
 
     def rows(part):
         return "".join("            " + "".join("0x%02x," % b for b in part[i:i + 32]) + "\n" for i in range(0, len(part), 32))
@@ -69,11 +81,16 @@ def main():
                 "        private const int SwitchEntry = 0x%X, OneByteEntry = 0x%X, AcpiOnEntry = 0x%X, AcpiOnNext = 0x%X;\n" %
                 (entry["fidchg"], entry["fidcmd"], entry["acpion"], entry["v_acpi"]) +
                 "        private const int PostEntry = 0x%X, PostTasksAt = 0x%X, PostMhzAt = 0x%X;\n" % (entry["postcmd"], entry["p_tasks"], entry["v_mhz"]) +
+                "        private const int AmiNextAt = 0x%X, AmiEntry = 0x%X, AmiReturn = 0x%X, AmiAcpiOnAt = 0x%X;\n" %
+                (entry["a_next"], entry["amientry"], entry["a_ret"], entry["a_acpi"] + 1) +
                 offsets("OriginAt", [i for i in origin if i < split]) + offsets("PortAt", [i for i in ports if i < split]) +
                 offsets("SetupOriginAt", [i for i in origin if i >= split]) + offsets("SetupPortAt", [i for i in ports if i >= split]) +
+                offsets("AmiOriginAt", [i for i in ami_origin if i >= split]) + offsets("AmiPortAt", [i for i in ami_ports if i >= split]) +
                 "        private static readonly byte[] Code = {\n" + rows(code[:split]) + "        };\n"
                 "        /// <summary>Follows Code in the variant with the Setup item.</summary>\n"
-                "        private static readonly byte[] SetupCode = {\n" + rows(code[split:]) + "        };\n    }\n}\n")
+                "        private static readonly byte[] SetupCode = {\n" + rows(code[split:]) + "        };\n"
+                "        /// <summary>Follows Code on AMI BIOSes.</summary>\n"
+                "        private static readonly byte[] AmiCode = {\n" + rows(ami[split:]) + "        };\n    }\n}\n")
 
 
 if __name__ == "__main__":

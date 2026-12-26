@@ -3631,8 +3631,9 @@ namespace NF2BiosTool
             MultiplierButton.IsEnabled = MultiplierSetupButton.IsEnabled = MultiplierRemoveButton.IsEnabled = false;
             MultiplierSetupButton.Content = "Add and set from Setup";
             MultiplierButton.Content = "Add multiplier patch";
-            MultiplierCard.State = "Award BIOS images only.";
+            MultiplierCard.State = "Award and AMI BIOS images only.";
             MultiplierCard.Status = PatchStatus.Unavailable;
+            if (bios is AmiBios) { RefreshAmiMultiplier(); return; }
             if (award == null) return;
             var info = MultiplierInfo(award);
             MultiplierCard.State = info.ToString();
@@ -3662,6 +3663,19 @@ namespace NF2BiosTool
         }
 
         private static AwardModule ExtModule(AwardBios award) { return award.Modules.FirstOrDefault(m => m.TypeId == 0x407F); }
+
+        private bool IsAmiNForce2 { get { return bios is AmiBios && bios.RomsipTablesOffset >= 0; } }
+
+        private void RefreshAmiMultiplier()
+        {
+            var info = MultiplierSmi.DetectAmi(SafeData(SlabModule()), IsAmiNForce2);
+            bool fits = info.State != MultiplierSmi.State.Unsupported;
+            MultiplierCard.State = info + (fits ? " The tool can't take the multiplier from Setup on AMI BIOSes, so the patch only works from Windows." : "");
+            MultiplierCard.Status = info.State == MultiplierSmi.State.OtherVersion ? PatchStatus.Update : StatusOf(fits, info.State == MultiplierSmi.State.Applied);
+            MultiplierButton.IsEnabled = info.CanApply;
+            if (info.State == MultiplierSmi.State.OtherVersion) MultiplierButton.Content = "Update multiplier patch";
+            MultiplierRemoveButton.IsEnabled = info.CanRemove;
+        }
 
         /// <summary>The patch uses the BIOS's own multiplier item, but the BIOS still sets the CPU's pins from it.</summary>
         private bool MultiplierPinsMissing(AwardBios award, MultiplierSmi.Info info)
@@ -3869,8 +3883,28 @@ namespace NF2BiosTool
 
         private void MultiplierRemoveButton_Click(object sender, RoutedEventArgs e) { MultiplierPatch(false); }
 
+        private void AmiMultiplierPatch(bool add)
+        {
+            var slab = SlabModule();
+            if (slab == null) return;
+            try
+            {
+                byte[] old = slab.GetData(), data = add ? MultiplierSmi.ApplyAmi(old, IsAmiNForce2) : MultiplierSmi.RemoveAmi(old, IsAmiNForce2);
+                bios.ReplaceModule(slab, data, null);
+                Log(string.Format(add ? "Multiplier patch added to {0} ({1:N0} -> {2:N0} bytes)" : "Multiplier patch removed from {0} ({1:N0} -> {2:N0} bytes)",
+                    slab.Name, old.Length, data.Length));
+            }
+            catch (Exception ex)
+            {
+                ShowError("Multiplier patch", ex);
+                return;
+            }
+            RefreshAll();
+        }
+
         private void MultiplierPatch(bool add)
         {
+            if (bios is AmiBios) { AmiMultiplierPatch(add); return; }
             var award = bios as AwardBios;
             var module = SmmModule(award);
             if (module == null) return;
@@ -3979,6 +4013,12 @@ namespace NF2BiosTool
         {
             var award = bios as AwardBios;
             if (award != null) return award.SystemModule;
+            return SlabModule();
+        }
+
+        /// <summary>The part with the BIOS code of an AMI image, otherwise null.</summary>
+        private AmiModule SlabModule()
+        {
             var ami = bios as AmiBios;
             return ami == null ? null : ami.Modules.FirstOrDefault(m => m.PartId == 0x1B);
         }

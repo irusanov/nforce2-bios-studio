@@ -90,7 +90,7 @@ static class ImageRegression
             return;
         }
         byte[] b = File.ReadAllBytes(args[0]);
-        if (AmiBios.IsAmiImage(b)) { TestAmiScreen(b); TestAmiClkCtl(b); TestAmiRoom(b); return; }
+        if (AmiBios.IsAmiImage(b)) { TestAmiScreen(b); TestAmiClkCtl(b); TestAmiMultiplier(b); TestAmiRoom(b); return; }
         var a = AwardBios.Load(b);
         Check(a.ChecksumOffset == Global && a.Modules.Count == 10 && a.RomsipOffset == 0xAD25 &&
             b[0x33A94] == 0x90 && a.Build(null).SequenceEqual(b), "NF7D_27 baseline");
@@ -2759,6 +2759,61 @@ static class ImageRegression
         data = (byte[])part.GetData().Clone();
         ClkCtl.Restore(data);
         Check(data.SequenceEqual(AmiBios.Load(image).Modules.First(m => m.PartId == 0x1B).GetData()), "AMI CLK_CTL restore");
+    }
+
+    /// <summary>The multiplier patch on a real AMI image: together with the CLK_CTL and Setup edits, saved, updated and removed.</summary>
+    static void TestAmiMultiplier(byte[] image)
+    {
+        var bios = AmiBios.Load(image);
+        var slab = bios.Modules.First(m => m.PartId == 0x1B);
+        byte[] stock = slab.GetData();
+        var info = MultiplierSmi.DetectAmi(stock, true);
+        Check(info.State == MultiplierSmi.State.Stock && info.Port == 0x412E, "AMI multiplier patch fits: " + info);
+
+        byte[] data = MultiplierSmi.ApplyAmi(stock, true);
+        int start, old;
+        byte[] before = AmiSetup.Section(stock, "SMI_STRUCSEG", out old), after = AmiSetup.Section(data, "SMI_STRUCSEG", out start);
+        int added = after.Length - before.Length;
+        Check(start == old && data.Length == stock.Length + added && before.Where((x, i) => x != after[i]).Count() <= 4 &&
+            data.Take(start).Where((x, i) => x != stock[i]).Count() <= 4 && data.Skip(start + after.Length).SequenceEqual(stock.Skip(start + before.Length)),
+            "AMI multiplier patch changes one handler address and one section length");
+        // "push ax; push dx; mov dx,4101h" at the new address of the handler
+        int record = Enumerable.Range(0, before.Length).First(i => before[i] != after[i]) / 24 * 24;
+        int entry = BitConverter.ToUInt16(after, record + 20) + BitConverter.ToUInt16(after, record + 22) * 16 - (int)AmiSetup.SectionAddress(data, "SMI_STRUCSEG");
+        Check(after.Skip(entry).Take(5).SequenceEqual(new byte[] { 0x50, 0x52, 0xBA, 0x01, 0x41 }), "AMI multiplier handler address");
+
+        // another command and port in the BIOS: the handler follows, a taken command is refused
+        var moved = (byte[])stock.Clone();
+        for (int i = 0; i + 0x35 < moved.Length; i++)
+            if (Encoding.ASCII.GetString(moved, i, 4) == "FACP" && BitConverter.ToInt32(moved, i + 0x30) == 0x412E) { moved[i + 0x31] = 0x15; moved[i + 0x34] = 0xA1; }
+        int codeAt;
+        byte[] smm = AmiSetup.Section(moved, "SMI_BSPCSEG", out codeAt);
+        for (int i = codeAt; i < codeAt + smm.Length - 3; i++)
+            if (moved[i] == 0xBA && moved[i + 2] == 0x41) moved[i + 2] = 0x15;
+        info = MultiplierSmi.DetectAmi(moved, true);
+        byte[] movedRecords = info.CanApply ? AmiSetup.Section(MultiplierSmi.ApplyAmi(moved, true), "SMI_STRUCSEG", out start) : new byte[0];
+        Check(info.Port == 0x152E && movedRecords.Length == after.Length && movedRecords.Where((x, i) => x != after[i]).Distinct().OrderBy(x => x).SequenceEqual(new byte[] { 0x15, 0xA1 }),
+            "AMI multiplier patch takes port and ACPI command from the BIOS");
+        moved[codeAt] = 0xB0;
+        Check(MultiplierSmi.DetectAmi(moved, true).State == MultiplierSmi.State.Unsupported && MultiplierSmi.DetectAmi(stock, false).State == MultiplierSmi.State.Unsupported,
+            "AMI multiplier patch refused: command in use, no nForce2");
+        AmiSetup.Section(data, "SMI_STRUCSEG", out start);
+
+        bios.ReplaceModule(slab, data, null);
+        var setup = AmiSetup.Load(bios);
+        AmiSetup.Replace(bios, setup.AddRoom());
+        var saved = AmiBios.Load(bios.Build(null));
+        var part = saved.Modules.First(m => m.PartId == 0x1B);
+        Check(saved.AreaChecksumOk && saved.BootChecksumOk && MultiplierSmi.DetectAmi(part.GetData(), true).State == MultiplierSmi.State.Applied &&
+            AmiSetup.Load(saved).RoomAdded && ClkCtl.Detect(part.GetData()).IsStock, "AMI multiplier patch saved together with more setup room");
+
+        // another version of the handler is updated, and removing either gives the original
+        var other = (byte[])data.Clone();
+        other[start + after.Length - 1] ^= 0xFF;
+        Check(MultiplierSmi.DetectAmi(other, true).State == MultiplierSmi.State.OtherVersion && MultiplierSmi.ApplyAmi(other, true).SequenceEqual(data), "AMI multiplier patch update");
+        Check(MultiplierSmi.RemoveAmi(data, true).SequenceEqual(stock) && MultiplierSmi.RemoveAmi(other, true).SequenceEqual(stock), "AMI multiplier patch removed");
+        var room = (byte[])part.GetData();
+        Check(MultiplierSmi.DetectAmi(MultiplierSmi.RemoveAmi(room, true), true).State == MultiplierSmi.State.Stock, "AMI multiplier patch removed, the setup room stays");
     }
 
     static void TestAmi()

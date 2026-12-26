@@ -663,3 +663,76 @@ cmsum:                            ; BX = sum of the bank, ZF = 1 if the stored o
 v_mhz:                            ; where POST keeps the CPU clock in MHz, relative to its BP (MultiplierPost.cs finds it), 0 = unknown
         dw 0
 %endif
+
+%ifdef AMI
+; ---------------------------------------------------------------------------
+; Host for AMI BIOSes (Core/MultiplierAmi.cs). The numbers are those of the ASRock K7NF2-RAID. There the SMM entry calls a list of handlers (the $SMIxx records of
+; SMI_STRUCSEG) until one returns AX = 0. POST puts $SMIED (command DEh) first and always switches it on; its record points to
+; amientry, which takes B0h and 60h-7Fh, lifts the limits at the command that turns ACPI on (E1h, filled in from the ACPI table; the BIOS's own handler then does the rest) and passes
+; everything else on.
+; SMBASE is 98000h. With CS = A000h = SMBASE + 8000h the save state is at offset 7Exxh/7Fxxh, as on Award. The stack of the BIOS
+; (A760:0800 down) is in the same 64 KB and is used through SS = A000h. PM = 4100h: ports 412Eh/412Fh.
+a_next:                           ; the BIOS's own handler (MultiplierAmi.cs fills it in)
+        dd 0
+a_stack dd 0
+
+amientry:
+        push ax
+        push dx
+        mov dx, PM + 1            ; an SMI from the command port: status and enable bit
+        in al, dx
+        test al, 04h
+        jz amientry.pass
+        mov dx, PM + 5
+        in al, dx
+        test al, 04h
+        jz amientry.pass
+        mov dx, PM + 2Eh
+        in al, dx
+        mov dx, fidchg
+        cmp al, 0B0h
+        je amientry.own
+a_acpi:                           ; the command that turns ACPI on, filled in by MultiplierAmi.cs
+        cmp al, 0E1h
+        je amientry.acpi
+        and al, 0E0h
+        cmp al, 60h
+        jne amientry.pass
+        mov dx, fidcmd
+amientry.own:
+        call a_run
+        mov dx, PM + 1            ; clear the status as the BIOS does
+        mov al, 04h
+        out dx, al
+        out dx, al
+        dec dx
+        mov al, 01h
+        out dx, al
+        pop dx
+        pop ax
+        xor ax, ax                ; done
+        retf
+amientry.acpi:
+        mov dx, acpion
+        call a_run
+amientry.pass:
+        pop dx
+        pop ax
+        jmp far [cs:a_next]
+
+a_run:                            ; call DX with SS = CS and the same stack
+        mov [cs:a_stack], sp
+        mov [cs:a_stack+2], ss
+        mov ax, cs
+        sub ax, [cs:a_stack+2]
+        shl ax, 4                 ; linear distance from SS to CS, negative: SS is above CS
+        neg ax
+        add ax, sp
+        push cs
+        pop ss
+        mov sp, ax
+        call dx
+        lss sp, [cs:a_stack]
+a_ret:                            ; v_acpi leads here too
+        ret
+%endif

@@ -7,7 +7,7 @@ using System.Text;
 namespace NF2BiosTool.Core
 {
     /// <summary>
-    /// CPU multiplier (FID) change from the running OS through a BIOS SMI command, for Award nForce2 BIOSes.
+    /// CPU multiplier (FID) change from the running OS through a BIOS SMI command, for Award nForce2 BIOSes (AMI: MultiplierAmi.cs).
     /// The SMM module (awardeyt.rom, type 400Eh) runs at SMBASE+8000h (A800:0 or B800:0) in real mode. Every Award nForce2 BIOS
     /// seen has the same dispatcher for software SMIs: it reads the command from the SMI port and looks it up in a table of
     /// (command byte, handler word) entries that only its "mov di,table" refers to. The patch appends a copy of that table with
@@ -359,6 +359,12 @@ namespace NF2BiosTool.Core
         {
             { EntryPattern, Parse(EntryPattern) },
             { DispatchPattern, Parse(DispatchPattern) },
+            { AmiEntryPattern, Parse(AmiEntryPattern) },
+            { AmiDispatchPattern, Parse(AmiDispatchPattern) },
+            { AmiPortPattern, Parse(AmiPortPattern) },
+            { AmiOrderPattern, Parse(AmiOrderPattern) },
+            { AmiCommandPattern, Parse(AmiCommandPattern) },
+            { AmiAthlonPattern, Parse(AmiAthlonPattern) },
         };
 
         private static int[] Parse(string pattern)

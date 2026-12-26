@@ -34,7 +34,7 @@ MMTool, AMIBCP and a hex editor:
   sets and put on another BIOS in one step. A preview window draws the setup screens as the BIOS does.
 - **Setup extension**: one menu entry that opens settings pages drawn by the tool's own code, classic or tabbed, for more
   settings than the BIOS's own setup tables have room for.
-- **BIOS patches** (Award; room and CLK_CTL also on AMI): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, Plop USB
+- **BIOS patches** (Award; room, CPU multiplier and CLK_CTL also on AMI): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, Plop USB
   boot, chipset/DDR/CPU voltage ranges and the POST memory frequency display.
 - **Option ROM emulator**: run a legacy option ROM (the one in the BIOS, the one you are about to insert, or a file)
   on a model of an nForce2 PC and see what it does to the chipset registers, CMOS and screen.
@@ -742,12 +742,12 @@ the original module contents back.
 | `out P+1, C0h + bits` then `out P, B0h` | Set these bits (02h, 04h, 08h, 10h), same answer |
 
 P is the board's own SMI command port, the power management base + 42Eh: 442Eh (data 442Fh) on Abit, ASUS, DFI, ECS, EPoX and
-MSI, 142Eh (data 142Fh) on Gigabyte. The tool reads it from the BIOS and shows it. Programs should take the base from the chipset
+MSI, 142Eh (data 142Fh) on Gigabyte, 412Eh (data 412Fh) on the ASRock K7NF2-RAID (AMI). The tool reads it from the BIOS and shows it. Programs should take the base from the chipset
 instead of assuming 442Eh.
 
 - Fits Award nForce2 BIOSes: they share the same SMI command dispatcher, and the tool places the handler and the copied command
   table for each one. The entry code, dispatcher, command table, free commands and room for the SMM stack are checked first; anything
-  else (AMI BIOSes, images without ROMSIP tables, unknown layouts) is refused with the reason.
+  else (Award images without ROMSIP tables, unknown layouts) is refused with the reason. For AMI see below.
 - Run on real hardware only on the AN7 (BIOS 17-19 module, Windows XP and the tweaker, in the test image with ACPI switching, before
   the check for locked CPUs was added). On other boards it only passed an emulator, so keep a way to reflash the chip at hand.
 - ASUS A7N8X, A7N8X-X and A7N8X-E: the module leaves too little room below the SMM stack, so the patch also moves the stack top from 6FF0h to 7DF0h, where
@@ -779,6 +779,19 @@ instead of assuming 442Eh.
   its own maximum. Nothing stops a multiplier that is too high for the CPU at the current FSB.
 - The ACPI tables are not changed, so Windows does not switch by itself. If the image's ACPI tables already call the handler
   (the automatic switching test image), the patch can't be removed there.
+
+**AMI.** *Add multiplier patch* and *Remove patch* work on AMI BIOSes of nForce2 boards too, with the same commands and answers.
+
+- The port, the command that turns ACPI on and all addresses are read from the image. If a piece is not recognized or a command is already in use, it is
+  refused with the reason. The ASRock K7NF2-RAID is the only such board there were images of; the numbers below are its.
+- The SMM code has no command table to extend. It calls a list of handlers until one takes the SMI. The patch puts itself in front of the first one
+  (`$SMIED`, which POST always switches on), takes B0h and 60h-7Fh and passes everything else on. The ACPI on command is E1h here, not A1h.
+- The handler goes into free SMM memory behind that list (ADB60h). The `SMI_STRUCSEG` section of the SLAB part gets 1,525 bytes longer, about 1.4 KB
+  compressed, and one handler address changes. Nothing else does.
+- Checked on 1.20, 1.30 and digitalbath's mods by running the BIOS's own SMM code in an emulator: switches, queries, locked and mobile CPUs, a CPU without the
+  MobilDebug register, and the BIOS's own commands, which do the same as before. It never ran on the board.
+- *Add and set from Setup* is not available. The K7NF2-RAID has no multiplier setting, and the tool can't add settings to AMI Setup.
+
 **Second variant: multiplier from Setup.** *Add and set from Setup* adds the same patch, and the BIOS then switches to the multiplier chosen in Setup during
 startup, before Setup opens and before the OS loads, also on a locked CPU. On an image that already has the patch the button is *Set from Setup*, and
 *Don't set from Setup* goes back to the plain patch.

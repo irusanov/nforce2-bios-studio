@@ -50,6 +50,32 @@ namespace NF2BiosTool.Core
             return list;
         }
 
+        private static SlabSection Section(byte[] slab, string name)
+        {
+            int start;
+            if (Section(slab, name, out start) == null) throw new FormatException("No " + name + " in the SLAB part.");
+            return Sections(slab).First(s => s.Stored && s.Size > 0 && s.Start == start);
+        }
+
+        /// <summary>The memory address POST copies a section to.</summary>
+        internal static long SectionAddress(byte[] slab, string name) { return Section(slab, name).Address; }
+
+        /// <summary>The first address behind a section that another one uses, also one that only names a piece of memory.</summary>
+        internal static long SectionLimit(byte[] slab, string name)
+        {
+            var own = Section(slab, name);
+            return Sections(slab).Where(s => s.Size > 0 && s.Entry != own.Entry && s.End > own.Address).Select(s => s.Address).DefaultIfEmpty(long.MaxValue).Min();
+        }
+
+        /// <summary>The SLAB part with other data in a section, which may get longer or shorter. The caller checks the room in memory.</summary>
+        internal static byte[] ReplaceSection(byte[] slab, string name, byte[] data)
+        {
+            var own = Section(slab, name);
+            var result = slab.Take(own.Start).Concat(data).Concat(slab.Skip(own.Start + (int)own.Size)).ToArray();
+            BitConverter.GetBytes(0x80000000u | (uint)data.Length).CopyTo(result, own.Entry + 4);
+            return result;
+        }
+
         /// <summary>The setup section and the stored one that follows it in memory; false when there is none in reach.</summary>
         private bool FindNeighbor(byte[] slab, out SlabSection own, out SlabSection next)
         {
