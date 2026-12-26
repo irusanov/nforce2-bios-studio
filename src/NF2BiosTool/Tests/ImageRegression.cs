@@ -2810,7 +2810,7 @@ static class ImageRegression
         put(setup.AddSet(page(), set));
         Check(setup.Items.Count == items + 3 && writes() == 3 && item("Test Sub").DependsOn == item("Test List") && item("Test Sub").HiddenBy.SequenceEqual(new[] { 0, 1 }), "AMI set added again");
 
-        // a section of a set with only ROMSIP table settings goes with its label line
+        // a section of a set with only settings that can't go on the page goes with its label line
         Func<string, uint, TweakSetting> plain = (name, address) =>
         {
             var one = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = name, Help = "" } };
@@ -2820,11 +2820,11 @@ static class ImageRegression
             one.Writes.Add(new NftAction { PciAddress = address, WriteMask = 1, Multiplier = 1 });
             return one;
         };
-        uint table = NftAction.MakeRomsipAddress(0x14, false);
+        uint table = NftAction.MakeRomsipAddress(0x08, false);
         var mixed = new TweakSet { Name = "Mixed", Settings = { plain("First", 0), plain("Reg", 0x8000019C), plain("Tab 1", table), plain("Second", 0), plain("Tab 2", table) } };
         var notHere = new System.Collections.Generic.List<string>();
         var usable = setup.Usable(mixed, notHere);
-        Check(string.Join(",", usable.Settings.Select(s => s.Item.Name)) == "First,Reg" && notHere.Count == 2, "AMI set without its ROMSIP table settings: " + string.Join(",", usable.Settings.Select(s => s.Item.Name)));
+        Check(string.Join(",", usable.Settings.Select(s => s.Item.Name)) == "First,Reg" && notHere.Count == 2, "AMI set without settings of fixed ROMSIP bytes: " + string.Join(",", usable.Settings.Select(s => s.Item.Name)));
 
         // label lines go with a set and come back in order, with their blank line
         put(setup.InsertGap(page(), page().Lines.Single(l => l.Item == item("Test Number")), 0));
@@ -2848,6 +2848,34 @@ static class ImageRegression
         }
         replace(MultiplierSmi.RemoveAmi(slab().GetData(), true));
         Check(writes() == 3 && multiplier() == MultiplierSmi.State.Stock, "AMI multiplier handler removed, the writes stay");
+
+        // settings that change the ROMSIP tables: Replace runs the code with a model of the flash chip and random CMOS bytes
+        const int Sector = 0x7E000, Copies = 0x10, Live = 0xD00, Length = 3 * Romsip.TableSize;
+        Func<byte[], byte[]> sector = d => d.Skip(Sector).Take(0x1000).ToArray();
+        Func<byte[], uint> sum = d => { uint s = 0; for (int i = 0; i < d.Length; i += 4) s = unchecked(s + BitConverter.ToUInt32(d, i)); return s; };
+        var stock = sector(image);
+        Check(setup.RomsipProblem == null && !bios.HasRomsipCopies && sector(bios.Build(null)).SequenceEqual(stock), "AMI ROMSIP tables can be changed from setup");
+        replace(MultiplierSmi.ApplyAmi(slab().GetData(), true));
+        var tables = new TweakSet { Name = "Tables", Settings = { plain("Drive", NftAction.MakeRomsipAddress(0x14, false)), plain("Row", NftAction.MakeRomsipAddress(0x84, true)) } };
+        put(setup.AddSet(page(), setup.Usable(tables, notHere)));
+        Check(item("Row").OptimalDefault == 0 && setup.WritesText(item("Row")).Contains("ROMSIP 84h") && writes() == 5 && multiplier() == MultiplierSmi.State.Applied, "AMI ROMSIP settings added: " + setup.WritesText(item("Row")));
+        bios = AmiBios.Load(bios.Build(null));
+        setup = AmiSetup.Load(bios);
+        var with = sector(bios.Build(null));
+        Check(bios.HasRomsipCopies && bios.BootChecksumOk && with.Skip(0xC00).SequenceEqual(stock.Skip(0xC00)) && sum(with) == sum(stock) &&
+            with.Skip(Copies).Take(Length).Select(b => (byte)~b).SequenceEqual(stock.Skip(Live).Take(Length)), "AMI copies of the ROMSIP tables");
+        var edited = bios.GetRomsipTables();
+        edited[0][0x40] ^= 1;
+        edited[3][0x40] ^= 1;
+        bios.ReplaceRomsip(edited);
+        with = sector(bios.Build(null));
+        Check(with.Skip(Copies).Take(Length).Select(b => (byte)~b).SequenceEqual(with.Skip(Live).Take(Length)) && with[0xC40] == (stock[0xC40] ^ 1), "AMI table edit reaches the copy too");
+        edited[0][0x40] ^= 1;
+        edited[3][0x40] ^= 1;
+        bios.ReplaceRomsip(edited);
+        setup = AmiSetup.Load(bios);
+        put(setup.DeleteSettings(page(), page().Lines.Where(l => l.Item != null && (l.Item.Name.Trim() == "Drive" || l.Item.Name.Trim() == "Row")).ToList()));
+        Check(!bios.HasRomsipCopies && writes() == 3 && sector(bios.Build(null)).SequenceEqual(stock), "AMI ROMSIP settings deleted, the tables as before");
     }
 
     /// <summary>A set saved from an extension goes on a BIOS page, without the readouts that only an extension page has.</summary>

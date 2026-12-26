@@ -53,15 +53,16 @@ namespace NF2BiosTool
         private readonly ComboBox modes;
         private readonly TextBlock modeHint = Text("Hint"), summary = Text("Value"), detail = Text("Value");
         private readonly Button ok;
-        private readonly string okText;
+        private readonly string okText, tableNote;
 
         /// <summary>One entry per setting of the set.</summary>
         public bool[] Ticked => rows.Select(r => r.Ticked).ToArray();
         public AddSetMode Mode => (AddSetMode)Math.Max(0, modes.SelectedIndex);
 
         /// <summary>newPage: the page is made together with the settings; names the command (window title, button), and only Update matching applies. note: a line below the first one.</summary>
-        public AddSetDialog(string page, string setName, SetPreview preview, Func<int, int, int, bool, string> appliedBy, string newPage = null, string note = null)
+        public AddSetDialog(string page, string setName, SetPreview preview, Func<int, int, int, bool, string> appliedBy, string newPage = null, string note = null, string tableNote = "Needs the Setup profiles of the ROMSIP tab.")
         {
+            this.tableNote = tableNote;
             this.preview = preview;
             okText = newPage;
             Title = newPage ?? "Add set to page";
@@ -269,7 +270,7 @@ namespace NF2BiosTool
             var parts = new List<string> { x.Item.Name.Trim() + "   " + row.Type };
             if (x.Item.KeyInMax == 0 && x.Item.Options.Count > 0) parts.Add("Options: " + string.Join(", ", x.Item.Options.Select(o => o.Trim())));
             var table = x.Writes.Where(w => w.IsRomsip).Select(w => w.Register.ToString("X2") + "h" + (w.EveryRow ? " in every multiplier row" : "")).ToList();
-            if (table.Count > 0) parts.Add("Changes the ROMSIP table at " + string.Join(", ", table) + ". Needs the Setup profiles of the ROMSIP tab.");
+            if (table.Count > 0) parts.Add("Changes the ROMSIP table at " + string.Join(", ", table) + ". " + tableNote);
             if (!string.IsNullOrWhiteSpace(x.Item.Help)) parts.Add("Help: " + x.Item.Help.Trim());
             detail.Text = string.Join(Environment.NewLine, parts);
         }

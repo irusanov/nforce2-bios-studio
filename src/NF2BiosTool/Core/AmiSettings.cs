@@ -26,6 +26,9 @@ namespace NF2BiosTool.Core
 
         /// <summary>Why settings can't write registers on this image, null when they can.</summary>
         public string WritesProblem { get { return Writes.Problem; } }
+        private string romsipProblem;
+        /// <summary>Why settings can't change the ROMSIP tables of this image, null when they can.</summary>
+        public string RomsipProblem { get { return romsipProblem; } }
         /// <summary>Settings with register writes.</summary>
         public int WritesCount { get { return Writes.Fields.Count; } }
 
@@ -160,8 +163,10 @@ namespace NF2BiosTool.Core
         public string WritesText(AmiSetupItem item)
         {
             var field = WritesOf(item);
-            return field == null ? "" : (field.Early ? "Early in POST" : "At the end of POST") + (field.Relative ? ", added to what is there: " : ": ") +
-                string.Join(", ", field.Actions.Select(a => string.Format("{0:X2}:{1:X2}.{2} {3:X2}h mask {4:X8}", a.Bus, a.Device, a.Function, a.Register, a.WriteMask)));
+            if (field == null) return "";
+            if (AmiRegisterWrites.ChangesRomsip(field) && field.Actions.All(a => a.IsRomsip)) return "In the flash, with a restart: " + string.Join(", ", field.Actions.Select(NftRom.Describe));
+            return (field.Early ? "Early in POST" : "At the end of POST") + (field.Relative ? ", added to what is there: " : ": ") +
+                string.Join(", ", field.Actions.Select(a => a.IsRomsip ? NftRom.Describe(a) : string.Format("{0:X2}:{1:X2}.{2} {3:X2}h mask {4:X8}", a.Bus, a.Device, a.Function, a.Register, a.WriteMask)));
         }
 
         /// <summary>An item as a setting. The parent is given by its label.</summary>
@@ -280,7 +285,9 @@ namespace NF2BiosTool.Core
         private AmiSetupEdit Then(AmiSetupEdit first, Func<AmiSetup, AmiSetupEdit> next)
         {
             if (first == null) return next(this);
-            var second = next(Parse(first.Slab, first.Language));
+            var copy = Parse(first.Slab, first.Language);
+            copy.romsipProblem = romsipProblem;
+            var second = next(copy);
             second.Changes.InsertRange(0, first.Changes);
             return second;
         }
@@ -314,7 +321,12 @@ namespace NF2BiosTool.Core
             bool same = item != null && item.CmosBytes().First().Key == index && item.CmosBytes().First().Value == def.CmosMask;
             if (!same && (UnusedBits(index, item) & def.CmosMask) != def.CmosMask)
                 throw new InvalidOperationException(string.Format("{0}: CMOS {1:X2}h / {2:X2}h is in use: {3}", name, index, def.CmosMask, Describe(index)));
-            if (setting.Writes.Any(w => w.IsRomsip)) throw new InvalidOperationException(name + " changes the ROMSIP table, which is not possible on AMI images.");
+            if (setting.Writes.Any(w => w.IsRomsip))
+            {
+                if (RomsipProblem != null) throw new InvalidOperationException(name + " changes the ROMSIP table, which is not possible on this image: " + RomsipProblem);
+                string romsip = RomsipAmi.SettingProblem(setting.Writes);
+                if (romsip != null) throw new InvalidOperationException(name + ": " + romsip + ".");
+            }
         }
 
         /// <summary>Help as setup shows it: lines that are too long are wrapped.</summary>
@@ -468,7 +480,13 @@ namespace NF2BiosTool.Core
         public string SetProblem(TweakSetting setting)
         {
             if (setting.IsLabelLine) return null;
-            if (setting.Profiles.Count > 0 || setting.Writes.Any(w => w.IsRomsip)) return "They change the ROMSIP table from Setup, which only works with the Award BIOS code (on AMI, edit the tables on the ROMSIP tables page)";
+            if (setting.Profiles.Count > 0) return "They choose one of several stored ROMSIP tables, which only works with the Award BIOS code (on AMI, edit the tables on the ROMSIP tables page)";
+            if (setting.Writes.Any(w => w.IsRomsip))
+            {
+                if (RomsipProblem != null) return "They change the ROMSIP tables from Setup, which is not possible on this image";
+                string romsip = RomsipAmi.SettingProblem(setting.Writes);
+                if (romsip != null) return romsip;
+            }
             if (setting.IsCommandRate) return "They need the Award boot hook";
             if (setting.Writes.Count > 0 && WritesProblem != null) return "They write registers, which is not possible on this image";
             return null;

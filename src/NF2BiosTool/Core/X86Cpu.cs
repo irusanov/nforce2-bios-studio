@@ -1252,8 +1252,8 @@ namespace NF2BiosTool.Core
                 case 0x01:
                     if (!SegmentLimitSwitch) goto case 0x00;
                     DecodeModrm(ad32);
-                    if (mMod == 3 || mReg < 2 || mReg > 3) goto case 0x00;
-                    return;                           // lgdt / lidt
+                    if (mMod == 3 || mReg == 1 || mReg > 3) goto case 0x00;
+                    return;                           // lgdt / lidt, sgdt stores nothing
                 case 0x00:
                     throw new EmuFault(string.Format("Descriptor table / protected mode instruction (0F {0:X2}) at {1:X4}:{2:X4} is not emulated", op, S[CS], startIp));
                 case 0x06: return;                    // clts

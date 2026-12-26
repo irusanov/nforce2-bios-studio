@@ -57,6 +57,13 @@ namespace NF2BiosTool.Core
             return Sections(slab).First(s => s.Stored && s.Size > 0 && s.Start == start);
         }
 
+        /// <summary>The data of the stored section at a memory address, null when there is none.</summary>
+        internal static byte[] SectionAt(byte[] slab, long address)
+        {
+            var section = Sections(slab).FirstOrDefault(s => s.Stored && s.Address == address);
+            return section == null ? null : slab.Skip(section.Start).Take((int)section.Size).ToArray();
+        }
+
         /// <summary>The memory address POST copies a section to.</summary>
         internal static long SectionAddress(byte[] slab, string name) { return Section(slab, name).Address; }
 

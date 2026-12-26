@@ -3269,15 +3269,22 @@ namespace NF2BiosTool
             var ami = bios as AmiBios;
             var amiSetup = cmosMap as AmiSetup;
             if (ami == null || amiSetup == null) return false;
+            bool romsip = false;
             try
             {
                 var edit = BusyWindow.Run("Changing the setup pages", "Building the pages and testing their code...", () =>
                 {
                     var result = change(amiSetup);
-                    if (result.Changes.Count > 0) AmiSetup.Replace(ami, result);
+                    romsip = result.Changes.Count > 0 && !ami.HasRomsipCopies && result.ChangesRomsip;
+                    if (result.Changes.Count > 0 && !romsip) AmiSetup.Replace(ami, result);
                     return result;
                 });
                 if (edit.Changes.Count == 0) return false;
+                if (romsip)
+                {
+                    if (!ConfirmAmiRomsip(OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? this)) return false;
+                    BusyWindow.Run("Changing the setup pages", "Putting the changed parts into the image...", () => { AmiSetup.Replace(ami, edit); return true; });
+                }
                 foreach (var line in edit.Changes) Log("Setup, " + what + ": " + line);
                 RefreshAll();
                 return true;

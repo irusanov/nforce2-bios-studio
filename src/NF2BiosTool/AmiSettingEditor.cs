@@ -105,7 +105,8 @@ namespace NF2BiosTool
                 if (amiSetup == null) return false;
                 page = amiSetup.Pages[number];
                 var preview = BusyWindow.Run("Add set to page", "Checking which settings fit this BIOS...", () => SetPreview.ForAmi(set, amiSetup, page));
-                var dialog = new AddSetDialog(page.Title, name, preview, (index, mask, writes, early) => writes == 0 ? null : early ? "Early in POST" : "End of POST", null, left.Count == 0 ? null : left.Count + " settings of the set are left out, not possible on AMI images.") { Owner = this };
+                var dialog = new AddSetDialog(page.Title, name, preview, (index, mask, writes, early) => writes == 0 ? null : InRomsip(preview, index, mask) ? "ROMSIP table" : early ? "Early in POST" : "End of POST", null, left.Count == 0 ? null : left.Count + " settings of the set are left out, not possible on AMI images.",
+                    "The next start writes it to the flash and restarts.") { Owner = this };
                 if (dialog.ShowDialog() != true) return false;
                 preview.Apply(dialog.Ticked, dialog.Mode);
                 var mode = dialog.Mode;
@@ -116,6 +117,24 @@ namespace NF2BiosTool
                 ShowError("Add set to page", ex);
                 return false;
             }
+        }
+
+        /// <summary>The setting of the set with these CMOS bits changes the ROMSIP tables.</summary>
+        private static bool InRomsip(SetPreview preview, int index, int mask)
+        {
+            return preview.Set.Settings.Any(s => s.Item.CmosIndex == index && s.Item.CmosMask == mask && s.Writes.Any(w => w.IsRomsip));
+        }
+
+        /// <summary>Asked once per image, when the first setting that changes the ROMSIP tables goes in.</summary>
+        private bool ConfirmAmiRomsip(Window owner)
+        {
+            return Dialogs.Confirm(owner, "Settings that change the ROMSIP tables",
+                "The chipset loads these values from the flash chip before the BIOS runs. So after a change in setup the board writes the 4 KB with its ROMSIP tables again during startup and restarts once.\n\n" +
+                "\u2022 The tables for 133, 166 and 200 MHz change. The one for 100 MHz never does.\n" +
+                "\u2022 Flash the image with its boot block, or the settings do nothing.\n" +
+                "\u2022 Don't switch the board off while it restarts: if the power fails during that write, only an external programmer helps.\n" +
+                "\u2022 If a value keeps the board from starting: clear CMOS, set the FSB jumpers to 100 MHz and start once. That writes the BIOS's own tables back.\n\n" +
+                "Tested only in an emulator, with the BIOS's own flash code. Have an external programmer or a spare BIOS chip at hand for the first try.", "Go on", "Cancel");
         }
 
         private bool SaveAmiSet(AmiSetupPage page, IList<AmiSetupLine> lines)

@@ -19,6 +19,7 @@ namespace NF2BiosTool.Core
     /// The added part follows the records (and stays in front of the multiplier handler, MultiplierAmi.cs):
     ///   "$NFW", word length of the part, byte version, byte settings with parents, word offset of the record, the two pointers of
     ///   the BIOS, the settings (EarlyHook.Serialize, the early ones first, their number in front), the code, zeros up to a multiple of 16
+    /// and, when settings change the ROMSIP tables, the code for that (RomsipAmi) with its list and its 4 KB buffer.
     /// </summary>
     public static class AmiRegisterWrites
     {
@@ -102,8 +103,8 @@ namespace NF2BiosTool.Core
                 throw new InvalidOperationException("This BIOS can't write registers for settings: " + info.Problem);
             }
             if (list.Count == 0 && info.Start < 0) return slab;
-            var bad = list.FirstOrDefault(f => f.Actions.Any(a => a.IsRomsip));
-            if (bad != null) throw new InvalidOperationException("Settings that change the ROMSIP table are not possible on AMI images.");
+            bool romsip = list.Any(ChangesRomsip);
+            if (romsip && RomsipAmi.Problem(slab) != null) throw new InvalidOperationException("Settings can't change the ROMSIP tables of this image: " + RomsipAmi.Problem(slab));
             var errors = EarlyHook.Validate(list, 0x80, 0x100).Select(e => e.Replace("Early s", "S").Replace(" early", "")).ToList();
             if (errors.Count > 0) throw new InvalidOperationException(string.Join(Environment.NewLine, errors));
 
@@ -125,32 +126,47 @@ namespace NF2BiosTool.Core
             {
                 if ((address + records.Length) % 16 != 0) throw new InvalidOperationException("The SMI handler records of this image don't end on a paragraph.");
                 int early, late;
-                byte[] part = Build(list, info, out early, out late);
+                int segment = (int)((address + records.Length) >> 4);
+                byte[] part = Build(list, info, segment, romsip ? slab : null, out early, out late);
                 long end = address + records.Length + part.Length, limit = Math.Min(AmiSetup.SectionLimit(result, RecordSection), (address | 0xFFFF) + 1);
                 if (end > limit) throw new InvalidOperationException(string.Format("The register writes need {0} bytes and {1} are free. Use fewer settings.", part.Length, limit - address - records.Length));
-                int segment = (int)((address + records.Length) >> 4);
                 if (early >= 0) SetPointer(records, info.Record + PostFunctions, segment, early);
                 if (late >= 0) SetPointer(records, info.Record + PostFunctions + 4, segment, late);
                 records = records.Concat(part).ToArray();
-                Check(records, address, info, list);
+                Check(records, address, info, list, romsip ? RomsipAmi.Find(slab) : null);
                 log?.Add(string.Format("register writes for {0} setting{1}: {2} bytes at {3:X5}h, called by POST at checkpoint {4}", list.Count, list.Count == 1 ? "" : "s", part.Length, segment * 16,
                     late < 0 ? "20h" : early < 0 ? "90h" : "20h and 90h"));
+                if (romsip) log?.Add("settings change the ROMSIP tables: POST writes them to the flash chip and restarts when they changed");
             }
             else log?.Add("no register writes any more, their code is removed");
             result = AmiSetup.ReplaceSection(result, RecordSection, records);
             return again ? MultiplierSmi.ApplyAmi(result, true) : result;
         }
 
-        private static byte[] Build(IList<NftField> fields, Info info, out int early, out int late)
+        internal static bool ChangesRomsip(NftField field) { return field.Actions.Any(a => a.IsRomsip); }
+
+        private static bool WritesRegisters(NftField field) { return field.Actions.Any(a => !a.IsRomsip); }
+
+        /// <summary>romsip: the SLAB part when settings change the ROMSIP tables, else null.</summary>
+        private static byte[] Build(IList<NftField> fields, Info info, int segment, byte[] romsip, out int early, out int late)
         {
             bool gated = fields.Any(f => f.Gates.Count > 0);
             var b = new List<byte>(Mark) { 0, 0, Version, (byte)(gated ? 1 : 0), (byte)info.Record, (byte)(info.Record >> 8) };
             b.AddRange(info.Pointers);
             b.Add((byte)fields.Count(f => f.Early));
             b.AddRange(EarlyHook.Serialize(fields, gated));
-            early = AddCode(b, fields.Where(f => f.Early).ToList(), info.Pointers.Take(4));
-            late = AddCode(b, fields.Where(f => !f.Early).ToList(), info.Pointers.Skip(4));
+            early = AddCode(b, fields.Where(f => f.Early && WritesRegisters(f)).ToList(), info.Pointers.Take(4), false);
+            late = AddCode(b, fields.Where(f => !f.Early && WritesRegisters(f)).ToList(), info.Pointers.Skip(4), romsip != null);
             while (b.Count % 16 != 0) b.Add(0);
+            if (romsip != null)
+            {
+                int entry, place = segment + b.Count / 16;
+                byte[] code = RomsipAmi.Build(romsip, fields.Where(ChangesRomsip), out entry);
+                b[late + 1] = (byte)entry; b[late + 2] = (byte)(entry >> 8);
+                b[late + 3] = (byte)place; b[late + 4] = (byte)(place >> 8);
+                b.AddRange(code);
+                while (b.Count % 16 != 0) b.Add(0);
+            }
             if (b.Count > 0xFFF0) throw new InvalidOperationException("Too many register writes.");
             var d = b.ToArray();
             d[4] = (byte)d.Length;
@@ -159,13 +175,17 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>The writes with every register saved, then a jump to the function of the BIOS. Returns where the code starts.</summary>
-        private static int AddCode(List<byte> b, IList<NftField> fields, IEnumerable<byte> next)
+        private static int AddCode(List<byte> b, IList<NftField> fields, IEnumerable<byte> next, bool romsip)
         {
-            if (fields.Count == 0) return -1;
+            if (fields.Count == 0 && !romsip) return -1;
             int start = b.Count;
-            b.AddRange(LateHook.Prologue);
-            foreach (var f in fields) b.AddRange(EarlyHook.FieldCode(f));
-            b.AddRange(LateHook.Epilogue);
+            if (romsip) b.AddRange(new byte[] { 0x9A, 0, 0, 0, 0 });    // call far, the address follows
+            if (fields.Count > 0)
+            {
+                b.AddRange(LateHook.Prologue);
+                foreach (var f in fields) b.AddRange(EarlyHook.FieldCode(f));
+                b.AddRange(LateHook.Epilogue);
+            }
             b.Add(0xEA);        // jmp far
             b.AddRange(next);
             return start;
@@ -179,6 +199,10 @@ namespace NF2BiosTool.Core
             public readonly Dictionary<uint, uint> Pci = new Dictionary<uint, uint>();
             public readonly List<uint> Writes = new List<uint>();
             public string Bad;
+            public byte[] Flash, Before;        // with settings that change the ROMSIP tables
+            public RomsipAmi.Places Places;
+            public int Erased, Written, BadWrites, Restarts;
+            public bool Other;          // another kind of chip
             private byte index;
             private uint address;
 
@@ -195,24 +219,44 @@ namespace NF2BiosTool.Core
             {
                 if (port == 0x72 && size == 8) index = (byte)value;
                 else if (port == 0xCF8 && size == 32) address = value;
+                else if (port == 0xCF9 && size == 8 && Flash != null) { if (value == 6) Restarts++; }
                 else if (port == 0xCFC && size == 32) { Pci[address] = value; Writes.Add(address); }
                 else Bad = Bad ?? string.Format("writes port {0:X}h", port);
             }
 
-            public bool HandleInterrupt(X86Cpu cpu, byte vector) { Bad = Bad ?? "interrupt"; return false; }
+            /// <summary>F1h and F2h stand for the flash functions of the BIOS.</summary>
+            public bool HandleInterrupt(X86Cpu cpu, byte vector)
+            {
+                if (Flash == null || vector != 0xF1 && vector != 0xF2) { Bad = Bad ?? "interrupt"; return false; }
+                if (vector == 0xF1)
+                {
+                    cpu.Mem[0xF0000 + Places.Found] = (byte)(Other ? 0 : Places.Chip);
+                    cpu.Mem[0xF0001 + Places.Found] = (byte)(Places.Chip >> 8);
+                    cpu.Mem[0xF0000 + Places.Unit] = 0;
+                    cpu.Mem[0xF0001 + Places.Unit] = RomsipAmi.SectorSize >> 8;
+                    return true;
+                }
+                int call = (int)(cpu.R[5] & 0xFFFF) - Places.Chip;
+                if (Other || cpu.R[6] != 0xFFFFE000 || cpu.R[1] != RomsipAmi.SectorSize || call != 2 && call != 4) { Bad = Bad ?? "writes a wrong part of the flash chip"; return true; }
+                int at = Flash.Length - 2 * RomsipAmi.SectorSize;
+                for (int i = 0; i < RomsipAmi.SectorSize; i++) Flash[at + i] = call == 2 ? (byte)0xFF : (byte)(Flash[at + i] & cpu.Rd8(cpu.R[7] + (uint)i));
+                if (call == 2) Erased++;
+                else if (++Written <= BadWrites) Flash[at + 0xD40] ^= 4;
+                return true;
+            }
         }
 
         /// <summary>Calls both functions as POST does, with random CMOS and registers, and compares with the model of the writes. Throws when something differs.</summary>
-        private static void Check(byte[] records, long address, Info info, List<NftField> fields)
+        private static void Check(byte[] records, long address, Info info, List<NftField> fields, RomsipAmi.Places romsip)
         {
             const int Cases = 150;
             var random = new Random(17);
             var addresses = fields.SelectMany(f => f.Actions).Select(a => a.PciAddress).Distinct().ToList();
             for (int n = 0; n < 2 * Cases; n++)
             {
-                bool early = n < Cases;
-                var mine = fields.Where(f => f.Early == early).ToList();
-                if (mine.Count == 0) continue;
+                bool early = n < Cases, tables = romsip != null && !early;
+                var mine = fields.Where(f => f.Early == early && WritesRegisters(f)).ToList();
+                if (mine.Count == 0 && !tables || tables && n >= Cases + RomsipCases) continue;
                 var bus = new CheckBus();
                 random.NextBytes(bus.Cmos);
                 foreach (var f in fields)
@@ -230,6 +274,8 @@ namespace NF2BiosTool.Core
                 int pointer = info.Record + PostFunctions + (early ? 0 : 4), next = early ? 0 : 4;
                 var cpu = new X86Cpu { Bus = bus, ExitSegment = (ushort)Word(info.Pointers, next + 2), ExitOffset = Word(info.Pointers, next) };
                 cpu.Load((ushort)(address >> 4), 0, records);
+                byte[] wanted = null;
+                if (tables) wanted = PrepareRomsip(cpu, bus, romsip, fields, random, n - Cases);
                 for (int r = 0; r < 8; r++) cpu.R[r] = (uint)random.Next(0x10000) << 16 | (uint)random.Next(0x10000);
                 for (int r = 0; r < 6; r++) cpu.S[r] = (ushort)random.Next(0x10000);
                 cpu.R[4] = (uint)(0x3000 + 2 * random.Next(0x800));
@@ -243,8 +289,19 @@ namespace NF2BiosTool.Core
                 string why = null;
                 try
                 {
-                    for (int k = 0; k < 400000 && !cpu.Exited; k++) cpu.Step();
-                    if (!cpu.Exited) why = "does not reach the function of the BIOS";
+                    for (int k = 0; k < 400000 && !cpu.Exited && bus.Restarts == 0; k++) cpu.Step();
+                    if (tables)
+                    {
+                        // a changed table is in the flash before the restart, and the next start finds nothing to do
+                        int at = bus.Flash.Length - wanted.Length;
+                        bool right = bus.Flash.Skip(at).SequenceEqual(wanted), needed = !bus.Before.SequenceEqual(wanted);
+                        if (bus.Bad != null) why = bus.Bad;
+                        else if (!right) why = "leaves a wrong ROMSIP table in the flash chip";
+                        else if (bus.Restarts != (needed ? 1 : 0) || bus.Erased != (needed ? bus.BadWrites + 1 : 0)) why = "writes the ROMSIP tables when it should not, or the other way round";
+                        if (why == null && needed) continue;
+                    }
+                    if (why != null) { }
+                    else if (!cpu.Exited) why = "does not reach the function of the BIOS";
                     else if (bus.Bad != null) why = bus.Bad;
                     else if (!cpu.R.SequenceEqual(registers) || !cpu.S.Where((s, i) => i != X86Cpu.CS).SequenceEqual(segments.Where((s, i) => i != X86Cpu.CS)) || (cpu.Flags & 0xFD5) != (flags & 0xFD5)) why = "changes the registers of POST";
                     else if (!bus.Writes.SequenceEqual(writes) || addresses.Any(a => bus.Pci[a] != expected[a])) why = "writes other values than the settings ask for";
@@ -252,6 +309,45 @@ namespace NF2BiosTool.Core
                 catch (EmuFault ex) { why = ex.Message; }
                 if (why != null) throw new InvalidOperationException("The code for the register writes failed its check, nothing was changed: it " + why + ".");
             }
+        }
+
+        private const int RomsipCases = 12;
+
+        /// <summary>
+        /// A flash chip with random tables, some of them changed by a start before, and the flash functions of the BIOS as interrupts.
+        ///
+        /// Returns what must be in the last 8 KB of the chip afterwards.
+        /// </summary>
+        private static byte[] PrepareRomsip(X86Cpu cpu, CheckBus bus, RomsipAmi.Places romsip, List<NftField> fields, Random random, int n)
+        {
+            const int Size = 2 * RomsipAmi.SectorSize;
+            var sector = new byte[RomsipAmi.SectorSize];
+            for (int i = RomsipAmi.TablesAt; i < sector.Length; i++) sector[i] = (byte)random.Next(256);
+            byte[] list = RomsipProfiles.EncodeOverrides(fields.Where(ChangesRomsip));
+            if (n != 1) sector = RomsipAmi.AddCopies(sector);       // 1: flashed without the boot block
+            byte[] expected = RomsipAmi.Expected(sector, list, i => bus.Cmos[i]);
+            if (n == 2) sector = expected;                          // nothing to do
+            else if (n > 2 && n % 2 == 0)                           // other settings before
+            {
+                var other = new byte[256];
+                random.NextBytes(other);
+                sector = RomsipAmi.Expected(sector, list, i => other[i]);
+                expected = RomsipAmi.Expected(sector, list, i => bus.Cmos[i]);
+            }
+            bus.Other = n == 3;                                     // a chip with larger sectors
+            if (bus.Other) expected = sector;
+            bus.BadWrites = n == 5 ? 2 : 0;
+            bus.Places = romsip;
+            bus.Flash = new byte[Size];
+            sector.CopyTo(bus.Flash, 0);
+            cpu.Flash = bus.Flash;
+            bus.Before = (byte[])bus.Flash.Clone();
+            cpu.SegmentLimitSwitch = true;
+            foreach (int vector in new[] { 0xF1, 0xF2 })
+                cpu.Load(0, (uint)(4 * vector), BitConverter.GetBytes((uint)X86Cpu.StubSegment << 16 | X86Cpu.StubOffset));
+            cpu.Load(0xF000, (ushort)romsip.Open, new byte[] { 0xCD, 0xF1, 0xCB });
+            cpu.Load(0xF000, (ushort)romsip.Write, new byte[] { 0xCD, 0xF2, 0xCB });
+            return expected.Concat(new byte[RomsipAmi.SectorSize]).ToArray();
         }
 
         #endregion

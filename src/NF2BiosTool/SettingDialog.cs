@@ -181,7 +181,7 @@ namespace NF2BiosTool
             root.Children.Add(footer);
 
             var bottom = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
-            bottom.Children.Add(Hint("Each write: register = (register AND NOT mask) OR ((value x multiplier) AND mask), on PCI bus/device/function, dword register (hex). The multiplier shifts the value into place (100 = shift left 8) and can repeat it (11 = both nibbles)." + (ami == null ? RomsipHint : "")));
+            bottom.Children.Add(Hint("Each write: register = (register AND NOT mask) OR ((value x multiplier) AND mask), on PCI bus/device/function, dword register (hex). The multiplier shifts the value into place (100 = shift left 8) and can repeat it (11 = both nibbles)." + (ami == null ? RomsipHint : ami.RomsipProblem == null ? AmiRomsipHint : "")));
             var k = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
             k.Children.Add(keyIn);
             k.Children.Add(keyInMax);
@@ -209,7 +209,7 @@ namespace NF2BiosTool
             optionGrid.Columns.Add(Col("Option label", "Label", -1, false));
             optionGrid.Columns.Add(Col("Register value", "Value", 107, true));
             writeGrid = MakeGrid(writes);
-            if (ami == null) writeGrid.Columns.Add(TargetColumn());
+            if (ami == null || ami.RomsipProblem == null) writeGrid.Columns.Add(TargetColumn());
             writeGrid.Columns.Add(Col("Bus", "Bus", 47, true));
             writeGrid.Columns.Add(Col("Dev", "Device", 47, true));
             writeGrid.Columns.Add(Col("Fn", "Function", 42, true));
@@ -362,7 +362,9 @@ namespace NF2BiosTool
             };
         }
 
-        internal const string RomsipHint = " Target ROMSIP changes the ROMSIP table instead: Reg is the table offset, and all FIDs repeats the write in every 8-byte multiplier row from there. (1 = 0) is for typed numbers: 1 writes 0 into the table, because Setup keeps 0 for Auto. It takes effect through the ROMSIP profile selector, on the reset after Save and Exit.";
+        private const string RomsipTarget = " Target ROMSIP changes the ROMSIP table instead: Reg is the table offset, and all FIDs repeats the write in every 8-byte multiplier row from there. (1 = 0) is for typed numbers: 1 writes 0 into the table, because Setup keeps 0 for Auto.";
+        internal const string RomsipHint = RomsipTarget + " It takes effect through the ROMSIP profile selector, on the reset after Save and Exit.";
+        private const string AmiRomsipHint = RomsipTarget + " The next start writes the tables for 133, 166 and 200 MHz to the flash and restarts.";
 
         internal static DataGridColumn TargetColumn()
         {

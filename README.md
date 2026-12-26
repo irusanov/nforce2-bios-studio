@@ -315,14 +315,35 @@ What can be changed, with the same buttons and keys as on Award images:
   code sets up. *Delete setting...* (Shift+Del) removes it with its defaults and writes. No option ROM is needed, and the LAN boot ROM stays.
 - **Sets:** *Add set to page...* puts settings of a tweak set on the page and *Save as set...* writes the selected ones to a file
   (*Export page's settings as set...* in the *Page* menu takes the whole page), the
-  same files as on Award. Label lines go with the set. Each setting gets free CMOS bits here. Settings that change the ROMSIP table and Command Rate need the Award
-  code: a question names them before the rest is added, and a label line with nothing left below it stays out too. To change those
-  values on AMI, edit the tables on the *ROMSIP tables* page.
+  same files as on Award. Label lines go with the set. Each setting gets free CMOS bits here. Command Rate and settings that choose
+  between stored ROMSIP tables need the Award code: a question names them before the rest is added, and a label line with nothing
+  left below it stays out too.
+- **Settings that change the ROMSIP tables:** see [below](#romsip-settings-on-ami).
 - **Setup extension:** Award only. AMI pages can grow, so it isn't needed here: *Add submenu page...* makes a page in setup, and
   sets saved from an extension go onto it with *Add set to page...*.
 - **Remove:** takes an item that is on no page out for good, which makes room.
 - **Pages:** the *Page* button adds a submenu page or a page in the menu bar, renames a page and removes one. *Move to new page...* puts
   the selected lines on a page of their own. The items only a removed page showed go to *Not on a page*.
+
+#### ROMSIP settings on AMI
+
+Settings with the target *ROMSIP* or *ROMSIP, all FIDs* (S2K delays, SIP bytes, the ROMSIP part of `EXT_Chipset_Settings`) work here too.
+The chipset loads its table from the flash chip at reset, before any BIOS code runs, so the code writes the tables there:
+
+- At the end of POST (checkpoint 90h) it makes the tables for 133, 166 and 200 MHz from the BIOS's own ones and the settings in CMOS. When
+  the flash holds something else, it writes the 4 KB with the tables (7E000-7EFFF), reads them back, tries again after a failure, and
+  restarts the board. Otherwise nothing happens. The same settings go to all three tables.
+- Auto in all settings, also after CMOS was cleared, brings the BIOS's own tables back. The tool keeps copies of them in the unused
+  part of the same 4 KB. Edits on the *ROMSIP tables* page change the copies too, and deleting the last such setting removes them.
+- The write uses the BIOS's own flash functions, the ones that store DMI data during POST. Chips that can only erase 64 KB at a time
+  or need other commands (ST, Atmel, Intel FWH types) are left alone, and the settings then do nothing.
+- **Flash the image with its boot block.** Without it the copies are missing and the code does nothing.
+- **Recovery:** the table for 100 MHz never changes. If a value keeps the board from starting, clear CMOS, set the FSB jumpers to 100 MHz
+  and start once: the code writes the BIOS's own tables back. If the power fails during the write (well under a second), the boot block is
+  damaged and only an external programmer helps.
+- The chooser between stored tables (*ROMSIP Table*, profiles) is Award only. Bytes 00h-0Fh of a table can't be a target.
+- Tested in an emulator with the BIOS's own startup and flash code and models of four chips, **not on a board**. Have a programmer or
+  a spare chip at hand for the first try.
 
 *Show in setup screen* (Ctrl+Enter) opens the page as the board draws it: the setup program of the image runs in the tool, with your
 changes in it. Its own keys work, a click selects a line, F2 goes to that line in the editor and F11 shows the screen alone. It runs on
@@ -504,7 +525,7 @@ changes. One table setting without that parent brings the condition back into ev
 A value whose bits run from one table dword into the next takes two writes, such as SIP Even Clock Delay (byte 3 bit 7 and byte 4
 bits 1:0). Its current value can be shown too.
 
-- They need the ROMSIP profile selector (*ROMSIP tables* page, *Profiles* > *Setup profiles...*). With a profile selected its table is
+- On Award they need the ROMSIP profile selector (on AMI see [ROMSIP settings on AMI](#romsip-settings-on-ami)) (*ROMSIP tables* page, *Profiles* > *Setup profiles...*). With a profile selected its table is
   patched; with the profile on Auto, the BIOS's own table is. Without the selector they do nothing, and the save log says so.
 - Save & Exit compares the flash slot with the selected table plus the settings. On a difference the next boot writes the
   slot and resets, as a profile change does. Auto in a setting keeps the table's own value.

@@ -289,9 +289,43 @@ namespace NF2BiosTool.Core
             CheckRomsipCount(tables);
             if (!BootChecksumOk) throw new InvalidOperationException("The boot block checksum does not verify, ROMSIP changes are disabled");
 
+            byte[] before = HasRomsipCopies ? RomsipSector() : null;
             for (int i = 0; i < tables.Length; i++)
                 Buffer.BlockCopy(tables[i], 0, image, RawRomsipOffset + i * Romsip.TableSize, Romsip.TableSize);
+            if (before != null) RomsipAmi.FollowEdit(before, RomsipSector()).CopyTo(image, RomsipSectorOffset);
 
+            FixBootChecksum(image);
+            bootModified = true;
+        }
+
+        private int RomsipSectorOffset { get { return RawRomsipOffset - RomsipAmi.TablesAt; } }
+
+        private byte[] RomsipSector() { return image.Skip(RomsipSectorOffset).Take(RomsipAmi.SectorSize).ToArray(); }
+
+        /// <summary>Why settings can't change the tables (RomsipAmi), null when they can.</summary>
+        internal string RomsipSettingsProblem
+        {
+            get
+            {
+                if (!BootChecksumOk) return "the boot block checksum does not verify.";
+                if (RawRomsipOffset < 0 || rawRomsipCount != 4 || RomsipSectorOffset != image.Length - 2 * RomsipAmi.SectorSize) return "its ROMSIP tables are not where the known boards have them.";
+                // the chipset finds the tables of the four FSB straps through these pointers
+                for (int i = 0; i < 4; i++)
+                    if (BitConverter.ToUInt32(image, image.Length - 0x20 + 4 * i) != unchecked((uint)(RawRomsipOffset + i * Romsip.TableSize - image.Length)) ||
+                        image[RawRomsipOffset + i * Romsip.TableSize + 0x0C] != 0x0C + 4 * i) return "its ROMSIP tables are not in the order of the known boards.";
+                return RomsipAmi.IsFree(RomsipSector()) ? null : "there is other data in front of the ROMSIP tables.";
+            }
+        }
+
+        /// <summary>The image holds copies of the tables for settings that change them.</summary>
+        internal bool HasRomsipCopies { get { return RomsipSettingsProblem == null && RomsipAmi.HasCopies(RomsipSector()); } }
+
+        /// <summary>Keeps the copies while settings change the tables, and takes them out again, with the tables as they were.</summary>
+        internal void SetRomsipCopies(bool on)
+        {
+            if (RomsipSettingsProblem != null || on == HasRomsipCopies) return;
+            byte[] sector = RomsipSector();
+            (on ? RomsipAmi.AddCopies(sector) : RomsipAmi.RemoveCopies(sector)).CopyTo(image, RomsipSectorOffset);
             FixBootChecksum(image);
             bootModified = true;
         }

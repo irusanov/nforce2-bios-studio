@@ -130,6 +130,8 @@ namespace NF2BiosTool.Core
         public byte[] Language { get; internal set; }
         /// <summary>What changed, for the log. Empty when the texts are the same as before.</summary>
         public List<string> Changes { get; } = new List<string>();
+        /// <summary>Settings of the changed setup write the ROMSIP tables (RomsipAmi).</summary>
+        public bool ChangesRomsip { get { return AmiRegisterWrites.Detect(Slab).Fields.Any(AmiRegisterWrites.ChangesRomsip); } }
     }
 
     public sealed class AmiSetupPage
@@ -210,7 +212,9 @@ namespace NF2BiosTool.Core
             var language = Part(bios, 0x21);
             if (slab == null) throw new FormatException("No SLAB part (1Bh).");
             if (language == null) throw new FormatException("No Multilanguage part (21h).");
-            return Parse(slab.GetData(), language.GetData());
+            var setup = Parse(slab.GetData(), language.GetData());
+            setup.romsipProblem = bios.RomsipSettingsProblem ?? RomsipAmi.Problem(setup.slabData);
+            return setup;
         }
 
         private static AmiModule Part(AmiBios bios, byte id) { return bios.Modules.FirstOrDefault(m => m.PartId == id); }
@@ -218,9 +222,12 @@ namespace NF2BiosTool.Core
         /// <summary>Puts an edit into the image it was read from.</summary>
         public static void Replace(AmiBios bios, AmiSetupEdit edit)
         {
+            bool romsip = edit.ChangesRomsip;
+            if (romsip && bios.RomsipSettingsProblem != null) throw new InvalidOperationException("Settings can't change the ROMSIP tables of this image: " + bios.RomsipSettingsProblem);
             var language = Part(bios, 0x21);
             if (!language.GetData().SequenceEqual(edit.Language)) bios.ReplaceModule(language, edit.Language, null);
             bios.ReplaceModule(Part(bios, 0x1B), edit.Slab, null);
+            bios.SetRomsipCopies(romsip);
         }
 
         public static AmiSetup Parse(byte[] slab, byte[] language)
