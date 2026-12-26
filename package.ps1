@@ -74,7 +74,7 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [void](New-Item -ItemType Directory -Force -Path $out)
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).ProductVersion.Split('+')[0]
-$zip = Join-Path $out ("NF2BiosStudio-{0}-beta-{1:yyyyMMdd-HHmmss}.zip" -f $version, (Get-Date))
+$zip = Join-Path $out ("NF2BiosStudio-{0}-{1:yyyyMMdd-HHmmss}.zip" -f $version, (Get-Date))
 $stream = [IO.File]::Open($zip, [IO.FileMode]::CreateNew)
 try {
     $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
