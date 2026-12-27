@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -29,6 +30,8 @@ namespace NF2BiosTool
             EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler(ThemeWindow));
             // rounded cards clip their content to the rounded corners (Border does not do that by itself)
             EventManager.RegisterClassHandler(typeof(Border), FrameworkElement.LoadedEvent, new RoutedEventHandler(RoundClip.Attach));
+            // dragging a column divider works in every table, also in one that is wider than its place
+            EventManager.RegisterClassHandler(typeof(DataGridColumnHeader), UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(ColumnResize.Begin));
         }
 
         private static void ThemeWindow(object sender, RoutedEventArgs e)

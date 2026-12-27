@@ -1819,6 +1819,7 @@ namespace NF2BiosTool
                 {
                     Header = (7 - k).ToString(),
                     Width = 26,
+                    CanUserResize = false,
                     CellStyle = cellStyle,
                     HeaderStyle = headStyle,
                     CellTemplate = new DataTemplate { VisualTree = border },

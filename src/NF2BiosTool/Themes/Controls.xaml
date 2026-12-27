@@ -776,15 +776,43 @@
                                                   RecognizesAccessKey="True" />
                             </DockPanel>
                         </Border>
-                        <Thumb x:Name="PART_RightHeaderGripper" HorizontalAlignment="Right" Width="6" Cursor="SizeWE">
+                        <!-- The divider is drawn by the right gripper, so only columns that can be resized have one. The left gripper
+                             resizes the column before this one: the pointer catches the divider from both sides (ColumnResize.cs). -->
+                        <Thumb x:Name="PART_LeftHeaderGripper" HorizontalAlignment="Left" Width="5" Cursor="SizeWE">
                             <Thumb.Template>
                                 <ControlTemplate TargetType="Thumb">
                                     <Border Background="Transparent" />
                                 </ControlTemplate>
                             </Thumb.Template>
                         </Thumb>
+                        <Thumb x:Name="PART_RightHeaderGripper" HorizontalAlignment="Right" Width="6" Cursor="SizeWE">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Border Background="Transparent">
+                                        <Border x:Name="Divider" Width="1" HorizontalAlignment="Right" Margin="0,6" Background="{DynamicResource BorderStrongBrush}" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Divider" Property="Background" Value="{DynamicResource TextMutedBrush}" />
+                                            <Setter TargetName="Divider" Property="Width" Value="2" />
+                                            <Setter TargetName="Divider" Property="Margin" Value="0" />
+                                        </Trigger>
+                                        <Trigger Property="IsDragging" Value="True">
+                                            <Setter TargetName="Divider" Property="Background" Value="{DynamicResource TextMutedBrush}" />
+                                            <Setter TargetName="Divider" Property="Width" Value="2" />
+                                            <Setter TargetName="Divider" Property="Margin" Value="0" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <!-- the empty header right of the last column -->
+                        <Trigger Property="DisplayIndex" Value="-1">
+                            <Setter TargetName="PART_LeftHeaderGripper" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="PART_RightHeaderGripper" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
                         <Trigger Property="SortDirection" Value="Ascending">
                             <Setter TargetName="SortArrow" Property="Visibility" Value="Visible" />
                         </Trigger>
