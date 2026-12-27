@@ -44,7 +44,13 @@ namespace NF2BiosTool.Core
 
         public static List<SetupTab> Detect(byte[] sys, byte[] lang, byte[] ext)
         {
-            return ReadTabs(sys, lang, Tables(ext));
+            var classic = ClassicTabs.Read(ext);
+            return classic != null ? classic.Tabs : ReadTabs(sys, lang, Tables(ext));
+        }
+
+        internal static List<SetupTab> ReadTabs(byte[] sys, byte[] lang, LayoutFormat format)
+        {
+            return format.ClassicTabs != null ? format.ClassicTabs.Tabs : ReadTabs(sys, lang, format.TabTables);
         }
 
         internal static List<SetupTab> ReadTabs(byte[] sys, byte[] lang, IEnumerable<KeyValuePair<int, int>> tables)
@@ -128,6 +134,8 @@ namespace NF2BiosTool.Core
         public static int Add(byte[] sys, ref byte[] lang, string label)
         {
             var st = TweaksMenu.Detect(sys, lang);
+            if (st.Format.ClassicTabs != null)
+                throw new InvalidOperationException("Tabs added by the BIOS patches tab come from the main menu. Change back to the classic menu, add the page there and convert again.");
             if (!st.Tabbed || !st.Relocated || st.FreeRecords < 1 || st.NextFreePage < 1)
                 throw new InvalidOperationException("A tabbed setup with room for a new page and item is required.");
             var tables = st.Format.TabTables;

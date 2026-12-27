@@ -124,6 +124,10 @@ namespace NF2BiosTool.Core
         /// <summary>Top-level tabs of a tabbed setup (ASUS); empty for the classic blue main menu.</summary>
         public List<SetupTab> Tabs { get; private set; } = new List<SetupTab>();
         public bool Tabbed { get { return Tabs.Count > 0; } }
+        /// <summary>The tabs were made from the classic main menu (ClassicTabs): the screens keep that setup's colours and rules.</summary>
+        public bool ClassicTabs { get; private set; }
+        /// <summary>A setup that came with tabs: grey ASUS colours, and extensions with tabs by default.</summary>
+        public bool StockTabs { get { return Tabbed && !ClassicTabs; } }
         /// <summary>The classic blue main menu page (entries only); never true on a tabbed setup.</summary>
         public bool IsMenu(int page) { return !Tabbed && page == MainPage; }
         /// <summary>Title line at the top of every screen.</summary>
@@ -181,10 +185,11 @@ namespace NF2BiosTool.Core
             s.InlineValues = LiveValues.InlineTargets(sys,s.CurrentReadings);
             s.MainPage = st.MainPage != 0 ? st.MainPage : setup.Items.Where(i => i.Page != 0 && i.SubPage != 0).GroupBy(i => i.Page).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
             try { s.Tabs = SetupTabs.Detect(sys, lang, ext).Where(t => setup.Items.Any(i => i.Page == t.Page)).ToList(); } catch (Exception) { s.Tabs = new List<SetupTab>(); }
+            s.ClassicTabs = s.Tabbed && s.Format.ClassicTabs != null;
             if (s.Tabbed) s.MainPage = s.Tabs[0].Page;
             int palette=BiosInfo.SetupColorsAt(sys,ext);
             s.Palette=palette>=0 ? sys.Skip(palette).Take(8).ToArray() :
-                s.Tabbed ? new byte[]{0x71,0x7f,0x07,0x30,0x17,0x70,0x78,0x71} :
+                s.StockTabs ? new byte[]{0x71,0x7f,0x07,0x30,0x17,0x70,0x78,0x71} :
                     new byte[]{0x1f,0x1e,0x4f,0x1f,0x17,0x17,0x13,0x71};
 
             foreach (var it in setup.Items)
@@ -220,6 +225,8 @@ namespace NF2BiosTool.Core
             }
             foreach (var it in s.Items.Where(i => i.OpensPage))
                 if (!s.Titles.ContainsKey(it.Target) && !string.IsNullOrEmpty(it.Name)) s.Titles[it.Target] = it.Name;
+            // the main menu behind the tabs keeps its entries, but no screen shows them
+            if (s.ClassicTabs) s.Items.RemoveAll(i => i.Page == s.Format.ClassicTabs.MenuPage);
             try { s.Links = LiveValues.AllLinks(sys, ext); } catch (Exception) { s.Links = new List<ItemLink>(); }
             s.LoadDefaults(false);
             return s;

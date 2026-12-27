@@ -777,6 +777,15 @@
                                         </StackPanel>
                                     </DockPanel>
                                 </local:PatchCard>
+                                <local:PatchCard x:Name="ClassicTabsCard" Header="Setup with tabs"
+                                    Summary="Turns the classic blue main menu into ASUS-style tabs, and back. Experimental."
+                                    Details="For Award BIOSes with the classic main menu (Abit NF7 and AN7, DFI, EPoX and similar). Their setup program still has most of the code of the tabbed ASUS setup; the patch adds the missing part to awardext.rom.&#10;&#10;Every page the main menu opens becomes a tab with a short name. Defaults, password, save and exit move to a tab named Exit. Left and Right switch tabs, Esc asks to quit. Settings, their values and the pages below stay as they are. The Setup editor and the Setup preview show the tabs too.&#10;&#10;'Back to classic menu' takes the patch out again and keeps your own changes. Only run in an emulator so far, not on a board.">
+                                    <StackPanel Margin="0,0,0,-6">
+                                        <WrapPanel>
+                                            <Button x:Name="ClassicTabsButton" Content="Convert to tabs..." Click="ClassicTabsButton_Click" IsEnabled="False" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </local:PatchCard>
                                 <local:PatchCard x:Name="SettingsRomCard" Header="Settings option ROM"
                                     Summary="The ROM that programs your custom settings at boot."
                                     Details="Settings with register writes need code that programs the chipset at boot. The tool keeps it in the image and updates it when you edit settings on the Setup editor tab. Here you can save a copy to a file or test it in the emulator.">

@@ -34,7 +34,7 @@ MMTool, AMIBCP and a hex editor:
   sets and put on another BIOS in one step. A preview window draws the setup screens as the BIOS does.
 - **Setup extension**: one menu entry that opens settings pages drawn by the tool's own code, classic or tabbed, for more
   settings than the BIOS's own setup tables have room for.
-- **BIOS patches** (Award; room, CPU multiplier and CLK_CTL also on AMI): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, splash screen, Plop USB
+- **BIOS patches** (Award; room, CPU multiplier and CLK_CTL also on AMI): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, splash screen, setup with tabs, Plop USB
   boot, chipset/DDR/CPU voltage ranges and the POST memory frequency display.
 - **Option ROM emulator**: run a legacy option ROM (the one in the BIOS, the one you are about to insert, or a file)
   on a model of an nForce2 PC and see what it does to the chipset registers, CMOS and screen.
@@ -962,6 +962,27 @@ BIOS shows the logo whenever the module is there. For the Setup item the first t
 the FFh padding at the end of the E000 half. It reads the CMOS bit and goes to the "no logo" path if it is set. ASUS A7N8X-X asks a pin
 of the board (port 44ECh bit 6) first; there the stub replaces that check.
 
+### Setup with tabs (experimental)
+
+*BIOS patches* page, card *Setup with tabs*. Turns the classic blue main menu of an Award setup into tabs like those of the ASUS
+A7N8X, and back. Only run in an emulator so far, with the BIOS's own setup code, not on a board.
+
+- *Convert to tabs...* makes a tab of every page the main menu opens, in the same order, with short names (*SoftMenu*, *Standard*, *BIOS*...).
+  The other lines of the menu (defaults, password, save, exit) move to a last tab, *Exit*. Setup starts on the first tab.
+- Left and Right switch tabs. Esc on a tab asks to quit, on a page below it goes back. The other keys work as before.
+- Settings, CMOS bits, values, defaults and the pages below stay as they are. A Setup extension opens from its tab as before.
+- *Back to classic menu...* takes the patch out. Without edits in between, the image has the same modules as before. Edits made while the
+  tabs were on stay. The main menu can't hold settings, so settings put on the *Exit* tab have to be moved first.
+- The Setup editor and the Setup preview show the tabs. *Add setup tab...* and removing a page that is a tab don't work on converted
+  setups: go back to the classic menu, add or remove the page there and convert again.
+- It needs about 400 bytes of the image. Checked with Abit NF7 and AN7, DFI LANParty and EPoX 8RDA images. BIOSes whose
+  setup code is different are refused, and so are those that have tabs already.
+
+How it works: these BIOSes have the setup engine of the tabbed ASUS ones, but their tab table has one entry (the main menu) and the routine
+that switches tabs is empty. The patch adds that routine, a tab bar and a tab table at the end of awardext.rom (`Tests/ClassicTabs.asm`)
+and leads five places of the engine to them. The main menu stays in the BIOS and is not shown. The lines on *Exit* only get
+another page and row in their records. The added block also holds the replaced bytes and old rows for the way back.
+
 ### Early and Late register writes (experimental)
 Every setting with register writes is either **Early** or **Late**; neither needs an ISA option ROM. New settings are
 Early when the BIOS has the early hook spots (*Write right after memory init (boot hook), not from the option ROM* in the setting
@@ -1217,6 +1238,7 @@ Setup editor.
 | | CPU name | The name shown for a CPU the BIOS does not know, 16 characters |
 | | Plop USB boot | [Plop Boot Manager](#usb-boot-plop-boot-manager) |
 | | Splash screen | [Splash screen](#splash-screen-experimental) |
+| | Setup with tabs | [Setup with tabs](#setup-with-tabs-experimental) |
 | | Settings option ROM | *Save ROM...* saves a copy of the ROM that programs your settings, *Test in emulator...* runs it |
 | Board-specific patches | Chipset voltage, DDR voltage, CPU Vcore range | [Voltage extensions](#voltage-extensions) |
 | | POST memory frequency | [POST memory frequency](#post-memory-frequency) |

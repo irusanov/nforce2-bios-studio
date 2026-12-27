@@ -65,6 +65,8 @@ namespace NF2BiosTool.Core
         /// </summary>
         public static LayoutFormat Current { get; set; } = Standard;
         internal KeyValuePair<int, int>[] TabTables { get; private set; } = new KeyValuePair<int, int>[0];
+        /// <summary>The tabs this tool added to a setup with the classic main menu, or null.</summary>
+        internal ClassicTabs ClassicTabs { get; private set; }
 
         /// <summary>
         /// Reads the format from the setup engine in awardext.rom: the page build loop does
@@ -75,8 +77,52 @@ namespace NF2BiosTool.Core
         {
             var format = ReadLayout(ext);
             var tables = SetupTabs.Tables(ext).ToArray();
-            return tables.Length == 0 ? format :
-                new LayoutFormat(format.PageBits, format.RowBits) { TabTables = tables };
+            var classic = ClassicTabs.Read(ext);
+            var texts = ReadTextRanges(ext);
+            return tables.Length == 0 && classic == null && texts.Count == 0 ? format :
+                new LayoutFormat(format.PageBits, format.RowBits) { TabTables = tables, ClassicTabs = classic, textRanges = texts };
+        }
+
+        // Record ranges with a handler of their own: start, end, segment and offset of the handler, and for a handler in
+        // awardext.rom whether "$ml$" stands before it.
+        private List<int[]> textRanges = new List<int[]>();
+
+        /// <summary>
+        /// Before awardext.rom looks a record's label or options up in _EN_CODE.BIN, it searches this table for the record
+        /// ('mov si,table-8; mov cx,8; add si,cx; cmp word cs:[si],-1'). See TextsInSystemBios.
+        /// </summary>
+        private static List<int[]> ReadTextRanges(byte[] ext)
+        {
+            var list = new List<int[]>();
+            if (ext == null) return list;
+            byte[] code = { 0xB9, 0x08, 0x00, 0x03, 0xF1, 0x2E, 0x83, 0x3C, 0xFF };
+            for (int i = 0; i + 12 <= ext.Length; i++)
+            {
+                if (ext[i] != 0xBE) continue;
+                int k = 0;
+                while (k < code.Length && ext[i + 3 + k] == code[k]) k++;
+                if (k < code.Length) continue;
+                System.Func<int, int> w = o => ext[o] | ext[o + 1] << 8;
+                for (int t = w(i + 1) + 8; t + 8 <= ext.Length && w(t) != 0xFFFF && list.Count < 32; t += 8)
+                    list.Add(new[] { w(t), w(t + 2), w(t + 4), w(t + 6), IsGroupMark(ext, w(t + 6) - 4) ? 1 : 0 });
+                break;
+            }
+            return list;
+        }
+
+        private static bool IsGroupMark(byte[] d, int p) { return p >= 0 && p + 4 <= d.Length && d[p] == '$' && d[p + 1] == 'm' && d[p + 2] == 'l' && d[p + 3] == '$'; }
+
+        /// <summary>
+        /// The label and option words of the record at (or around) this F000 offset are plain pointers into the system BIOS, also
+        /// when they look like a string number: the BIOS doesn't look them up in _EN_CODE.BIN unless the handler has "$ml$" before
+        /// it (NF7: Power On Function, options 0B05h).
+        /// </summary>
+        public bool TextsInSystemBios(byte[] systemBios, int offset)
+        {
+            foreach (var r in textRanges)
+                if (offset >= r[0] && offset < r[1])
+                    return !(r[2] == 0xF000 ? IsGroupMark(systemBios, 0x10000 + r[3] - 4) : r[2] == 0xE000 ? IsGroupMark(systemBios, r[3] - 4) : r[4] != 0);
+            return false;
         }
 
         private static LayoutFormat ReadLayout(byte[] ext)
@@ -140,6 +186,9 @@ namespace NF2BiosTool.Core
         public ushort OptionWord { get; set; }
         public ushort HelpWord { get; set; }
         public string FirstOption { get; set; }
+
+        /// <summary>NameWord and OptionWord point into the system BIOS (LayoutFormat.TextsInSystemBios).</summary>
+        public bool TextsInSystemBios { get; set; }
         public ushort Min { get; set; }
         public ushort Max { get; set; }
         public ushort Layout { get; set; }
@@ -388,14 +437,15 @@ namespace NF2BiosTool.Core
                         Max = Word(systemBios, p + 0x0F),
                         Layout = Word(systemBios, p + 0x11),
                     };
-                    item.Name = strings.Get(item.NameWord);
+                    item.TextsInSystemBios = LayoutFormat.Current.TextsInSystemBios(systemBios, o);
+                    item.Name = strings.Get(item.NameWord, item.TextsInSystemBios);
                     // the parts of the date and time have only codes for a label
                     if (item.Name.Length < 3 || item.Name.StartsWith("(string "))
                     {
                         string part = TweaksMenu.CodeLabel("", item.CmosIndex, item.CmosMask);
                         if (part.Contains(": ")) item.Name = part;
                     }
-                    item.FirstOption = item.OptionWord != 0 ? strings.Get(item.OptionWord) : "";
+                    item.FirstOption = item.OptionWord != 0 ? strings.Get(item.OptionWord, item.TextsInSystemBios) : "";
                     setup.Items.Add(item);
                 }
             }
@@ -723,12 +773,12 @@ namespace NF2BiosTool.Core
                 }
             }
 
-            public string Get(ushort word)
+            public string Get(ushort word, bool system)
             {
                 int idx = word & 0xFF, grp = word >> 8;
                 int lastGroup = groups.Count > 0 ? groups.Count - 1 : 0x0B;
 
-                if (grp > lastGroup)
+                if (grp > lastGroup || system)
                 {
                     string s = ReadString(sb, F000 + word);
                     return string.IsNullOrEmpty(s) ? string.Format("(F000:{0:X4})", word) : s;

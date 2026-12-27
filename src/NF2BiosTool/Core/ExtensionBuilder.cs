@@ -521,7 +521,7 @@ namespace NF2BiosTool.Core
             LayoutFormat.Current = LayoutFormat.FromAwardext(extension);
             var model = SetupScreen.Load(system, language, extension);
             int address = BiosInfo.SetupColorsAt(system, extension);
-            return Tuple.Create(address < 0 ? -1 : address - F, model.Tabbed ? 0 : 1, model.Palette.Take(8).ToArray());
+            return Tuple.Create(address < 0 ? -1 : address - F, model.StockTabs ? 0 : 1, model.Palette.Take(8).ToArray());
         }
 
         /// <summary>Builds the extension into a copy of the image. With cmos and template, also installs its register writes
@@ -549,7 +549,7 @@ namespace NF2BiosTool.Core
                 var colours = SetupScreen.Load(sys, lang, ext);
                 int at = BiosInfo.SetupColorsAt(sys, ext);
                 paletteAt = at < 0 ? -1 : at - F;
-                valueRole = colours.Tabbed ? 0 : 1;
+                valueRole = colours.StockTabs ? 0 : 1;
                 palette = colours.Palette;
             }
             output.PaletteAt = paletteAt;
@@ -658,7 +658,7 @@ namespace NF2BiosTool.Core
             if (verify && cmos.Length < 128) throw new InvalidDataException("Missing saved CMOS.");
             if (verify && cmos.Length < 256) cmos = cmos.Concat(new byte[256 - cmos.Length]).ToArray();
             var code = Renderer(data);
-            bool tabbed = set != null && set.UsesTabs(initial.Tabbed);
+            bool tabbed = set != null && set.UsesTabs(initial.Tabbed && initial.Format.ClassicTabs == null);
             output.Tabbed = tabbed;
             if (set != null) screen = Controls(set, title, data, tabbed, paletteAt, valueRole, palette, RomsipProfiles.Detect(sys, image).ReadFn, out code);
             if (data + screen.Length > 65535)

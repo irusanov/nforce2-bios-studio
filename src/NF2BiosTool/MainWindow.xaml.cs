@@ -3692,6 +3692,7 @@ namespace NF2BiosTool
             RefreshMultiplier(award);
             RefreshPlop(award);
             RefreshSplash(award);
+            RefreshClassicTabs(award);
             if (award == null || award.SystemModule == null) return;
             var info = VoltageExtensions.DetectChipset(award.SystemModule.GetData(), SafeData(LanguageModule(award)),
                                                        SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F)));

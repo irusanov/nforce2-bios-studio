@@ -36,7 +36,7 @@ namespace NF2BiosTool
             else
             {
                 var existing = TweakSet.ReadExtension(award, launcher);
-                if (!existing.UsesTabs(screen.Tabbed)) paths.Add("");
+                if (!existing.UsesTabs(screen.StockTabs)) paths.Add("");
                 paths.AddRange(existing.ExtensionPages);
                 for (int i = 0; i < paths.Count; i++)
                     target.Items.Add(new KeyValuePair<int,string>(i, paths[i] == "" ? existing.Name : paths[i]));
@@ -207,7 +207,7 @@ namespace NF2BiosTool
             if (pendingExtension == null) return screen;
             var launch = screen.Items.FirstOrDefault(i => i.Extension != null);
             if (launch == null) { if (!liftedExtension) pendingExtension = null; }
-            else SetupScreen.ShowExtensionSet(launch, pendingExtension, screen.Tabbed);
+            else SetupScreen.ShowExtensionSet(launch, pendingExtension, screen.StockTabs);
             return screen;
         }
 
@@ -572,9 +572,9 @@ namespace NF2BiosTool
             if (imported && set.Layout==ExtensionLayout.Automatic && !HasPages(set)) set.Layout=ExtensionLayout.Classic;
             importedExtension = null;
             string current = folder?.ExtensionPath ?? "";
-            bool Tabbed() => set.UsesTabs(hostScreen.Tabbed);
+            bool Tabbed() => set.UsesTabs(hostScreen.StockTabs);
             var layout=new ComboBox { Width=184, ItemsSource=new[]{"Classic Award",
-                hostScreen.Tabbed ? "Automatic (tabbed)" : "Automatic (classic)","Tabbed Award"}, SelectedIndex=(int)set.Layout };
+                hostScreen.StockTabs ? "Automatic (tabbed)" : "Automatic (classic)","Tabbed Award"}, SelectedIndex=(int)set.Layout };
             layoutBar.Children.Add(new TextBlock { Text="Layout",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0) });
             layoutBar.Children.Add(layout);
             var tabTools=new WrapPanel { Margin=new Thickness(8,0,0,0) };
@@ -868,7 +868,7 @@ namespace NF2BiosTool
             }
             layout.SelectionChanged+=(sender,args)=>{
                 if (layout.SelectedIndex<0) return;
-                try { set.ChangeLayout((ExtensionLayout)layout.SelectedIndex,hostScreen.Tabbed); }
+                try { set.ChangeLayout((ExtensionLayout)layout.SelectedIndex,hostScreen.StockTabs); }
                 catch (Exception ex) { Dialogs.Error(win,"Setup extension",ex.Message); }
                 if (!Tabbed()) current="";
                 Refresh(-1);

@@ -210,7 +210,8 @@ namespace NF2BiosTool.Core
             public int ExtensionOffset { get; internal set; } = -1;
             public int MainPage { get; set; }
             public bool Tabbed { get; set; }
-            public bool IsMenu(int page) { return !Tabbed && page == MainPage; }
+            /// <summary>The main menu, which holds entries only. With tabs made from it (ClassicTabs) it is still there, but not shown.</summary>
+            public bool IsMenu(int page) { return Format.ClassicTabs != null ? page == Format.ClassicTabs.MenuPage : !Tabbed && page == MainPage; }
 
             public bool Relocated { get; set; }
             public bool ExtraRange { get; set; }
@@ -311,7 +312,8 @@ namespace NF2BiosTool.Core
             // The root with the most entries identifies the range to relocate.
             // On a tabbed layout it remains an ordinary editable page.
             // Empty tabs still own their page IDs, even when the preview hides them.
-            var tabs = SetupTabs.ReadTabs(sys, lang, st.Format.TabTables);
+            var tabs = SetupTabs.ReadTabs(sys, lang, st.Format);
+            var classic = st.Format.ClassicTabs;
             st.Tabbed = tabs.Any(t => setup.Items.Any(i => i.Page == t.Page));
             st.AddedTabs.AddRange(tabs.Where(t => t.Added));
             var opened = new HashSet<int>(setup.Items.Where(i => i.SubPage != 0).Select(i => i.SubPage));
@@ -322,7 +324,7 @@ namespace NF2BiosTool.Core
                 st.Unsupported = "No main menu (a page of [Press Enter] entries) found in the setup items.";
                 return st;
             }
-            st.MainPage = roots[0].Key;
+            st.MainPage = classic != null ? classic.MenuPage : roots[0].Key;
 
             var entries = RangeEntries(sys, st.RangeTable);
             int best = -1, bestCount = 0;
@@ -435,7 +437,7 @@ namespace NF2BiosTool.Core
                 if (!titles.ContainsKey(it.SubPage)) titles[it.SubPage] = Clean(it.Name);
             if (!st.Tabbed) titles[st.MainPage] = "Main menu";
             foreach (var tab in tabs) titles[tab.Page] = tab.Label;
-            foreach (var g in setup.Items.Where(i => i.Page != 0).GroupBy(i => i.Page).OrderBy(g => g.Key))
+            foreach (var g in setup.Items.Where(i => i.Page != 0 && (classic == null || i.Page != classic.MenuPage)).GroupBy(i => i.Page).OrderBy(g => g.Key))
             {
                 string t;
                 if (!titles.TryGetValue(g.Key, out t) || string.IsNullOrEmpty(t)) t = "Page " + g.Key;
@@ -476,7 +478,7 @@ namespace NF2BiosTool.Core
                 st.StockPageSelected = true;
                 st.Page = SelectedPage;
                 var host = setup.Items.FirstOrDefault(i => i.CmosIndex == 0xFD && i.SubPage == SelectedPage);
-                st.HostPage = host != null ? host.Page : st.MainPage;
+                st.HostPage = host != null && (classic == null || host.Page != classic.MenuPage) ? host.Page : classic != null ? classic.Tabs[0].Page : st.MainPage;
                 st.Label = titles.ContainsKey(SelectedPage) ? titles[SelectedPage] : "Page " + SelectedPage;
             }
             if (sel == null && !st.StockPageSelected) sel = st.CustomPages.FirstOrDefault();
@@ -504,7 +506,7 @@ namespace NF2BiosTool.Core
             {
                 if (st.NextFreePage < 0) st.Unsupported = st.Unsupported ?? "Every setup page ID is in use.";
                 else st.Page = st.NextFreePage;
-                st.HostPage = st.MainPage;
+                st.HostPage = classic != null ? classic.Tabs[0].Page : st.MainPage;
             }
             // The extension's Enter list and callback immediately follow its launcher.
             // Its controls live outside the native ranges and own additional CMOS bits.
@@ -1337,7 +1339,7 @@ namespace NF2BiosTool.Core
 
             int word = W(sys, p + 0x0B);
             byte[] src;
-            int start = TextSource(sys, lang, word, out src);
+            int start = TextSource(sys, lang, word, out src, LayoutFormat.Current.TextsInSystemBios(sys, offset));
             // Check both directions: NF7 has option lists starting one string
             // apart, so a preceding list can use our first terminator too.
             var ends = new List<int>();
@@ -1469,7 +1471,7 @@ namespace NF2BiosTool.Core
             var setup = AwardSetup.Parse(sys, lang);
             bool custom = st.CustomPages.Any(c => c.Page == page);
             if (page <= 0 || page > st.Format.MaxPage || (!custom && !setup.Items.Any(i => i.Page == page) &&
-                !SetupTabs.ReadTabs(sys, lang, st.Format.TabTables).Any(t => t.Page == page)))
+                !SetupTabs.ReadTabs(sys, lang, st.Format).Any(t => t.Page == page)))
                 throw new ArgumentException("Page " + page + " has no items.");
             label = (label ?? "").TrimEnd();
             if (label.Length > 50) throw new ArgumentException("The label is longer than 50 characters.");
@@ -2299,6 +2301,8 @@ namespace NF2BiosTool.Core
             var cp = st.CustomPages.FirstOrDefault(c => c.Page == page);
             var tab = st.AddedTabs.FirstOrDefault(t => t.Page == page);
             if (cp == null && tab == null) throw new ArgumentException("Page " + page + " is not a custom page.");
+            if (st.Format.ClassicTabs != null && st.Format.ClassicTabs.IsTab(page))
+                throw new InvalidOperationException("This page is one of the tabs made from the main menu. Change back to the classic menu on the BIOS patches tab, remove the page and convert again.");
             if (page == HeldPage)
                 throw new InvalidOperationException("The Setup extension's entry is on this page. Move it to another page or remove the extension first.");
             var setup = AwardSetup.Parse(sys, lang);
@@ -2465,6 +2469,24 @@ namespace NF2BiosTool.Core
             if (gp + 2 + 2 * count > lang.Length) return 0;
             var offs = Enumerable.Range(0, count).Select(i => W(lang, gp + 2 + 2 * i)).ToArray();
             // the end of everything that belongs to the other groups (tables and NUL-ended strings)
+            // An option list is one entry with several strings (voltage steps the tool added can be the last thing before its own texts).
+            var lists = new Dictionary<int, int>();
+            foreach (var it in AwardSetup.Parse(sys, lang).Items)
+                if (it.OptionWord != 0 && !it.TextsInSystemBios && !IsNumberKind((byte)(it.Flags >> 8)))
+                {
+                    int had;
+                    lists.TryGetValue(it.OptionWord, out had);
+                    lists[it.OptionWord] = Math.Max(had, it.Max - it.Min + 1);
+                }
+            Func<int, int, int> entryEnd = (word, o) =>
+            {
+                int parts;
+                if (!lists.TryGetValue(word, out parts)) parts = 0;
+                while (o < lang.Length && lang[o] != 0 && (parts == 0 || lang[o] != 1)) o++;
+                for (int k = 1; k < parts && o < lang.Length; k++)
+                    for (o++; o < lang.Length && lang[o] > 1;) o++;
+                return Math.Min(lang.Length, o + 1);
+            };
             int otherEnd = 0x12 + 2 * (last + 1);
             for (int h = 0; h < last; h++)
             {
@@ -2475,9 +2497,7 @@ namespace NF2BiosTool.Core
                 otherEnd = Math.Max(otherEnd, hp + 2 + 2 * n);
                 for (int i = 0; i < n; i++)
                 {
-                    int o = W(lang, hp + 2 + 2 * i);
-                    while (o < lang.Length && lang[o] != 0) o++;
-                    otherEnd = Math.Max(otherEnd, Math.Min(lang.Length, o + 1));
+                    otherEnd = Math.Max(otherEnd, entryEnd(h << 8 | i, W(lang, hp + 2 + 2 * i)));
                 }
             }
             // the BIOS's own entries of this group: those listed by the earliest table copy below the data (the stock table),
@@ -2497,12 +2517,9 @@ namespace NF2BiosTool.Core
             if (stock == 0 && offs.Any(o => o < otherEnd)) return 0;   // unknown layout: leave it alone
             for (int i = 0; i < stock; i++)
             {
-                int o = offs[i];
-                while (o < lang.Length && lang[o] != 0) o++;
-                stockEnd = Math.Max(stockEnd, Math.Min(lang.Length, o + 1));
+                stockEnd = Math.Max(stockEnd, entryEnd(g << 8 | i, offs[i]));
             }
-            int start = Math.Max(otherEnd, stockEnd);
-            if (start % 2 != 0) start++;
+            int start = Math.Max(otherEnd, stockEnd);   // not rounded up: the first tool text can follow an odd-sized one directly
             if (offs.Skip(stock).Any(o => o < start)) return 0;           // a tool entry inside the BIOS's data: leave it alone
             if (start >= lang.Length) return 0;
 
@@ -2516,8 +2533,9 @@ namespace NF2BiosTool.Core
             };
             foreach (var it in AwardSetup.Parse(sys, lang).Items)
             {
-                use(it.NameWord, 0);
                 use(it.HelpWord, 0);
+                if (it.TextsInSystemBios) continue;
+                use(it.NameWord, 0);
                 if (it.OptionWord != 0) use(it.OptionWord, Math.Max(1, it.Max - it.Min + 1));
             }
             var tabWords = SetupTabs.LabelWords(sys, st.Format.TabTables);
@@ -2590,6 +2608,7 @@ namespace NF2BiosTool.Core
                 foreach (int field in new[] { 0x02, 0x0B, 0x17 })
                 {
                     int w = W(sys, F + it.Offset + field), k;
+                    if (it.TextsInSystemBios && field != 0x17) continue;
                     if (w >> 8 == g && renumber.TryGetValue(w & 0xFF, out k)) PutW(newSys, F + it.Offset + field, (g << 8) | k);
                 }
             foreach (int o in tabWords)
@@ -2602,7 +2621,7 @@ namespace NF2BiosTool.Core
                 foreach (int field in new[] { 0x02, 0x0B, 0x17 })
                 {
                     int w = W(sys, F + it.Offset + field), w2 = W(newSys, F + it.Offset + field);
-                    if (w == 0 || w >> 8 != g) continue;
+                    if (w == 0 || w >> 8 != g || (it.TextsInSystemBios && field != 0x17)) continue;
                     int parts = field == 0x0B ? Math.Max(1, it.Max - it.Min + 1) : 0;
                     int a = TextOffset(lang, w), b = TextOffset(result, w2);
                     if (a < 0 && b < 0) continue;
@@ -2755,7 +2774,8 @@ namespace NF2BiosTool.Core
             int p = F + offset;
             var t = new ItemText { Offset = offset };
 
-            byte[] raw = RawText(sys, lang, W(sys, p + 0x02)) ?? new byte[0];
+            bool system = LayoutFormat.Current.TextsInSystemBios(sys, offset);
+            byte[] raw = RawText(sys, lang, W(sys, p + 0x02), system) ?? new byte[0];
             t.NameIsCode = raw.Any(b => b < 0x20);
             int k = 0;
             while (k < raw.Length && (raw[k] == 0xC4 || raw[k] == (byte)' ' || raw[k] == (byte)'-')) k++;
@@ -2774,7 +2794,7 @@ namespace NF2BiosTool.Core
             if (opt != 0 && max >= min && max - min < 256 && !IsNumberKind(sys[p + 0x01]))
             {
                 byte[] src;
-                int o = TextSource(sys, lang, opt, out src);
+                int o = TextSource(sys, lang, opt, out src, system);
                 for (int i = min; i <= max && o >= 0 && o < src.Length; i++)
                 {
                     int e = o;
@@ -2899,6 +2919,8 @@ namespace NF2BiosTool.Core
         /// <summary>Points the string word at sys[wordAt] to new text in the group.</summary>
         internal static void PutText(byte[] sys, ref byte[] lang, int wordAt, byte[] entry, int group, int optionCount = 0, bool updateShared = false)
         {
+            if (LayoutFormat.Current.TextsInSystemBios(sys, wordAt - F))
+                throw new InvalidOperationException("The BIOS reads the texts of this item straight from the system BIOS, not from _EN_CODE.BIN. They can't be changed here.");
             int word = W(sys, wordAt);
             int gp = W(lang, 0x12 + 2 * group);
             if (word >> 8 == group && gp != 0 && (word & 0xFF) < W(lang, gp) &&
@@ -2934,7 +2956,7 @@ namespace NF2BiosTool.Core
             {
                 if (it.Offset == offset || it.OptionWord == 0) continue;
                 byte[] other;
-                int a = TextSource(sys, lang, it.OptionWord, out other);
+                int a = TextSource(sys, lang, it.OptionWord, out other, it.TextsInSystemBios);
                 if (other != src || a < 0 || a >= end) continue;
                 if (a >= start) return true;
                 if (it.Max < it.Min || it.Max - it.Min >= 256 || IsNumberKind(sys[F + it.Offset + 1])) continue;
@@ -2968,6 +2990,7 @@ namespace NF2BiosTool.Core
             foreach (var it in setup.Items)
                 foreach (int f in new[] { 0x02, 0x0B, 0x17 })
                 {
+                    if (it.TextsInSystemBios && f != 0x17) continue;
                     int at = F + it.Offset + f;
                     if (at != wordAt && W(sys, at) == word) return true;
                 }
@@ -3008,10 +3031,10 @@ namespace NF2BiosTool.Core
             return end == src.Length ? null : Latin(src, start, end - start).Replace('\x0B', '\n').Trim();
         }
 
-        private static byte[] RawText(byte[] sys, byte[] lang, int word)
+        private static byte[] RawText(byte[] sys, byte[] lang, int word, bool system = false)
         {
             byte[] src;
-            int o = TextSource(sys, lang, word, out src);
+            int o = TextSource(sys, lang, word, out src, system);
             if (o < 0) return null;
             int e = o;
             while (e < src.Length && src[e] != 0) e++;
@@ -3019,13 +3042,13 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>Where a string word points: offset in lang, or in sys for a near pointer into F000; -1 if neither.</summary>
-        private static int TextSource(byte[] sys, byte[] lang, int word, out byte[] src)
+        private static int TextSource(byte[] sys, byte[] lang, int word, out byte[] src, bool system = false)
         {
-            int o = TextOffset(lang, word);
+            int o = system ? -1 : TextOffset(lang, word);
             src = lang;
             if (o >= 0) return o;
             src = sys;
-            if (lang != null && word >> 8 <= LastGroup(lang))
+            if (!system && lang != null && word >> 8 <= LastGroup(lang))
             {
                 // an index past its group's count: NF7 also uses such words as near pointers (0AE7h, 0B59h)
                 int g = W(lang, 0x12 + 2 * (word >> 8));

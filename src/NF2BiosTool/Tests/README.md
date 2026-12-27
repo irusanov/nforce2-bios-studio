@@ -47,6 +47,8 @@ With a pending ROMSIP edit, switch to Modules and replace the system BIOS with a
 
 For the BPL prompt, export the NF7 BPL and select a copy truncated to 0x1600 bytes. Repeat with the truncated copy padded to the original length with FF bytes. Cancel the completeness warning. Export again and compare with the original BPL. Never flash the truncated test data.
 
+The NF7 tests also convert the classic main menu to tabs and back (Core/ClassicTabs.cs). Without edits every module must come back byte for byte; the same edits made with and without tabs must end in the same modules, also with a Setup extension. `ClassicTabs.asm` (assembled by `GenerateClassicTabs.py`) is the code added to awardext.rom.
+
 ## Extension Lab
 
 The app builds and checks Setup extensions in-process: Core/ExtensionBuilder.cs builds the page, Core/ExtensionLab.cs runs Award's scanner, Enter handler and Save & Exit code in the app's x86 emulator (Core/X86Cpu.cs), checks every page screen against a reference model and boots the register writes against the saved CMOS. No Python is needed.

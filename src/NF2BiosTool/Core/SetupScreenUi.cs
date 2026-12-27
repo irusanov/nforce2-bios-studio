@@ -284,7 +284,7 @@ namespace NF2BiosTool.Core
         private byte Help => model.Palette[5];
         private byte ShowOnly => model.Palette[6];
         private byte ActiveTab => model.Palette[7];
-        private byte ValueColor => model.Tabbed ? Normal : Highlight;
+        private byte ValueColor => model.StockTabs ? Normal : Highlight;
 
         /// <summary>The screen as the BIOS would draw it now.</summary>
         public SetupText Draw()
@@ -494,7 +494,7 @@ namespace NF2BiosTool.Core
                 if (col + text.Length > 79) break;
                 bool sel = cur != null && cur.Page == t.Page;
                 s.Put(1, col, text, sel ? ActiveTab : MenuBar, text.Length);
-                col += text.Length + 1;
+                col += text.Length + (model.ClassicTabs ? 0 : 1);
             }
         }
 

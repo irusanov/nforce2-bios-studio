@@ -3,6 +3,7 @@
 // Arguments in order: NF7D_27.BIN, Library/BPL, B72c, ASUS, B72, populated Delta2 B72,
 // then optional Award images without relocation space. All mutations stay in memory.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -259,6 +260,7 @@ static class ImageRegression
         TestStockText(b, "NF7");
         TestRefresh(b, "NF7", 4809, 4, 4834, false);
         TestPageAllocation(b, "NF7", 1);
+        TestClassicTabs(b, "NF7");
         if (args.Length > 1)
         {
             // As the app does: late hook settings reopen as table ROMs with the Library template's code
@@ -268,6 +270,8 @@ static class ImageRegression
             TestEarlyWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             TestEarlyOrder(b);
             TestExtensionLabel(b);
+            TestCompactedOptions(b);
+            TestClassicTabsExtension(b, "NF7");
             TestSplash(b, Path.Combine(args[1], "..", "..", "src", "NF2BiosTool", "Assets", "splash-generic.bmp"), true);
             TestNftWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             TestSetupChanges(b, Path.Combine(args[1], ".."));
@@ -659,6 +663,146 @@ static class ImageRegression
             ui.Key(UiKey.Escape);
             Check(ui.OnMain, board + " navigation returns through the classic menu");
         }
+    }
+
+    static byte[][] SetupModules(AwardBios image)
+    {
+        return new[] { image.SystemModule.GetData(), image.Modules.Single(m => m.TypeId == 0x4029).GetData(), image.Modules.Single(m => m.TypeId == 0x407F).GetData() };
+    }
+
+    static byte[] WithSetupModules(byte[] original, byte[][] data)
+    {
+        var image = AwardBios.Load(original);
+        image.ReplaceModule(image.SystemModule, data[0], null);
+        image.ReplaceModule(image.Modules.Single(m => m.TypeId == 0x4029), data[1], null);
+        image.ReplaceModule(image.Modules.Single(m => m.TypeId == 0x407F), data[2], null);
+        return image.Build(null);
+    }
+
+    static void ToTabs(byte[][] d)
+    {
+        ClassicTabs.Apply(d[0], d[1], ref d[2]);
+        LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+    }
+
+    static List<string> ToMenu(byte[][] d)
+    {
+        var log = ClassicTabs.Remove(d[0], d[1], ref d[2]);
+        LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+        return log;
+    }
+
+    static bool SameModules(byte[][] a, byte[][] b) { return a.Zip(b, (x, y) => x.SequenceEqual(y)).All(x => x); }
+
+    static bool Refused(Action work)
+    {
+        try { work(); return false; }
+        catch (InvalidOperationException) { return true; }
+    }
+
+    /// <summary>The classic main menu made into tabs and back, without and with edits in between.</summary>
+    static void TestClassicTabs(byte[] original, string board)
+    {
+        var before = LayoutFormat.Current;
+        try
+        {
+            using (new TweaksMenu.PageSelectionEdit())
+            {
+                byte[][] stock = SetupModules(AwardBios.Load(original)), d = SetupModules(AwardBios.Load(original));
+                LayoutFormat.Current = LayoutFormat.FromAwardext(stock[2]);
+                var classic = SetupScreen.Load(stock[0], stock[1], stock[2]);
+                int menu = classic.MainPage;
+                var opened = classic.Lines(menu).Where(l => l.Item.Target != 0).Select(l => l.Item.Target).ToList();
+                var actions = classic.Lines(menu).Where(l => l.Item.Target == 0).Select(l => l.Item.Name).ToList();
+
+                ToTabs(d);
+                var image = AwardBios.Load(WithSetupModules(original, d));
+                Check(SameModules(SetupModules(image), d) && ClassicTabs.Read(d[2]) != null, board + " tabs survive a rebuild");
+                var screen = SetupScreen.Load(d[0], d[1], d[2]);
+                int exit = screen.Tabs.Last().Page;
+                Check(screen.ClassicTabs && !screen.StockTabs && screen.Tabs.Select(t => t.Page).Take(opened.Count).SequenceEqual(opened) &&
+                    screen.Tabs.Last().Label == "Exit" && screen.Tabs.Sum(t => t.Label.Length + 2) <= 78 &&
+                    screen.Lines(exit).Select(l => l.Item.Name).SequenceEqual(actions) &&
+                    screen.Palette.SequenceEqual(classic.Palette) && !screen.Pages().Any(p => p.Key == menu),
+                    board + " tabs: every page of the main menu and Exit");
+                var ui = new SetupScreenUi();
+                ui.SetModel(screen, false);
+                var seen = new List<int>();
+                for (int i = 0; i < screen.Tabs.Count; i++) { ui.Draw(); seen.Add(ui.Page); ui.Key(UiKey.Right); }
+                Check(seen.SequenceEqual(screen.Tabs.Select(t => t.Page)) && ui.Page == opened[0], board + " tabs in the Setup screen");
+                var state = TweaksMenu.Detect(d[0], d[1]);
+                Check(state.Tabbed && state.MainPage == menu && state.IsMenu(menu) && !state.IsMenu(exit) && state.Pages.All(p => p.Id != menu) &&
+                    state.Pages.Any(p => p.Id == exit), board + " tabs hide the main menu from the editor");
+                Check(Refused(() => ClassicTabs.Apply(d[0], d[1], ref d[2])) && Refused(() => SetupTabs.Add(d[0], ref d[1], "More")),
+                    board + " tabs can't be added twice");
+                Check(ToMenu(d).Count == 0 && SameModules(d, stock), board + " classic menu restored byte for byte");
+
+                // the same edits with and without tabs end in the same image
+                byte[][] plain = SetupModules(AwardBios.Load(original));
+                int host = opened[0];
+                Action<byte[][]> edit = x =>
+                {
+                    TweaksMenu.SelectedPage = 0;
+                    if (!TweaksMenu.Detect(x[0], x[1]).Relocated) TweaksMenu.Relocate(x[0], x[2]);
+                    TweaksMenu.AddSubmenu(x[0], ref x[1], host, "More settings");
+                    int page = TweaksMenu.SelectedPage;
+                    TweaksMenu.EnsureNotEmpty(x[0], ref x[1], page);
+                    TweaksMenu.AddLabelLine(x[0], ref x[1], page, "Heading");
+                    var moved = AwardSetup.Parse(x[0], x[1]).Items.First(i => i.Page > 0 && i.Page != menu && i.Page != host && i.SubPage != 0);
+                    TweaksMenu.MoveToPage(x[0], x[1], moved.Offset, host);
+                };
+                edit(plain);
+                ToTabs(d);
+                edit(d);
+                Check(SetupScreen.Load(d[0], d[1], d[2]).Tabs.Count == opened.Count + 1 && !SameModules(d, plain), board + " pages edited with tabs");
+                ToMenu(d);
+                Check(SameModules(d, plain), board + " edits on the tabs stay when the menu comes back");
+
+                // the main menu can't hold settings; entries put on the Exit tab go to the menu
+                ToTabs(d);
+                exit = ClassicTabs.Read(d[2]).ExitPage;
+                TweaksMenu.SelectedPage = 0;
+                TweaksMenu.AddSubmenu(d[0], ref d[1], exit, "Late page");
+                TweaksMenu.EnsureNotEmpty(d[0], ref d[1], TweaksMenu.SelectedPage);
+                int setting = AwardSetup.Parse(d[0], d[1]).Items.First(i => i.Page == opened[2] && i.UsesCmos && i.SubPage == 0).Offset;
+                TweaksMenu.MoveToPage(d[0], d[1], setting, exit);
+                var kept = d.Select(x => x.ToArray()).ToArray();
+                Check(Refused(() => ToMenu(d)) && SameModules(d, kept), board + " a setting on the Exit tab stops the way back");
+                TweaksMenu.MoveToPage(d[0], d[1], setting, opened[2]);
+                Check(ToMenu(d).Count == 1 && SetupScreen.Load(d[0], d[1], d[2]).Lines(menu).Last().Item.Name.Trim() == "Late page" &&
+                    ClassicTabs.Read(d[2]) == null && d[2].SequenceEqual(plain[2]), board + " an entry on the Exit tab moves to the menu");
+            }
+        }
+        finally { LayoutFormat.Current = before; }
+    }
+
+    /// <summary>A Setup extension built while the tabs are on is the same as one built on the classic menu.</summary>
+    static byte[] TestClassicTabsExtension(byte[] original, string board)
+    {
+        var source = TweaksMenu.PageModuleSource;
+        var before = LayoutFormat.Current;
+        try
+        {
+            var field = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = "Setting", Help = "", CmosIndex = 0x4F, CmosMask = 1 } };
+            field.Item.Options.AddRange(new[] { "Off", "On" });
+            Func<byte[], byte[]> build = image => ExtensionLab.Validate(image, new TweakSet { Name = "Extension page", Settings = { field } }, 1, AwardBios.TableRomTemplate, 0).Image;
+            var plain = AwardBios.Load(build(original));
+            var d = SetupModules(AwardBios.Load(original));
+            LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+            ToTabs(d);
+            byte[] built = build(WithSetupModules(original, d));
+            var tabbed = AwardBios.Load(built);
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(tabbed);
+            d = SetupModules(tabbed);
+            LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+            var launcher = SetupScreen.Load(d[0], d[1], d[2]).Items.Single(i => i.Extension != null);
+            Check(launcher.Page == 1 && !launcher.ExtensionTabbed, board + " Setup extension on a tab");
+            ToMenu(d);
+            Check(SameModules(d, SetupModules(plain)) &&
+                TweaksMenu.PageModuleOf(tabbed).SequenceEqual(TweaksMenu.PageModuleOf(plain)), board + " Setup extension stays when the menu comes back");
+            return built;
+        }
+        finally { TweaksMenu.PageModuleSource = source; LayoutFormat.Current = before; }
     }
 
     static void TestTabChanges(byte[] original, string library)
@@ -3410,6 +3554,40 @@ static class ImageRegression
             UpperCmos.Current = upper;
             TweaksMenu.PageModuleSource = pages;
         }
+    }
+
+    /// <summary>Removing setup items must not cut option lists of the BIOS's own groups or touch texts the BIOS reads from the system BIOS.</summary>
+    static void TestCompactedOptions(byte[] image)
+    {
+        var format = LayoutFormat.Current;
+        try
+        {
+            using (new TweaksMenu.PageSelectionEdit())
+            {
+                byte[][] d = SetupModules(AwardBios.Load(image));
+                LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+                var power = AwardSetup.Parse(d[0], d[1]).Items.Single(i => i.OptionWord == 0x0B05 && i.TextsInSystemBios);
+                var powerOptions = TweaksMenu.ReadItemText(d[0], d[1], power.Offset).Options;
+                VoltageExtensions.ExtendDdr(d[0], ref d[1], d[2]);
+                int ddr = VoltageExtensions.DetectDdr(d[0], d[1], d[2]).Record;
+                TweaksMenu.Relocate(d[0], d[2]);
+                // more texts than 0B05h needs, some of them unused again: the numbers after them move down
+                var stock = AwardSetup.Parse(d[0], d[1]).Items.Where(i => i.Page == 3 && i.UsesCmos).Take(8).ToList();
+                foreach (var item in stock) TweaksMenu.SetItemText(d[0], ref d[1], item.Offset, "New " + item.Offset.ToString("X4"), null, null);
+                for (int i = 0; i < 3; i++) d[0][0x10000 + stock[i].Offset + 2] = 0;
+                for (int i = 0; i < 3; i++) d[0][0x10000 + stock[i].Offset + 3] = 1;
+                int freed = TweaksMenu.CompactStrings(d[0], ref d[1], d[2]);
+                Check(freed > 0 && VoltageExtensions.DetectDdr(d[0], d[1], d[2]).Labels.SequenceEqual(VoltageExtensions.DefaultDdrLabels) &&
+                    TweaksMenu.ReadItemText(d[0], d[1], ddr).Options.SequenceEqual(VoltageExtensions.DefaultDdrLabels), "Added DDR voltage steps survive text compaction");
+                Check(stock.Skip(3).All(i => TweaksMenu.ReadItemText(d[0], d[1], i.Offset).Name == "New " + i.Offset.ToString("X4")), "Renumbered labels after compaction");
+                power = AwardSetup.Parse(d[0], d[1]).Items.Single(i => i.Offset == power.Offset);
+                Check(power.OptionWord == 0x0B05 && powerOptions[5] == "BUTTON ONLY" && TweaksMenu.ReadItemText(d[0], d[1], power.Offset).Options.SequenceEqual(powerOptions),
+                    "Power On Function keeps its texts in the system BIOS");
+                byte[] sys = d[0], lang = d[1];
+                Check(Refused(() => TweaksMenu.SetItemText(sys, ref lang, power.Offset, "Other", null, null)), "Texts in the system BIOS can't be edited");
+            }
+        }
+        finally { LayoutFormat.Current = format; }
     }
 
     /// <summary>The CLK_CTL table of a real AMI image: the presets, a save, and the stock values back.</summary>
