@@ -35,9 +35,10 @@ namespace NF2BiosTool.Core
 
         private const int Columns = 80;
         private const uint TextScreen = 0xB8000, Window = 0xA0000, Ram = 512u << 20;
-        private const ulong Instruction = 50, PortAccess = 500, TimerTick = 54925000, Slice = 10000000; // ns
+        private const ulong Instruction = 50, PortAccess = 500, QuickPortAccess = 7600, TimerTick = 54925000, Slice = 10000000; // ns
         private const long StepLimit = 60000000;           // instructions a step may take without waiting for a key
         private const int FailureLimit = 60;
+        private const byte Sensors = 0x5A;                 // SMBus address of the chip on the ASUS boards
         private static readonly int[] Loop = { 0x2E, 0x8B, 0x05, 0x47, 0x47, 0x0B, 0xC0, 0x74, -1, 0x57, 0x51, 0xE8, -1, -1 };
         private static readonly int[] Decompressor = { 0x66, 0x50, 0x53, 0x06, 0x8E, 0xDA };
         // E000: mov bx,1000h / mov es,bx / push cs / pop ds / xor di,di: looks for the decompressor there
@@ -50,7 +51,7 @@ namespace NF2BiosTool.Core
         private readonly Dictionary<uint, byte[]> pci = new Dictionary<uint, byte[]>();
         private readonly List<string> failures = new List<string>();
         private readonly DateTime clock = DateTime.Now;
-        private volatile bool stop;
+        private volatile bool stop, hurry, entering;       // hurry: not at the pace of the board
         private bool reset;
         private int left;                                  // steps that were left, those after a restart as well
         private readonly HashSet<int> resets = new HashSet<int>();     // steps that did it
@@ -143,11 +144,22 @@ namespace NF2BiosTool.Core
         public void Stop() { stop = true; }
 
         /// <summary>
+        /// Presses DEL. The BIOS finishes some steps before it opens setup, and late in the startup it doesn't look at the key any more, so from
+        /// here Run doesn't keep the pace of the board and ends as well when a key is needed or nothing to start from is found.
+        /// </summary>
+        public void EnterSetup()
+        {
+            Press(0x53);
+            entering = hurry = true;
+        }
+
+        /// <summary>
         /// Runs the startup until setup is entered, no system is found or Stop is called. realTime: not faster than the board's clock, so that
         /// the screens can be read; it waits for keys then. Else it ends as well when it waits for a key.
         /// </summary>
         public void Run(bool realTime)
         {
+            hurry |= !realTime;
             var watch = System.Diagnostics.Stopwatch.StartNew();
             ulong slice = now + Slice, offset = now;
             uint low = 0, high = 0x10000;
@@ -200,14 +212,14 @@ namespace NF2BiosTool.Core
                 bool waiting = low >= 0xE82E && high < 0xE987 && Word(0x41A) == Word(0x41C) && incoming.Count == 0;
                 Waiting = waiting;
                 if (waiting) stepStart = cpu.Count;
-                if (waiting && failedBoot) { Status = State.NoSystem; if (!realTime) return; }
-                if (waiting && !realTime) return;
+                if (waiting && failedBoot) { Status = State.NoSystem; if (hurry) return; }
+                if (waiting && hurry && pressed.IsEmpty) return;
                 now = Math.Max(now, slice);
                 slice = now + Slice;
                 quick = waiting ? 2000 : 0;                // enough to see a key; the rest of the slice passes at once
                 low = 0xFFFF;
                 high = 0;
-                if (!realTime) continue;
+                if (hurry) continue;
                 long ahead = (long)((now - offset) / 1000000) - watch.ElapsedMilliseconds;
                 if (!Visible || ahead < -100) offset = now - (ulong)watch.ElapsedMilliseconds * 1000000; // never hurries to catch up
                 else if (ahead > 1) Thread.Sleep((int)Math.Min(ahead, 50));
@@ -646,7 +658,7 @@ namespace NF2BiosTool.Core
 
         #region Hardware
 
-        private byte mask = 0xFF, slaveMask = 0xFF, port61, guruCommand, guruChannel, superIo, monitor;
+        private byte mask = 0xFF, slaveMask = 0xFF, port61, guruCommand, guruChannel, superIo, monitor, busAddress, busRegister;
         private int cmosIndex, cmosHighIndex;
         private uint configAddress;
         private readonly int[] latch = { -1, -1, -1 }, reload = { 0x10000, 0x10000, 0x10000 }, access = { 3, 3, 3 };
@@ -683,7 +695,7 @@ namespace NF2BiosTool.Core
 
         uint IX86Bus.PortIn(ushort port, int size)
         {
-            now += PortAccess;
+            now += entering ? QuickPortAccess : PortAccess;    // most ports are read to pass the time
             if (port >= 0x1F0 && port < 0x1F8) return DriveIn(0, port & 7, size);
             if (port >= 0x170 && port < 0x178) return DriveIn(1, port & 7, size);
             switch (port)
@@ -723,13 +735,14 @@ namespace NF2BiosTool.Core
                     for (int i = 0; i < size / 8; i++) value |= (uint)device[(configAddress & 0xFC) + (port & 3) + i & 0xFF] << 8 * i;
                     return value;
             }
+            if (port == 0x5504 && busAddress >> 1 == Sensors >> 1 && (busRegister == 5 || busRegister > 0x40 && busRegister < 0x47)) return 0; // no alarms, the case is closed
             if (port >= 0x4000 && port < 0x4500) return 0;
             return size == 8 ? 0xFF : size == 16 ? 0xFFFF : 0xFFFFFFFF;
         }
 
         void IX86Bus.PortOut(ushort port, int size, uint data)
         {
-            now += PortAccess;
+            now += entering ? QuickPortAccess : PortAccess;    // most ports are read to pass the time
             byte value = (byte)data;
             if (port >= 0x1F0 && port < 0x1F8) { DriveOut(0, port & 7, value); return; }
             if (port >= 0x170 && port < 0x178) { DriveOut(1, port & 7, value); return; }
@@ -755,6 +768,8 @@ namespace NF2BiosTool.Core
                 case 0xE0: guruChannel = value; break;
                 case 0xE4: guruCommand = value; guruChannel = 0; break;
                 case 0x295: monitor = value; break;
+                case 0x5502: busAddress = value; break;
+                case 0x5503: busRegister = value; break;
                 case 0x376: case 0x3F6: if ((value & 4) != 0) DriveReset(port == 0x376 ? 1 : 0); break;
                 case 0x3C4: sequencer = value; if (size == 16 && value == 2) ChoosePlanes((int)data >> 8); break;
                 case 0x3C5: if (sequencer == 2) ChoosePlanes(value); break;

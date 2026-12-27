@@ -21,6 +21,9 @@ namespace NF2BiosTool.Core
 
         private const ushort ExtSegment = 0x1000, TextSegment = 0x2000, Frame = 0x1000;
         private const uint TextScreen = 0xB8000;
+        // awardext: looks through a segment for a text, up to FF00h: push cx / push si / push ds / push cs / pop ds / cld / repe cmpsb / ...
+        private static readonly int[] Search = { 0x51, 0x56, 0x1E, 0x0E, 0x1F, 0xFC, 0xF3, 0xA6, 0x1F, 0x5E, 0x59, 0x75, 0x09, 0x26, 0x83, 0x3D, 0xFF, 0x74, 0x03, 0xE8, -1, -1, 0x81, 0xFF, 0x00, 0xFF, 0x72 };
+        private const int SearchEnd = 0x16;                // cmp di,FF00h
         private const int IdlePolls = 40;                  // empty keyboard polls in a row = the program waits for a key
         private const long KeyLimit = 150000000;           // instructions one key may take
         private static readonly int[] Launch = { 0x89, 0xA6, -1, -1, 0x68, -1, -1, 0xE8, -1, -1, 0x8B, 0xA6, -1, -1, 0xC3 };
@@ -33,7 +36,7 @@ namespace NF2BiosTool.Core
         private readonly Dictionary<int, byte[]> modules = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, uint> addresses = new Dictionary<int, uint>();
         private readonly byte[] cmos = new byte[0x100];
-        private readonly int launch, loader, readCmos, writeCmos;
+        private readonly int launch, loader, search, readCmos, writeCmos;
         private readonly Queue<ushort> keys = new Queue<ushort>();
         private byte[] before;
         private X86Cpu cpu;
@@ -68,6 +71,7 @@ namespace NF2BiosTool.Core
             writeCmos = Find(system, WriteBack, 0, 0x10000);
             if (readCmos < 0 || writeCmos < 0) throw new FormatException("The code that reads and writes CMOS is not recognized in this BIOS, so its setup can't be run.");
             if (system[readCmos - 3] == 0xE8 && system[readCmos - 6] == 0x68) readCmos -= 6;
+            search = Find(ext, Search, 0, Math.Min(ext.Length, 0x10000));
             int di, segment, offset;
             loader = TweaksMenu.FindModuleLoader(ext, out di, out offset, out _, out segment) ? offset : -1;
             foreach (var m in bios.Modules.Where(m => m.TypeId >= 0x4000 && m.TypeId < 0x4100))
@@ -91,10 +95,16 @@ namespace NF2BiosTool.Core
         /// <summary>Loads the setup program of the image as it is now, with its changes, and runs it to the first screen.</summary>
         public static AwardSetupScreen Load(AwardBios bios)
         {
-            if (bios == null) throw new ArgumentNullException(nameof(bios));
-            var screen = new AwardSetupScreen(bios);
+            var screen = Open(bios);
             screen.Restart(true);
             return screen;
+        }
+
+        /// <summary>Loads the setup program without running it: StoreDefaults and then Startup or Start do that.</summary>
+        public static AwardSetupScreen Open(AwardBios bios)
+        {
+            if (bios == null) throw new ArgumentNullException(nameof(bios));
+            return new AwardSetupScreen(bios);
         }
 
         internal static int Find(byte[] data, int[] pattern, int from, int to)
@@ -116,7 +126,10 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>Starts setup again on a CMOS with the optimized or the fail-safe defaults.</summary>
-        public void Restart(bool optimized)
+        public void Restart(bool optimized) { if (StoreDefaults(optimized)) Start(); }
+
+        /// <summary>Puts the optimized or the fail-safe defaults into CMOS. False = it failed, see Error.</summary>
+        public bool StoreDefaults(bool optimized)
         {
             Reset();
             byte[] values = optimized ? optimal : failSafe;
@@ -126,7 +139,7 @@ namespace NF2BiosTool.Core
             // the drive types say which floppy drives there are, setup does the same when it saves
             cpu.Wr8(Frame + 0x14, (byte)(values[0x14] & 0x3E | ((values[0x10] & 0xF0) != 0 ? 1 : 0) | ((values[0x10] & 0x0F) != 0 ? 0x40 : 0)));
             Write(Frame + 0x15, 640);                      // base memory, found by POST
-            if (Call(writeCmos)) Start();
+            return Call(writeCmos);
         }
 
         /// <summary>Starts setup from its first page. CMOS keeps what the last run saved.</summary>
@@ -157,7 +170,7 @@ namespace NF2BiosTool.Core
             try
             {
                 var startup = Startup();
-                startup.Press(0x53);
+                startup.EnterSetup();
                 startup.Run(false);
                 return startup.Variables;
             }
@@ -232,15 +245,34 @@ namespace NF2BiosTool.Core
                     ushort cs = cpu.S[X86Cpu.CS];
                     if (cs == 0xE000 && cpu.Ip == loader) LoadModule();
                     else if (cs == 0xF000 && (cpu.Ip == launch + 10 || cpu.Ip == 0xFFF0 || cpu.Ip == 0xE05B) || cs == 0xFFFF && cpu.Ip == 0) Ended = true;
-                    // a jump to itself: the board was told to restart and that takes a moment
-                    else if (cpu.Rd8(((uint)cs << 4) + cpu.Ip) == 0xEB && cpu.Rd8(((uint)cs << 4) + cpu.Ip + 1) == 0xFE) Ended = true;
+                    else if (cs == ExtSegment && cpu.Ip == search && cpu.CX > 0) SkipSearch();
                     if (Ended) return;
                     cpu.Step();
                     if (cpu.Halted) throw new EmuFault("it halted the CPU.");
                     if (cpu.Count > limit) throw new EmuFault(string.Format("it does not come back to the keyboard (at {0:X4}:{1:X4}).", cpu.S[X86Cpu.CS], cpu.Ip));
                 }
             }
+            catch (EndlessLoop) { Ended = true; }          // the board was told to restart and that takes a moment
             catch (EmuFault ex) { Error = ex.Message; ErrorDetails = cpu.DescribeRecent(8); }
+        }
+
+        /// <summary>
+        /// Does the search of awardext up to the next hit or the end: setup starts with a dozen of them, most of its time. As repe cmpsb does,
+        /// it goes on behind the byte that differs.
+        /// </summary>
+        private void SkipSearch()
+        {
+            uint text = ((uint)ExtSegment << 4) + cpu.SI, segment = (uint)cpu.S[X86Cpu.ES] << 4;
+            int di = cpu.DI, length = cpu.CX;
+            while (di < 0xFF00)
+            {
+                int i = 0;
+                while (i < length && cpu.Rd8(text + (uint)i) == cpu.Rd8(segment + (uint)(di + i & 0xFFFF))) i++;
+                if (i == length) break;                    // the program looks at it itself
+                di += i + 1;
+            }
+            cpu.SetReg(7, 16, (uint)di & 0xFFFF);
+            if (di >= 0xFF00) cpu.Ip += SearchEnd;
         }
 
         /// <summary>

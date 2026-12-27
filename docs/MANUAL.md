@@ -1285,7 +1285,8 @@ BIOS's own; lines the BIOS draws by code (date, time, CPU name, memory size, har
 items the BIOS hides at run time (by CPU or board state) are shown.
 
 ### Real setup
-*Run real setup* at the top of the setup screen window (Award) starts the setup program of the open image itself: awardext.rom with the
+*Run real setup* at the top of the setup screen window (Award) starts the board with the open image; press DEL during the startup for its
+setup. That is the setup program of the image itself: awardext.rom with the
 system BIOS, the texts and the page modules run on the tool's x86 emulator, on the computer you edit on. No nForce2 board is needed. The
 setup screen above is drawn by the tool and is the place to edit; this window shows what the board's code makes of the image, with your new
 settings, moved pages, patches, tabs and the Setup extension in it. For AMI images *Setup preview...* always works this way.
@@ -1297,10 +1298,11 @@ settings, moved pages, patches, tabs and the Setup extension in it. For AMI imag
   and restarts the board, as below, with the saved values; when setup opens again, the window lists the CMOS bytes that changed, checksums
   included. *Restart setup* opens it at once, with the values saved here or the optimized or fail-safe defaults. Neither the image nor the
   CMOS of your computer changes.
-- **Startup:** *Start up*, and F10 in setup, run what the board does before setup: the full-screen logo or the POST screen with the small
+- **Startup:** opening the window, *Start up*, and F10 in setup run what the board does before setup: the full-screen logo or the POST screen with the small
   Award logo, the drives, the summary with the PCI list, and an option ROM in the image. It is the BIOS's own code, so its keys work: DEL
-  enters setup, TAB switches from the logo to the POST screen, F1 goes on after a message. It takes about as long as on a board, without
-  the wait for real drives. While the board has no picture yet, the tool shows its own. The end is *DISK BOOT FAILURE*, because the drives
+  enters setup, at any time and also on the number pad, TAB switches from the logo to the POST screen. After DEL the tool shows *Entering
+  setup...* while the BIOS finishes its steps, at full speed; a Debug build of the tool needs longer for it than a Release build. The rest
+  takes about as long as on a board, without the wait for real drives. While the board has no picture yet, the tool shows its own. The end is *DISK BOOT FAILURE*, because the drives
   are empty; any key then opens setup.
 - **After F10, ABIT boards** restart once more by themselves, and then compare the processor with the speed in SoftMenu. The default there is
   not the made-up processor, so NF7 images say *CPU is unworkable or has been changed*. Choose 3200+ as *CPU Operating Speed* and the message
@@ -1309,7 +1311,7 @@ settings, moved pages, patches, tabs and the Setup extension in it. For AMI imag
   and a CD-ROM, the nForce2's own devices, 35 degrees and nominal voltages. Lines the BIOS sets from what it finds (on the AN7 the CPU speed,
   multiplier and voltage lines) can differ from your board. The memory setup at the very beginning (the boot block) is not run. The emulator
   shows screens and what the menus do, not whether a register write works or the board boots with the image.
-- **Known gaps in the startup:** the summary says *Unknown Flash Type*. ASUS A7N8X-E images stop at *Case Open Warning* until F1. A step of the
+- **Known gaps in the startup:** the summary says *Unknown Flash Type*. A step of the
   startup that needs a missing chip is left out; hold the mouse over the line under the screen to see which. If the startup code isn't
   recognized or stops, setup opens without it, and then has no processor speed and memory size.
 - **Checked** on 18 images: NF7, AN7, DFI LANParty, EPoX 8RDA (256 KB) and ASUS A7N8X-E with its tabs, stock and modified. On the pages of the

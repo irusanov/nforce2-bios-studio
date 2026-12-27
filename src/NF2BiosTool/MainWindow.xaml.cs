@@ -2890,7 +2890,7 @@ namespace NF2BiosTool
             if (a == null) return;
             try
             {
-                var screen = BusyWindow.Run("Run real setup", "Starting the setup program of the image...", () => AwardSetupScreen.Load(a));
+                var screen = AwardSetupScreen.Open(a);         // quick; the window runs it
                 new AwardSetupScreenWindow(screen, Path.GetFileName(biosPath ?? "BIOS"), pendingExtension != null) { Owner = this }.Show();
             }
             catch (Exception ex)

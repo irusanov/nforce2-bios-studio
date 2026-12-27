@@ -33,7 +33,7 @@ namespace NF2BiosTool
         private readonly Viewbox splash;
         private readonly TextBlock splashText = new TextBlock { FontSize = 14, Foreground = Brushes.Silver, HorizontalAlignment = HorizontalAlignment.Center };
         private string saved = "";
-        private bool fullScreen, busy, noSystem;
+        private bool fullScreen, busy, noSystem, starting, entering;    // entering: DEL was pressed
         private WindowState stateBeforeFull;
 
         /// <summary>staged: a Setup extension has changes that are not in the image yet, so the program doesn't show them.</summary>
@@ -91,10 +91,9 @@ namespace NF2BiosTool
 
             PreviewKeyDown += WindowKey;
             view.MouseLeftButtonDown += Click;
-            Loaded += (s, e) => view.Focus();
+            Loaded += (s, e) => StartUp("Starting the board...", () => screen.StoreDefaults(true));
             frames.Tick += (s, e) => ShowStartup();
             Closed += (s, e) => PowerOff();
-            ShowScreen();
         }
 
         private void Run(Action action)
@@ -128,16 +127,18 @@ namespace NF2BiosTool
         /// The board restarts: the picture of the app with a moving bar until its own code shows something, because the screen is black for
         /// a while. Then its logo or POST screen, the summary and in the end the search for a system.
         /// </summary>
-        private async void StartUp(string text)
+        /// <param name="before">Runs first, behind the splash.</param>
+        private async void StartUp(string text, Action before = null)
         {
             if (busy) return;
             PowerOff();
             ShowSplash(text);
+            starting = true;
             AwardStartup next = null;
             string problem = null;
-            try { next = await Prepare(() => screen.Startup()); }
+            try { next = await Prepare(() => { before?.Invoke(); return screen.Startup(); }); }
             catch (Exception ex) { problem = ex.Message; }
-            busy = false;
+            busy = starting = false;
             if (!IsLoaded) return;
             header.IsEnabled = true;
             if (next == null)
@@ -146,8 +147,8 @@ namespace NF2BiosTool
                 return;
             }
             startup = next;
-            noSystem = false;
-            info.Text = "The board starts. DEL enters setup, TAB switches from the logo to the POST screen.";
+            if (entering) next.EnterSetup();               // pressed before the board ran
+            if (!entering) info.Text = "The board starts. DEL enters setup, TAB switches from the logo to the POST screen.";
             info.ToolTip = null;
             frames.Start();
             view.Focus();
@@ -155,8 +156,7 @@ namespace NF2BiosTool
             catch (Exception ex) { problem = ex.Message; }
             if (startup != next) return;                   // closed or started again
             ShowStartup();
-            if (next.Status == AwardStartup.State.NoSystem) return;
-            if (next.Status != AwardStartup.State.Setup) problem = problem ?? "The startup code of the image could not go on.";
+            if (next.Status == AwardStartup.State.Stopped) problem = problem ?? "The startup code of the image could not go on.";
             await Prepare(() => { screen.Start(next); return next; }, 0);
             if (startup != next) return;
             PowerOff();
@@ -165,7 +165,7 @@ namespace NF2BiosTool
         }
 
         /// <summary>Runs work on another thread, at least for a time in ms, so that the picture can be seen.</summary>
-        private static async Task<T> Prepare<T>(Func<T> work, int atLeast = 1200)
+        private static async Task<T> Prepare<T>(Func<T> work, int atLeast = 800)
         {
             var delay = Task.Delay(atLeast);
             T result = await Task.Run(work);
@@ -178,6 +178,7 @@ namespace NF2BiosTool
             busy = true;
             splashText.Text = text;
             Cover(splash);
+            view.Focus();                                  // a button that gets disabled would drop the focus
             header.IsEnabled = false;
             info.Text = text;
         }
@@ -187,6 +188,7 @@ namespace NF2BiosTool
             frames.Stop();
             startup?.Stop();
             startup = null;
+            entering = noSystem = false;
             Cover(null);
         }
 
@@ -198,9 +200,21 @@ namespace NF2BiosTool
             view.Opacity = shown == null ? 1 : 0;
         }
 
+        private const string Entering = "Entering setup...";
+
+        /// <summary>DEL. The BIOS first finishes the step it is in and setup needs a moment to start, so the splash shows that it was heard.</summary>
+        private void EnterSetup()
+        {
+            if (entering) return;
+            entering = true;
+            startup?.EnterSetup();
+            splashText.Text = info.Text = Entering;
+            Cover(splash);
+        }
+
         private void ShowStartup()
         {
-            if (startup == null) return;
+            if (startup == null || entering) return;
             if (!startup.Visible)
             {
                 if (splash.Visibility == Visibility.Visible) return;
@@ -211,7 +225,7 @@ namespace NF2BiosTool
             if (startup.Status == AwardStartup.State.NoSystem && !noSystem)
                 info.Text = "This is where the board would start Windows, but the drives here are empty. Any key enters setup.";
             else if (startup.Waiting && !noSystem && startup.Status == AwardStartup.State.Running)
-                info.Text = "The BIOS waits for a key. F1 usually goes on, DEL enters setup.";
+                info.Text = "The BIOS waits for a key, see its message. DEL enters setup.";
             noSystem = startup.Status == AwardStartup.State.NoSystem;
             if (startup.Failures.Count > 0) info.ToolTip = "Parts of the startup that could not run here:\n" + string.Join("\n", startup.Failures.Take(12));
             var frame = startup.Draw();
@@ -277,15 +291,23 @@ namespace NF2BiosTool
         {
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
             if (key == Key.F11) { e.Handled = true; ToggleFullScreen(); return; }
-            // the buttons keep their keys
-            if (e.OriginalSource is Button || e.OriginalSource is MenuItem) return;
-            ushort code = key == Key.Delete && startup != null ? (ushort)0x5300 : AmiSetupScreenWindow.Map(key);
+            // the buttons keep their keys, while the board starts only those that press them
+            bool boot = starting || startup != null;
+            if (e.OriginalSource is MenuItem || e.OriginalSource is Button && (!boot || key == Key.Enter || key == Key.Space)) return;
+            bool delete = boot && (key == Key.Delete || key == Key.Decimal);
+            if (delete && !noSystem)
+            {
+                e.Handled = true;
+                EnterSetup();
+                return;
+            }
+            ushort code = delete ? AmiSetupScreen.KeyEnter : AmiSetupScreenWindow.Map(key);
             if (code == 0 || (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0 && key != Key.F10) return;
             e.Handled = true;
-            if (busy) return;
+            if (busy || entering) return;
             if (startup != null)
             {
-                if (noSystem) Restart("Starting setup...", () => screen.Start());
+                if (noSystem) Restart(Entering, () => screen.Start());
                 else startup.Press((byte)(code >> 8));
                 return;
             }
