@@ -2707,6 +2707,27 @@ namespace NF2BiosTool.Core
             return ReadItemTextAt(sys, lang, offset);
         }
 
+        /// <summary>
+        /// A name for a label with screen positions in it, as BIOS code draws date and time: the text itself when it has a word,
+        /// else what the CMOS byte holds.
+        /// </summary>
+        internal static string CodeLabel(string text, int cmosIndex, int mask)
+        {
+            if (System.Text.RegularExpressions.Regex.IsMatch(text ?? "", "[A-Za-z]{3}")) return text;
+            if ((mask & 0xFF) == 0xFF)
+                switch (cmosIndex)
+                {
+                    case 0x00: return "Time: seconds";
+                    case 0x02: return "Time: minutes";
+                    case 0x04: return "Time: hours";
+                    case 0x06: case 0xFA: return "Date: weekday";
+                    case 0x07: return "Date: day";
+                    case 0x08: return "Date: month";
+                    case 0x09: case 0xFB: return "Date: year";
+                }
+            return "(field drawn by code)";
+        }
+
         /// <summary>ReadItemText for an offset known to be a record (no table scan).</summary>
         internal static ItemText ReadItemTextAt(byte[] sys, byte[] lang, int offset)
         {
@@ -2720,7 +2741,7 @@ namespace NF2BiosTool.Core
             if (k == raw.Length) k = 0;
             t.Prefix = raw.Take(k).ToArray();
             t.NameWidth = raw.Length;
-            t.Name = t.NameIsCode ? Clean(Latin(raw, 0, raw.Length)) : Latin(raw, k, raw.Length - k).TrimEnd();
+            t.Name = t.NameIsCode ? CodeLabel(Clean(Latin(raw, 0, raw.Length)), sys[p + 0x08], W(sys, p + 0x09)) : Latin(raw, k, raw.Length - k).TrimEnd();
 
             int help = W(sys, p + 0x17);
             string helpText = ReadHelp(sys, lang, help);

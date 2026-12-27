@@ -285,8 +285,10 @@ namespace NF2BiosTool
             award.LiftedEarly = award.EarlyHookInfo.Fields.Where(f => installedBits.Any(bit =>
                 bit.Item1 == f.CmosIndex && bit.Item2 == f.CmosMask)).ToList();
             var original = award.OriginalImage;
+            var putBack = award.SaveSetupState(sm, lm);
             bios.ReplaceModule(sm, sys, null);
             bios.ReplaceModule(lm, lang, null);
+            byte[] liftedSys = sm.GetData(), liftedLang = lm.GetData();
             liftedExtension = true;
             award.SkipExtensionRom = true;
             AwardSetup.HeldBits = held;
@@ -311,7 +313,9 @@ namespace NF2BiosTool
                     byte[] ext2;
                     if (!SetupModules(out sm2, out lm2, out ext2)) throw new InvalidOperationException("The image changed during the edit.");
                     byte[] s2 = (byte[])sm2.GetData().Clone(), l2 = (byte[])lm2.GetData().Clone();
-                    BusyWindow.Run(Changing, "Putting the Setup extension back...", () =>
+                    // cancelled or nothing changed: the modules as they were, so the image doesn't count as modified
+                    if (sm2 == sm && lm2 == lm && s2.SequenceEqual(liftedSys) && l2.SequenceEqual(liftedLang)) putBack();
+                    else BusyWindow.Run(Changing, "Putting the Setup extension back...", () =>
                     {
                         TweaksMenu.RestoreExtension(s2, ref l2, tail);
                         bios.ReplaceModule(sm2, s2, null);
@@ -948,6 +952,7 @@ namespace NF2BiosTool
                 var moving=group.Select(k=>set.Settings[k]).ToList();
                 // the leading edge first; a group blocked at the page boundary keeps its order
                 int blocked=-1;
+                var relink=set.KeepParents();
                 foreach (int k in step<0 ? group.AsEnumerable() : group.Reverse())
                 {
                     int j=k+step;
@@ -955,6 +960,7 @@ namespace NF2BiosTool
                     if (j<0 || j>=set.Settings.Count || j==blocked) { blocked=k; continue; }
                     var temp=set.Settings[k]; set.Settings[k]=set.Settings[j]; set.Settings[j]=temp;
                 }
+                relink();
                 Refresh(set.Settings.IndexOf(moving[0]));
                 Reselect(moving);
                 list.Focus();
@@ -1152,7 +1158,9 @@ namespace NF2BiosTool
                                 line.Item.Help=text.Item2;
                                 int at=i>=0 ? indices.Max()+1 : set.Settings.FindLastIndex(x=>x.ExtensionPage==onPage)+1;
                                 if (at<=0) at=set.Settings.Count;
+                                var relink=set.KeepParents();
                                 set.Settings.Insert(at,line);
+                                relink();
                                 changed=true;
                             }
                         }
@@ -1165,7 +1173,7 @@ namespace NF2BiosTool
                             {
                                 if (!Dialogs.Confirm(win, "Export dependencies",
                                     "This page depends on settings on another page. Export the entire extension to keep those rules?",
-                                    "Export extension", "Cancel", false)) return;
+                                    "Export extension", "Cancel", false)) { win.Close(); return; }
                                 part = TweakSet.FromXml(set.ToXml());
                                 part.Name = name.Text.Trim();
                             }
@@ -1208,6 +1216,7 @@ namespace NF2BiosTool
                             int step=command=="Up" ? -1 : 1;
                             // Visit the leading edge first. A blocked group at a boundary stays in order.
                             int blocked=-1;
+                            var relink=set.KeepParents();
                             foreach (int k in step<0 ? indices.AsEnumerable() : indices.Reverse())
                             {
                                 int j=k+step;
@@ -1216,6 +1225,7 @@ namespace NF2BiosTool
                                 var temp=set.Settings[k]; set.Settings[k]=set.Settings[j]; set.Settings[j]=temp;
                                 changed=true;
                             }
+                            relink();
                         }
                         if (command=="ApplyPending") changed=pendingExtension!=null;
                         if (!changed) { win.Close(); return; }

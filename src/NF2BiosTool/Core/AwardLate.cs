@@ -69,6 +69,9 @@ namespace NF2BiosTool.Core
             return table;
         }
 
+        /// <summary>Takes out a table that AddWriteTable added and nothing uses.</summary>
+        internal void RemoveWriteTable(AwardModule table) { lateCarriers.Remove(table); }
+
         private void LoadLateCarriers()
         {
             if (SystemModule == null) return;

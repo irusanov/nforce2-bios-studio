@@ -61,7 +61,63 @@ static class ImageRegression
             replaced.Settings.Single(x=>x.ExtensionPage=="Child").Item.Name=="Other" &&
             replaced.Settings.Single(x=>x.ExtensionPage=="Child/More").Item.Name=="Timing","Replace preserves extension descendants");
         Check(root.Settings.Count==0 && field.ExtensionPage=="","Set imports preserve source and previous state");
+        TestNumberedParents();
         TestExtensionLayouts();
+    }
+
+    /// <summary>A parent that shares its label with another setting goes by its number; that number follows the setting.</summary>
+    static void TestNumberedParents()
+    {
+        TweakSetting Row(string name, int mask, int? parent=null)
+        {
+            var x=new TweakSetting { DependsOn=parent==null ? null : "Mode", DependsOnIndex=parent, DependsValue=1 };
+            x.Item.Name=name;
+            x.Item.CmosIndex=0x40;
+            x.Item.CmosMask=mask;
+            x.Item.Options.AddRange(new[] { "Auto", "Manual" });
+            return x;
+        }
+        Func<TweakSet, int> parentMask=set=>set.Settings[set.Settings.Single(x=>x.Item.Name=="Child").DependsOnIndex.Value].Item.CmosMask;
+        var source=new TweakSet { Settings={ Row("Mode",1),Row("Mode",2),Row("Child",4,1) } };
+        var there=new TweakSet { Settings={ Row("A",8),Row("B",16),Row("C",32) } };
+        var both=there.WithExtensionSet(source,"",ApplyMode.Add);
+        Check(both.Settings.Count==6 && parentMask(both)==2 && source.Settings[2].DependsOnIndex==1,"Numbered parent of an added set");
+        var part=both.Part("Part",both.Settings.Skip(3));
+        Check(part.Settings.Last().DependsOn=="Mode" && parentMask(part)==2,"Numbered parent saved with the selected settings");
+        there.Settings[0].ExtensionPage=there.Settings[1].ExtensionPage="Other";
+        both=there.WithExtensionSet(source,"",ApplyMode.Add);
+        var fewer=both.WithExtensionSet(new TweakSet { Settings={ Row("New",64) } },"Other",ApplyMode.Replace);
+        Check(fewer.Settings.Count==5 && parentMask(fewer)==2 && parentMask(both)==2 && both.Settings.Count==6,"Numbered parent after a page before it was replaced");
+        both.RemoveSettings(new[] { both.Settings[0],both.Settings[3] });
+        Check(parentMask(both)==2 && both.Settings.Single(x=>x.Item.Name=="Child").DependsOn=="Mode","Numbered parent after other settings are removed");
+        var relink=both.KeepParents();
+        both.Settings.Reverse();
+        relink();
+        Check(parentMask(both)==2,"Numbered parent after settings are reordered");
+        both.RemoveSettings(new[] { both.Settings.Single(x=>x.Item.Name=="Mode") });
+        Check(both.Settings.Single(x=>x.Item.Name=="Child").DependsOn==null,"Dependency goes with its numbered parent");
+    }
+
+    /// <summary>An edit that fails half way leaves the image as it was; date and time parts have a readable name.</summary>
+    static void TestUndoneEdit(byte[] image)
+    {
+        var bios=AwardBios.Load(image);
+        byte[] sys=bios.SystemModule.GetData(), lang=bios.Modules.Single(m=>m.TypeId==0x4029).GetData();
+        var names=AwardSetup.Parse(sys,lang).Items.Where(i=>i.CmosMask==0xFF && i.CmosIndex<=8 && i.Page==2).ToDictionary(i=>(int)i.CmosIndex,i=>TweaksMenu.ReadItemText(sys,lang,i.Offset).Name+"|"+i.Name);
+        Check(names[8]=="Date: month|Date: month" && names[2]=="Time: minutes|Time: minutes" && names[4].StartsWith("Time (hh:mm:ss)|"),"Names of date and time fields: "+string.Join(", ",names.Values));
+
+        var undo=bios.SaveEditState();
+        var early=new NftField { CmosIndex=0x40, CmosMask=1, Early=true };
+        early.Actions.Add(new NftAction { PciAddress=0x8000019C, WriteMask=1, Multiplier=1 });
+        bios.SetEarlyWrites(new[] { early });
+        sys[0]^=1;
+        bios.ReplaceModule(bios.SystemModule,sys,null);
+        int modules=bios.Modules.Count;
+        bios.AddWriteTable(AwardBios.CarrierRom(new NftField[0],-1,-1),"TEST.BIN");
+        bios.Modules.Remove(bios.Modules.Last());
+        Check(bios.IsModified && bios.EarlyHookInfo.State==EarlyHook.HookState.Applied,"Edit changes the boot hook and the modules");
+        undo();
+        Check(!bios.IsModified && bios.Modules.Count==modules && bios.EarlyHookInfo.State!=EarlyHook.HookState.Applied && bios.Build(null).SequenceEqual(image),"Undone edit leaves the image as it was");
     }
 
     /// <summary>Tabs need a page to put the lines on; leaving the tabbed layout takes a lone tab away again.</summary>
@@ -131,6 +187,7 @@ static class ImageRegression
         var a = AwardBios.Load(b);
         Check(a.ChecksumOffset == Global && a.Modules.Count == 10 && a.RomsipOffset == 0xAD25 &&
             b[0x33A94] == 0x90 && a.Build(null).SequenceEqual(b), "NF7D_27 baseline");
+        TestUndoneEdit(b);
         a.SystemModule.MarkModified();
         Check(a.Build(null).SequenceEqual(b), "forced rewrite");
 
@@ -2745,6 +2802,82 @@ static class ImageRegression
         refuse("more lines than there is room for", () => { for (int i = 0; i < 100; i++) read(after.InsertGap(after.Pages[0], null, 0)); });
         Check(after.FreeBytes < 2 && after.Items[0].Options.SequenceEqual(clock.Options), "AMI setup room used up");
         TestAmiPages(setup, refuse);
+
+        // the number without BIOS code behind it: its two code bytes go, the dependency moves up
+        code[speed.Offset + 5] &= 0xDF;
+        int codeAt = speed.Offset + 13;
+        Array.Copy(code, codeAt + 2, code, codeAt, 3);
+        code[codeAt + 3] = code[codeAt + 4] = 0;
+        code[speed.Offset + 8] = 250; code[speed.Offset + 9] = 0;
+        TestAmiChanges(AmiSetup.Parse(AmiSlab(new System.Collections.Generic.KeyValuePair<string, byte[]>("RUN_CSEG", run.ToArray()),
+            new System.Collections.Generic.KeyValuePair<string, byte[]>("POST_CSEG", post.ToArray()),
+            new System.Collections.Generic.KeyValuePair<string, byte[]>("SETSVR_CSEG", code)), language), refuse);
+    }
+
+    /// <summary>What an edited setting keeps, and dependencies in sets.</summary>
+    static void TestAmiChanges(AmiSetup setup, Action<string, Action> refuse)
+    {
+        AmiSetup after = null;
+        Func<AmiSetupEdit, AmiSetup> read = e => after = AmiSetup.Parse(e.Slab, e.Language);
+        var clock = setup.Items[0];
+        var speed = setup.Items[1];
+        Check(speed.Min == 100 && speed.Max == 250 && speed.DependsOn == clock && AmiSetup.SettingProblem(speed) == null, "AMI number that can be edited");
+        var setting = setup.ReadSetting(speed);
+        Check(setup.ChangeSetting(speed, setting).Changes.Count == 0, "AMI number saved without a change");
+        setting.Item.KeyInMax = 240;
+        read(setup.ChangeSetting(speed, setting));
+        Check(after.Items[1].Min == 100 && after.Items[1].Max == 240 && after.Items[1].OptimalDefault == 150 && after.Items[1].FailSafeDefault == 200 && after.Items[1].DependsOn == after.Items[0],
+            "AMI number keeps its lowest value and its defaults");
+        setting.Item.KeyInMax = 90;
+        refuse("a highest value below the lowest one", () => setup.ChangeSetting(speed, setting));
+
+        // defaults go with their option
+        setting = setup.ReadSetting(clock);
+        setting.Item.Options.Reverse();
+        read(setup.ChangeSetting(clock, setting));
+        Check(clock.OptimalDefault == 0 && clock.FailSafeDefault == 2 && after.Items[0].OptimalDefault == 2 && after.Items[0].FailSafeDefault == 0, "AMI defaults move with their options");
+        setting = setup.ReadSetting(clock);
+        setting.Item.Options.Clear();
+        setting.Item.Options.AddRange(new[] { AmiSetup.HiddenOption, "Manual" });
+        read(setup.ChangeSetting(clock, setting));
+        Check(after.Items[0].OptimalDefault == 1 && after.Items[0].FailSafeDefault == 1, "AMI default of a removed option is a visible one");
+
+        // every rule of a set survives being added to a page and saved again
+        Func<string, string[], TweakSetting> list = (name, options) =>
+        {
+            var one = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = name, Help = "" } };
+            one.Item.Options.AddRange(options);
+            one.Item.CmosMask = 3;
+            return one;
+        };
+        setup = read(setup.TakeOff(setup.Pages[0], setup.Pages[0].Lines.Skip(3).Take(2).ToList()));
+        setup = read(setup.RemoveItems(new[] { setup.Items[2], setup.Items[3] })); // room for settings
+        foreach (LinkKind kind in Enum.GetValues(typeof(LinkKind)))
+        {
+            var child = list("Kid", new[] { "Auto", "On" });
+            child.DependsOn = "Mode";
+            child.DependsKind = kind;
+            child.DependsValue = kind == LinkKind.DisableWhenBelow ? 2 : 1;
+            var set = TweakSet.FromXml(new TweakSet { Name = "Rules", Settings = { list("Mode", new[] { "A", "B", "C", "D" }), child } }.ToXml());
+            read(setup.AddSet(setup.Pages[2], set));
+            var rule = after.ReadSet("Rules", after.Pages[2].Lines).Settings.Single(s => s.Item.Name == "Kid");
+            Check(rule.DependsOn == "Mode" && rule.DependsKind == kind && rule.DependsValue == child.DependsValue, "AMI dependency kept in a set: " + kind);
+        }
+        Check(after.RulesLeftOut(after.Pages[2].Lines).Count == 0, "AMI dependencies that fit in a set");
+        read(after.SetDepends(after.Items.Single(i => i.Name == "Kid"), after.Items.Single(i => i.Name == "Mode"), new[] { 0, 2 }));
+        Check(after.RulesLeftOut(after.Pages[2].Lines).Single() == "Kid: Hidden when Mode is A or C" && after.ReadSet("Rules", after.Pages[2].Lines).Settings.All(s => s.DependsOn == null),
+            "AMI dependency a set can't hold is named");
+        var typed = list("Num", new string[0]);
+        typed.Item.KeyInMax = 9;
+        typed.Item.CmosMask = 15;
+        typed.DependsOn = "Mode";
+        var numbers = TweakSet.FromXml(new TweakSet { Name = "Number", Settings = { list("Mode", new[] { "A", "B" }), typed } }.ToXml());
+        read(setup.AddSet(setup.Pages[2], numbers));
+        var num = after.Items.Single(i => i.Name == "Num");
+        Check(num.DependsOn != null && num.DependsOn.Name == "Mode" && num.HiddenBy.SequenceEqual(new[] { 1 }) && num.Max == 9, "AMI number keeps its parent from a set");
+        Check(read(after.SetDepends(num, null, null)).Items.Single(i => i.Name == "Num").DependsOn == null, "AMI dependency of a number removed");
+        numbers.Settings[1].DependsOn = "Elsewhere";
+        Check(setup.AddSet(setup.Pages[2], numbers).Changes.Contains("Num is always shown: there is no Elsewhere here"), "AMI setting that loses its parent is named");
     }
 
     static void TestAmiPages(AmiSetup setup, Action<string, Action> refuse)
@@ -2850,6 +2983,27 @@ static class ImageRegression
     }
 
     /// <summary>New settings on a real AMI image: CMOS bits, defaults, register writes next to the multiplier handler, what setup shows and saves.</summary>
+    /// <summary>The BIOS's own setup program leaves out a typed number while its parent hides it.</summary>
+    static void TestAmiNumberParent(AmiBios source)
+    {
+        var bios = AmiBios.Load(source.Build(null));
+        var setup = AmiSetup.Load(bios);
+        var parent = setup.Items.Single(i => i.Name.Trim() == "Test List");
+        AmiSetup.Replace(bios, setup.SetDepends(setup.Items.Single(i => i.Name.Trim() == "Test Number"), parent, new[] { 0, 1 }));
+        foreach (int value in new[] { 0, 1, 2 })
+        {
+            setup = AmiSetup.Load(bios);
+            var list = setup.Items.Single(i => i.Name.Trim() == "Test List");
+            var edit = setup.SetDefaults(list, value, value);
+            if (edit.Changes.Count > 0) AmiSetup.Replace(bios, edit);
+            var screen = AmiSetupScreen.Load(bios);
+            bool open = screen.Open(screen.Setup.Pages.First(p => p.Title == "New Settings"), null);
+            var text = screen.Draw();
+            bool seen = Enumerable.Range(0, SetupText.Rows).Any(r => string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => text.Ch[r, c])).Contains("Test Number"));
+            Check(open && screen.Error == null && seen == (value == 2), "AMI setup program " + (value == 2 ? "shows" : "hides") + " a number, parent " + value);
+        }
+    }
+
     static void TestAmiSettings(byte[] image)
     {
         var bios = AmiBios.Load(image);
@@ -2900,6 +3054,7 @@ static class ImageRegression
         var fields = AmiRegisterWrites.Detect(slab().GetData()).Fields;
         Check(fields.Count == 3 && fields.Single(f => f.Gates.Count > 0).Gates.Select(g => (int)g.Value).SequenceEqual(new[] { 0, 1 }) && multiplier() == MultiplierSmi.State.Applied, "AMI sub-item writes and the multiplier handler");
 
+        TestAmiNumberParent(bios);
         bios = AmiBios.Load(bios.Build(null));
         var screen = AmiSetupScreen.Load(bios);
         setup = screen.Setup;

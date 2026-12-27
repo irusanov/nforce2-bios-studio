@@ -96,6 +96,14 @@ namespace NF2BiosTool
             foreach (var l in lines) Log(indent + l);
         }
 
+        /// <summary>After an edit that failed: puts the image back as it was before (AwardBios.SaveEditState). undo is null once the edit is complete.</summary>
+        private void UndoEdit(Action undo)
+        {
+            if (undo == null) return;
+            undo();
+            Log("The image is as it was before the edit.");
+        }
+
         private void ShowError(string action, Exception ex)
         {
             Log(action + " failed: " + ex.Message);
@@ -2270,6 +2278,7 @@ namespace NF2BiosTool
             byte[] ext;
             if (!SetupModules(out sysModule, out langModule, out ext)) return false;
             var award = (AwardBios)bios;
+            var undo = award.SaveEditState();
             try
             {
                 byte[] sys = sysModule.GetData(), lang = langModule.GetData();
@@ -2322,11 +2331,13 @@ namespace NF2BiosTool
                 if (!lang.SequenceEqual(langModule.GetData())) bios.ReplaceModule(langModule, lang, null);
                 if (dropRom != null) bios.InsertLegacyRom(dropRom, bios.FindLegacyRomModule().Name);
                 Log(string.Format("Setup item F000:{0:X4} '{1}' removed{2}", offset, item.Name, drop.Count > 0 ? string.Format(", {0} option ROM entr{1} dropped", drop.Count, drop.Count == 1 ? "y" : "ies") : ""));
+                undo = null;
                 RefreshAll();
                 return true;
             }
             catch (Exception ex)
             {
+                UndoEdit(undo);
                 ShowError("Remove setup item", ex);
                 return false;
             }
@@ -2342,6 +2353,7 @@ namespace NF2BiosTool
             byte[] ext;
             if (!SetupModules(out sysModule, out langModule, out ext)) return false;
             var award = (AwardBios)bios;
+            var undo = award.SaveEditState();
             try
             {
                 byte[] sys = (byte[])sysModule.GetData().Clone(), lang = langModule.GetData();
@@ -2414,11 +2426,13 @@ namespace NF2BiosTool
                 if (dropRom != null) bios.InsertLegacyRom(dropRom, bios.FindLegacyRomModule().Name);
                 foreach (var it in removed) Log(string.Format("Setup item F000:{0:X4} '{1}' removed", it.Offset, it.Name));
                 if (drop.Count > 0) Log(string.Format("{0} option ROM entr{1} dropped", drop.Count, drop.Count == 1 ? "y" : "ies"));
+                undo = null;
                 RefreshAll();
                 return true;
             }
             catch (Exception ex)
             {
+                UndoEdit(undo);
                 ShowError("Remove setup items", ex);
                 return false;
             }
@@ -3100,19 +3114,23 @@ namespace NF2BiosTool
         {
             var st = CurrentTweaksState();
             if (!CanHoldSettings(st, page)) return false;
-            if (requireRom && !EnsureTableRom()) return false;
-            TweaksMenu.SelectedPage = page;
-            RefreshTweaks();
-            act();
-            return true;
+            Func<bool> run = () =>
+            {
+                TweaksMenu.SelectedPage = page;
+                RefreshTweaks();
+                act();
+                return true;
+            };
+            return requireRom ? WithTableRom(run) : run();
         }
 
         /// <summary>
         /// Puts the table-driven option ROM (Library template, without the template's own settings) into the image when it
         /// has none; asks before replacing another legacy option ROM. False when there is none afterwards.
         /// </summary>
-        private bool EnsureTableRom()
+        private bool EnsureTableRom(out AwardModule added)
         {
+            added = null;
             if (ReadTableRom() != null) return true;
             var award = bios as AwardBios;
             if (award == null) return false;
@@ -3124,7 +3142,7 @@ namespace NF2BiosTool
                 byte[] sys = sysModule.GetData(), lang = SafeData(LanguageModule(award));
                 var rom = NftRom.Parse(File.ReadAllBytes(templatePath));
                 var done = TweakSet.PruneRom(sys, lang, rom);
-                award.AddWriteTable(BuildRom(rom),NftRomName);
+                added = award.AddWriteTable(BuildRom(rom),NftRomName);
                 Log("Setup Tweaks: prepared register writes without reserving an ISA slot.");
                 tableRom = ReadTableRom();
                 return tableRom != null;
@@ -3136,19 +3154,52 @@ namespace NF2BiosTool
             }
         }
 
+        /// <summary>
+        /// Runs an edit that needs the table-driven option ROM. One that was added for it goes again when the edit was
+        /// cancelled, so the image stays as it was.
+        /// </summary>
+        private bool WithTableRom(Func<bool> edit)
+        {
+            AwardModule added;
+            if (!EnsureTableRom(out added)) return false;
+            if (added == null) return edit();
+            var award = (AwardBios)bios;
+            byte[] table = added.GetData(), sys = SafeData(award.SystemModule), lang = SafeData(LanguageModule(award));
+            try { return edit(); }
+            finally
+            {
+                if (bios == award && award.IsLateCarrier(added) && added.GetData().SequenceEqual(table) &&
+                    SameData(sys, award.SystemModule) && SameData(lang, LanguageModule(award)))
+                {
+                    award.RemoveWriteTable(added);
+                    Log("Setup Tweaks: nothing was added, the prepared register writes were taken out again.");
+                    RefreshTweaks();
+                    RefreshSaveState();
+                }
+            }
+        }
+
+        private static bool SameData(byte[] before, AwardModule module)
+        {
+            var now = SafeData(module);
+            return before == null || now == null ? before == now : before.SequenceEqual(now);
+        }
+
         /// <summary>Adds (offset -1) or edits a setting of a custom page in the setting dialog.</summary>
         private bool EditTweakSetting(int page, int offset)
         {
             var st = CurrentTweaksState();
             if (!CanHoldSettings(st, page)) return false;
-            if (!EnsureTableRom()) return false;
-            TweaksMenu.SelectedPage = page;
-            RefreshTweaks();
-            if (tweaksState == null || !tweaksState.HasWorkPage) return false;
-            SettingDialog dlg = null;
-            var source = new TweakSettingSource(this, page, offset, () => dlg);
-            dlg = new SettingDialog(source, setup?.Upper?.Applied == true) { Owner = this };
-            return dlg.ShowDialog() == true || dlg.SavedAny;
+            return WithTableRom(() =>
+            {
+                TweaksMenu.SelectedPage = page;
+                RefreshTweaks();
+                if (tweaksState == null || !tweaksState.HasWorkPage) return false;
+                SettingDialog dlg = null;
+                var source = new TweakSettingSource(this, page, offset, () => dlg);
+                dlg = new SettingDialog(source, setup?.Upper?.Applied == true) { Owner = this };
+                return dlg.ShowDialog() == true || dlg.SavedAny;
+            });
         }
 
         /// <summary>
@@ -5273,6 +5324,7 @@ namespace NF2BiosTool
         {
             var award = bios as AwardBios;
             if (award == null) return -1;
+            var undo = award.SaveEditState();
             try
             {
                 var parsed = ParseSetting(d);
@@ -5331,11 +5383,13 @@ namespace NF2BiosTool
                 foreach (var l in placeholder) Log("Setup Tweaks: " + l);
 
                 tweaksOffset = offset;
+                undo = null;
                 RefreshAll();
                 return offset;
             }
             catch (Exception ex)
             {
+                UndoEdit(undo);
                 ShowError("Apply setting", ex);
                 return -1;
             }
@@ -5349,6 +5403,7 @@ namespace NF2BiosTool
             if (!Confirm(string.Format("Delete '{0}' from the page? Register writes used by other settings will be kept.", row.Item.Name), "Delete setting"))
                 return;
 
+            var undo = award.SaveEditState();
             try
             {
                 byte[] sys = award.SystemModule.GetData();
@@ -5367,10 +5422,12 @@ namespace NF2BiosTool
                 bios.InsertLegacyRom(romData, legacy.Name);
                 Log("Setup Tweaks: deleted '" + row.Item.Name + "'");
                 tweaksOffset = -1;
+                undo = null;
                 RefreshAll();
             }
             catch (Exception ex)
             {
+                UndoEdit(undo);
                 ShowError("Delete setting", ex);
             }
         }
@@ -5508,7 +5565,13 @@ namespace NF2BiosTool
             if (Directory.Exists(tweaksDir)) dlg.InitialDirectory = tweaksDir;
             if (dlg.ShowDialog(owner) != true) return false;
             part.Name = Path.GetFileNameWithoutExtension(dlg.FileName);
-            File.WriteAllText(dlg.FileName, part.ToXml());
+            try { File.WriteAllText(dlg.FileName, part.ToXml()); }
+            catch (Exception ex)
+            {
+                Log("Save as set failed: " + ex.Message);
+                Dialogs.Error(owner, "Save as set failed", ex.Message);
+                return false;
+            }
             Log(string.Format("Setup Tweaks: saved {0} selected {1} to {2}", part.Settings.Count, part.Settings.Count == 1 ? "item" : "items", dlg.FileName));
             foreach (var s in part.WithoutParent())
                 Log("Setup Tweaks: '" + s.Item.Name + "' depends on '" + s.DependsOn + "', which is not in the set. It links to a setting of that label on the page the set is added to, if there is one.");
@@ -5600,6 +5663,7 @@ namespace NF2BiosTool
             bool tab = st.StockPageSelected && st.AddedTabs.Any(t => t.Page == st.Page);
             if (!st.SubmenuPresent && !tab) return;
             string title = tab ? "Remove setup tab" : "Remove custom page";
+            var undo = award.SaveEditState();
             try
             {
                 using (var selection = new TweaksMenu.PageSelectionEdit())
@@ -5627,11 +5691,13 @@ namespace NF2BiosTool
                     Log("Setup Tweaks: " + string.Join("; ", done));
                     tweaksOffset = -1;
                     selection.Commit();
+                    undo = null;
                     RefreshAll();
                 }
             }
             catch (Exception ex)
             {
+                UndoEdit(undo);
                 ShowError(title, ex);
             }
         }

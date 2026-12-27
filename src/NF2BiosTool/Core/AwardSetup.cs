@@ -389,6 +389,12 @@ namespace NF2BiosTool.Core
                         Layout = Word(systemBios, p + 0x11),
                     };
                     item.Name = strings.Get(item.NameWord);
+                    // the parts of the date and time have only codes for a label
+                    if (item.Name.Length < 3 || item.Name.StartsWith("(string "))
+                    {
+                        string part = TweaksMenu.CodeLabel("", item.CmosIndex, item.CmosMask);
+                        if (part.Contains(": ")) item.Name = part;
+                    }
                     item.FirstOption = item.OptionWord != 0 ? strings.Get(item.OptionWord) : "";
                     setup.Items.Add(item);
                 }

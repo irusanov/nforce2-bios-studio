@@ -194,7 +194,7 @@ namespace NF2BiosTool
                 if (left.Count > 0 && !Dialogs.Confirm(this, "Save as set", "A set holds label lines and the settings made in the Studio, not the BIOS's own items or submenus. These stay out:\n\n" +
                         string.Join(", ", left) + "\n\nSave the other " + saved + "?", "Save", "Cancel"))
                     return false;
-                return SaveSelectedSet(this, amiSetup.ReadSet(page.Title, lines));
+                return ConfirmRulesLeftOut(amiSetup, lines, "Save as set") && SaveSelectedSet(this, amiSetup.ReadSet(page.Title, lines));
             }
             catch (Exception ex)
             {
@@ -213,13 +213,21 @@ namespace NF2BiosTool
                 var set = amiSetup.ReadSet(page.Title, amiSetup.PageSetLines(page));
                 var left = page.Lines.Where(l => l.Kind != AmiLineKind.Gap && l.Kind != AmiLineKind.Heading && !l.Hidden && (l.Item == null || !amiSetup.CanSave(l.Item)))
                     .Select(l => l.Text.Trim()).Where(n => n.Length > 0).Distinct().ToList();
-                return ConfirmPageExport(left, set.Settings) && SaveSelectedSet(this, set);
+                return ConfirmPageExport(left, set.Settings) && ConfirmRulesLeftOut(amiSetup, amiSetup.PageSetLines(page), "Export page's settings as set") && SaveSelectedSet(this, set);
             }
             catch (Exception ex)
             {
                 ShowError("Export page's settings as set", ex);
                 return false;
             }
+        }
+
+        /// <summary>Names the settings whose dependency a set has no rule for. True = go on without it.</summary>
+        private bool ConfirmRulesLeftOut(AmiSetup amiSetup, IEnumerable<AmiSetupLine> lines, string title)
+        {
+            var rules = amiSetup.RulesLeftOut(lines);
+            return rules.Count == 0 || Dialogs.Confirm(this, title, "A set can't hold these dependencies. The settings are saved, but will always be shown where the set is added:\n\n" +
+                string.Join("\n", rules), "Save", "Cancel");
         }
 
         /// <summary>Page menu, Current values: a list of the settings whose value can be read back.</summary>

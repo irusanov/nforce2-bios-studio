@@ -1323,6 +1323,35 @@ namespace NF2BiosTool.Core
             if (m == SystemModule) ParseRomsip();
         }
 
+        /// <summary>Remembers the whole image as it is now, for edits that change the boot hooks and several modules. The action puts it back.</summary>
+        internal Action SaveEditState()
+        {
+            var modules = Modules.ToList();
+            var carriers = lateCarriers.ToList();
+            bool bpl = bplModified;
+            var undo = SaveBootState();
+            foreach (var m in modules.Concat(carriers))
+            {
+                string name = m.Name;
+                undo += m.SaveState() + (() => m.Name = name);
+            }
+            return () =>
+            {
+                undo();
+                Modules = modules;
+                lateCarriers = carriers;
+                bplModified = bpl;
+                ParseRomsip();
+            };
+        }
+
+        /// <summary>Remembers the system and language modules; the action puts them back exactly as they are now, unmodified ones too.</summary>
+        internal Action SaveSetupState(AwardModule system, AwardModule language)
+        {
+            var undo = system.SaveState() + language.SaveState();
+            return () => { undo(); ParseRomsip(); };
+        }
+
         /// <summary>
         /// Packs modules tighter until the image has room again: first the given one, then the others from large to small, the
         /// system BIOS last. Contents don't change. If that isn't enough, everything stays as it was, undo is null and missing

@@ -18,7 +18,7 @@ namespace NF2BiosTool.Core
     {
         private const int NewItem = 1;  // stands for the offset of an item that has none yet; the setup tables are never there
         private const byte ItemFlags = 1; // access level User, as most items of the BIOS
-        private const int NumberDigits = 3, NumberHex = 0x40;   // digits that can be typed, and in hex
+        private const int NumberFormatAt = 10, NumberDigits = 3, NumberHex = 0x40;   // digits that can be typed, and in hex
         public const int HelpWidth = 22;  // the help box cuts longer lines, also those of the BIOS itself
 
         private AmiRegisterWrites.Info writes;
@@ -203,17 +203,12 @@ namespace NF2BiosTool.Core
                 setting.Item.Options.AddRange(item.Options);
                 if (item.Options.Contains(HiddenOption)) setting.HiddenOptions = item.Options.Select(o => o == HiddenOption).ToList();
             }
-            if (item.DependsOn != null && item.HiddenBy.Count == 1)
+            var rule = SetRule(item);
+            if (rule != null)
             {
                 setting.DependsOn = item.DependsOn.Name.Trim();
-                setting.DependsKind = LinkKind.DisableWhenEqual;
-                setting.DependsValue = item.HiddenBy[0];
-            }
-            else if (item.DependsOn != null && item.DependsOn.Options.Count > 1 && item.HiddenBy.Count == item.DependsOn.Options.Count - 1)
-            {
-                setting.DependsOn = item.DependsOn.Name.Trim();
-                setting.DependsKind = LinkKind.EnableWhenEqual;
-                setting.DependsValue = Enumerable.Range(0, item.DependsOn.Options.Count).First(v => !item.HiddenBy.Contains(v));
+                setting.DependsKind = rule.Kind;
+                setting.DependsValue = rule.Value;
             }
             var field = WritesOf(item);
             if (field != null && RomsipAmi.IsChooser(field))
@@ -227,6 +222,25 @@ namespace NF2BiosTool.Core
             }
             setting.ExtensionCurrent = ShowsCurrent(item);
             return setting;
+        }
+
+        /// <summary>The dependency of an item as the one rule a set holds; null when it has none or its values are not one rule.</summary>
+        private static ItemLink SetRule(AmiSetupItem item)
+        {
+            if (item.DependsOn == null) return null;
+            var hidden = item.HiddenBy.Distinct().ToList();
+            if (hidden.Count == 1) return new ItemLink { Kind = LinkKind.DisableWhenEqual, Value = hidden[0] };
+            var values = Enumerable.Range(0, item.DependsOn.Options.Count).ToList();
+            return new[] { LinkKind.EnableWhenEqual, LinkKind.DisableWhenBelow, LinkKind.DisableWhenAbove }
+                .SelectMany(kind => values.Select(v => new ItemLink { Kind = kind, Value = v }))
+                .FirstOrDefault(link => hidden.Count > 0 && hidden.Count < values.Count && values.All(v => link.ChildrenEnabled(v) != hidden.Contains(v)));
+        }
+
+        /// <summary>The settings among these lines that lose their dependency in a set, as a set has no rule for it.</summary>
+        public List<string> RulesLeftOut(IEnumerable<AmiSetupLine> lines)
+        {
+            return lines.Where(l => l.Item != null && CanSave(l.Item) && l.Item.DependsOn != null && SetRule(l.Item) == null)
+                .Select(l => l.Item.Name.Trim() + ": " + l.Item.DependsText).Distinct().ToList();
         }
 
         /// <summary>A set takes settings that work on any board: new ones and those that write registers.</summary>
@@ -332,6 +346,8 @@ namespace NF2BiosTool.Core
             if (def.CmosMask <= 0 || def.CmosMask > 0xFF || !NftRom.IsContiguous((uint)def.CmosMask)) throw new InvalidOperationException(name + ": the mask must be bits next to each other in one byte (01 to FF).");
             int highest = def.CmosMask / (def.CmosMask & -def.CmosMask);
             if (max > highest) throw new InvalidOperationException(string.Format("{0}: {1} values need more bits than the mask {2:X2}h has ({3}).", name, max + 1, def.CmosMask, highest + 1));
+            if (def.KeyInMax > 0 && item != null && item.Kind == AmiItemKind.Number && item.Min > max)
+                throw new InvalidOperationException(string.Format("{0}: the BIOS takes numbers from {1} on here, so the highest can't be {2}.", name, item.ValueText(item.Min), item.ValueText(max)));
             if (setting.Lut.Count > 255) throw new InvalidOperationException(name + ": too many register values.");
 
             int index = def.CmosIndex;
@@ -399,6 +415,8 @@ namespace NF2BiosTool.Core
             int field = def.CmosIndex * 8 + shift, width = 0;
             while (def.CmosMask >> shift + width != 0) width++;
 
+            int min = item != null && item.Kind == AmiItemKind.Number && def.KeyInMax > 0 ? item.Min : -1;   // -1 = was no number
+
             var edit = Change((layout, texts, e) =>
             {
                 var old = item == null ? null : layout.Item(item);
@@ -409,7 +427,13 @@ namespace NF2BiosTool.Core
                 int text = TextNumber(indent + name, texts);
                 var data = new List<byte> { (byte)(def.KeyInMax > 0 ? AmiItemKind.Number : AmiItemKind.Options), (byte)text, (byte)(text >> 8), (byte)field, (byte)(field >> 8 | width << 4),
                     (byte)(flags | (help.Length > 0 ? ItemFlagHelp : 0)) };
-                if (def.KeyInMax > 0) data.AddRange(new byte[] { 0, 0, (byte)def.KeyInMax, 0, (byte)(def.KeyInHex ? NumberHex | (def.KeyInMax > 15 ? 2 : 1) : NumberDigits) });
+                if (def.KeyInMax > 0)
+                {
+                    // a number that was one keeps its lowest value, and how it is typed while that still fits
+                    bool sameFormat = min >= 0 && item.Hex == def.KeyInHex && def.KeyInMax <= item.Max;
+                    data.AddRange(new byte[] { (byte)Math.Max(min, 0), (byte)(Math.Max(min, 0) >> 8), (byte)def.KeyInMax, (byte)(def.KeyInMax >> 8),
+                        sameFormat ? old.Data[NumberFormatAt] : (byte)(def.KeyInHex ? NumberHex | (def.KeyInMax > 15 ? 2 : 1) : NumberDigits) });
+                }
                 else data.Add(2);
                 if (help.Length > 0)
                 {
@@ -439,13 +463,22 @@ namespace NF2BiosTool.Core
                 {
                     old.Data = data.ToArray();
                     old.ItemAt = dependsAt;
+                    // a default its options no longer have wouldn't read back; the new ones are written below
+                    if (item.OptimalDefault != null)
+                        foreach (int table in new[] { defaults.Optimal, defaults.FailSafe }) e.Slab[table + item.CmosBytes().First().Key - FirstDefault] &= (byte)~item.CmosBytes().First().Value;
                     e.Changes.Add(string.Format("changed the setting '{0}'", name));
                 }
             });
 
-            // defaults: of a new setting those it brings, else what the item had
-            int top = def.KeyInMax > 0 ? def.KeyInMax : def.Options.Count - 1;
-            Func<int?, int?, int> pick = (now, was) => { int value = (item == null ? now : was) ?? 0; return value < 0 || value > top || def.KeyInMax == 0 && IsHidden(def.Options[value]) ? 0 : value; };
+            // defaults: of a new setting those it brings, else the option (or number) the item had, wherever it is now
+            int lowest = def.KeyInMax > 0 ? Math.Max(min, 0) : def.Options.FindIndex(o => !IsHidden(o)), top = def.KeyInMax > 0 ? def.KeyInMax : def.Options.Count - 1;
+            var had = new TweaksMenu.ItemDef { KeyInMax = item != null && item.Kind == AmiItemKind.Number ? item.Max : 0 };
+            if (item != null) had.Options.AddRange(item.Options);
+            Func<int?, int?, int> pick = (now, was) =>
+            {
+                int value = (item == null ? now : setting.MovedValue(had, was)) ?? lowest;
+                return value < lowest || value > top || def.KeyInMax == 0 && IsHidden(def.Options[value]) ? lowest : value;
+            };
             int optimal = pick(setting.Optimized, item?.OptimalDefault), failSafe = pick(setting.FailSafe, item?.FailSafeDefault);
             var tables = FindDefaults(edit.Slab);
             var slab = (byte[])edit.Slab.Clone();
@@ -479,8 +512,8 @@ namespace NF2BiosTool.Core
 
             // the current value goes with the CMOS bits
             var show = new HashSet<int>(shown);
-            bool had = item != null && show.Remove(FieldWord(item));
-            if (had || setting.ExtensionCurrent || setting.CurrentInline.HasValue) show.Add(field | width << 12);
+            bool showed = item != null && show.Remove(FieldWord(item));
+            if (showed || setting.ExtensionCurrent || setting.CurrentInline.HasValue) show.Add(field | width << 12);
             if (shownProblem == null && !show.SetEquals(shown)) edit.Shown = show;
             if (setting.Profiles.Count > 0)
             {
@@ -717,7 +750,14 @@ namespace NF2BiosTool.Core
                         added.FirstOrDefault(a => a.Key != child.Key && a.Key.Item.Name.Trim() == child.Key.DependsOn.Trim());
                     var parent = own.Value != null ? find(setup, own.Value) : setup.Pages[pageNumber].Lines.Where(l => l.Item != null && l.Text.Trim() == child.Key.DependsOn.Trim()).Select(l => l.Item).FirstOrDefault();
                     var item = find(setup, child.Value);
-                    if (parent == null || parent.Kind != AmiItemKind.Options || DependsProblem(item) != null) return nothing(setup);
+                    string why = parent == null ? "there is no " + child.Key.DependsOn.Trim() + " here" : parent.Kind != AmiItemKind.Options ? parent.Name.Trim() + " has no list of options" :
+                        DependsProblem(item);
+                    if (why != null)
+                    {
+                        var same = nothing(setup);
+                        if (item.DependsOn == null) same.Changes.Add(item.Name.Trim() + " is always shown: " + why);
+                        return same;
+                    }
                     var rule = new ItemLink { Kind = child.Key.DependsKind, Value = (ushort)child.Key.DependsValue };
                     return setup.SetDepends(item, parent, Enumerable.Range(0, parent.Options.Count).Where(v => !rule.ChildrenEnabled(v)).ToList());
                 });

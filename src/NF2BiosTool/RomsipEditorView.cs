@@ -119,7 +119,15 @@ namespace NF2BiosTool
             DockPanel.SetDock(right, Dock.Right);
             strip.Children.Add(right);
             var menu = new Menu { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 6) };
-            menu.Items.Add(TopMenu("_Edit", EditMenuItems(false)));
+            // filled again each time it opens: what is enabled depends on the image and the selection
+            var edit = TopMenu("_Edit", EditMenuItems(false));
+            edit.SubmenuOpened += (s, e) =>
+            {
+                if (e.OriginalSource != edit) return;
+                edit.Items.Clear();
+                foreach (var it in EditMenuItems(false)) edit.Items.Add(it);
+            };
+            menu.Items.Add(edit);
             menu.Items.Add(TopMenu("_Table", TableMenuItems()));
             menu.Items.Add(TopMenu("_Compare", new object[]
             {

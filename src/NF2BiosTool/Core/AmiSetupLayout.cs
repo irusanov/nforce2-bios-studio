@@ -348,7 +348,7 @@ namespace NF2BiosTool.Core
         public static string DependsProblem(AmiSetupItem item)
         {
             if (item.HasCode) return "BIOS code sets this item up and decides when it is shown.";
-            return item.Kind == AmiItemKind.Options && item.Options.Count > 0 ? null : "Only items with a list of options can depend on another one.";
+            return item.Kind == AmiItemKind.Number || item.Kind == AmiItemKind.Options && item.Options.Count > 0 ? null : "Only items with a list of options or a typed number can depend on another one.";
         }
 
         /// <summary>
@@ -372,8 +372,8 @@ namespace NF2BiosTool.Core
 
                 var record = layout.Item(item);
                 var data = record.Data.ToList();
-                // behind the type, name, CMOS word, flags, list byte and help: the dependency comes before the options
-                int at = item.OptionsAt - item.Offset - 1;
+                // behind the type, name, CMOS word, flags, list byte or number range, and help: the dependency comes before the options
+                int at = item.Kind == AmiItemKind.Number ? data.Count : item.OptionsAt - item.Offset - 1;
                 if (item.DependsAt >= 0)
                 {
                     at = item.DependsAt - item.Offset;

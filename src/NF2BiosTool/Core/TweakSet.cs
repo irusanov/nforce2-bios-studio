@@ -79,18 +79,21 @@ namespace NF2BiosTool.Core
             Profiles.AddRange(old.Profiles.Select(p => p.Clone()));
 
             var source = OldOptions(old.Item);
-            int? Moved(int? value)
-            {
-                if (!value.HasValue) return null;
-                if (source == null)   // typed number before or after: the value is the number itself
-                    return value.Value <= (Item.KeyInMax > 0 ? Item.KeyInMax : Item.Options.Count - 1) ? value : null;
-                int at = source.IndexOf(value.Value);
-                return at < 0 ? (int?)null : at;
-            }
-            Optimized = Moved(old.Optimized);
-            FailSafe = Moved(old.FailSafe);
+            Optimized = MovedValue(old.Item, old.Optimized);
+            FailSafe = MovedValue(old.Item, old.FailSafe);
             HiddenOptions = source == null || old.HiddenOptions == null ? null :
                 source.Select(k => k >= 0 && k < old.HiddenOptions.Count && old.HiddenOptions[k]).ToList();
+        }
+
+        /// <summary>A value of the setting before the edit, as this one counts it. Null when its option is gone.</summary>
+        internal int? MovedValue(TweaksMenu.ItemDef old, int? value)
+        {
+            if (!value.HasValue) return null;
+            var source = OldOptions(old);
+            if (source == null)   // typed number before or after: the value is the number itself
+                return value.Value <= (Item.KeyInMax > 0 ? Item.KeyInMax : Item.Options.Count - 1) ? value : null;
+            int at = source.IndexOf(value.Value);
+            return at < 0 ? (int?)null : at;
         }
 
         /// <summary>For each option its number before the edit (-1 = new option); null when either setting is a typed number.</summary>
@@ -202,13 +205,34 @@ namespace NF2BiosTool.Core
         public void RemoveSettings(IEnumerable<TweakSetting> selected)
         {
             var gone = new HashSet<TweakSetting>(selected);
+            var numbered = Settings.Where(x => x.DependsOn != null && x.DependsOnIndex.HasValue).ToDictionary(x => x, x => Settings.ElementAtOrDefault(x.DependsOnIndex.Value));
+            var relink = KeepParents();
             Settings.RemoveAll(gone.Contains);
+            relink();
             foreach (var child in Settings.Where(x => x.DependsOn != null))
             {
-                if (!gone.Any(x => !x.IsLabelLine && x.Item.Name == child.DependsOn &&
+                TweakSetting parent;
+                if (numbered.TryGetValue(child, out parent) ? !gone.Contains(parent) : !gone.Any(x => !x.IsLabelLine && x.Item.Name == child.DependsOn &&
                     x.ExtensionPage == (child.DependsOnPage ?? ""))) continue;
                 DropParent(child);
             }
+        }
+
+        /// <summary>
+        /// Call it before settings are added, removed or reordered; the action it returns points the parents that are given by their
+        /// number (DependsOnIndex) at the same settings again. A parent that is gone goes by its label then.
+        /// </summary>
+        public Action KeepParents()
+        {
+            var links = Settings.Where(x => x.DependsOnIndex.HasValue).Select(x => new { Child = x, Parent = Settings.ElementAtOrDefault(x.DependsOnIndex.Value) }).ToList();
+            return () =>
+            {
+                foreach (var link in links)
+                {
+                    int at = link.Parent == null ? -1 : Settings.IndexOf(link.Parent);
+                    link.Child.DependsOnIndex = at < 0 ? (int?)null : at;
+                }
+            };
         }
 
         /// <summary>
@@ -290,7 +314,11 @@ namespace NF2BiosTool.Core
                 if (!result.ExtensionPages.Contains(child)) result.ExtensionPages.Add(child);
             var original=result.Settings.ToList();
             var updated=new HashSet<TweakSetting>();
-            foreach (var x in FromXml(source.ToXml()).Settings)
+            var incoming=FromXml(source.ToXml());
+            var replacedBy=new Dictionary<TweakSetting,TweakSetting>();
+            var links=new[]{this,incoming}.SelectMany(set=>set.Settings.Where(x=>x.DependsOnIndex.HasValue).Select(x=>
+                new { Child=x, Parent=set.Settings.ElementAtOrDefault(x.DependsOnIndex.Value) })).ToList();
+            foreach (var x in incoming.Settings)
             {
                 x.ExtensionPage=PathOnPage(x.ExtensionPage);
                 if (x.DependsOn!=null) x.DependsOnPage=PathOnPage(x.DependsOnPage ?? "");
@@ -309,7 +337,21 @@ namespace NF2BiosTool.Core
                         throw new InvalidOperationException("Duplicate or ambiguous setting on this page: "+x.Item.Name);
                     x.ExtensionWriteOrder=match[0].ExtensionWriteOrder;
                     result.Settings[result.Settings.IndexOf(match[0])]=x;
+                    replacedBy.Add(match[0],x);
                 }
+            }
+            // parents given by their number have another one here; this set's own settings stay as they are
+            foreach (var link in links.Select(k=>
+            {
+                TweakSetting now=null;
+                if (k.Parent!=null && !replacedBy.TryGetValue(k.Parent,out now)) now=k.Parent;
+                return new { k.Child, At=result.Settings.IndexOf(k.Child), Parent=now==null ? -1 : result.Settings.IndexOf(now) };
+            }).ToList())
+            {
+                if (link.At<0 || link.Child.DependsOnIndex==link.Parent) continue;
+                var child=original.Contains(link.Child) ? FromXml(new TweakSet { Settings={ link.Child } }.ToXml()).Settings[0] : link.Child;
+                child.DependsOnIndex=link.Parent<0 ? (int?)null : link.Parent;
+                result.Settings[link.At]=child;
             }
             return result;
         }

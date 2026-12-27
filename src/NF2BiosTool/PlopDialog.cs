@@ -161,7 +161,12 @@ namespace NF2BiosTool
                 if (r == null) return;
                 var dlg = new SaveFileDialog { Title = "Save Plop ROM", Filter = "Option ROM (*.rom;*.bin)|*.rom;*.bin|All files (*.*)|*.*", FileName = "plpbt.rom", OverwritePrompt = true };
                 if (dlg.ShowDialog(this) != true) return;
-                File.WriteAllBytes(dlg.FileName, r.Rom);
+                try { File.WriteAllBytes(dlg.FileName, r.Rom); }
+                catch (Exception ex)
+                {
+                    Dialogs.Error(this, "Save ROM failed", ex.Message);
+                    return;
+                }
                 status.Text = string.Format("Saved {0} ({1} bytes).", dlg.FileName, r.Rom.Length);
             };
             ok.Click += (s, e) =>
