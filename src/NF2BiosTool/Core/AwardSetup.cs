@@ -614,7 +614,7 @@ namespace NF2BiosTool.Core
             {
                 if (Upper.CanAllocate(i)) continue;
                 string why = i < 0x90 ? "Upper bank 80h-8Fh is reserved for BIOS data"
-                    : Upper.Native && i < UpperCmos.NativeFirst ? "Reserved for native upper CMOS firmware data"
+                    : Upper.Native && i < Upper.NativeFloor ? "Reserved for native upper CMOS firmware data"
                     : Upper.Applied && (i == Upper.Check || i == Upper.Check + 1) ? "Checksum of the upper range"
                     : Upper.Applied ? "Upper bank outside the checked range (the BIOS's own, or not covered by the checksum)"
                     : "Upper bank not enabled (Setup Tweaks: Enable upper CMOS)";

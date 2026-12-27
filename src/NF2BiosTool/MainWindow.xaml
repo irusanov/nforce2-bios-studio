@@ -166,6 +166,13 @@
                             </DockPanel>
                         </Border>
 
+                        <!-- Layout facts that need no attention -->
+                        <DockPanel Margin="2,0,0,16" Visibility="{Binding Visibility, ElementName=NotesText}">
+                            <TextBlock DockPanel.Dock="Left" Text="&#xE946;" FontFamily="{StaticResource IconFont}" FontSize="13" Margin="0,2,8,0"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                            <TextBlock x:Name="NotesText" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        </DockPanel>
+
                         <!-- KPI cards -->
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>

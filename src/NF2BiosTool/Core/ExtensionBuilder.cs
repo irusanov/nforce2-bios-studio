@@ -489,7 +489,7 @@ namespace NF2BiosTool.Core
                 log.Add("Option ROM returned with " + addresses.Count + " verified PCI writes.");
             }
             log.AddRange(reopened.IsaWarnings());
-            if (image.Length != 524288 || !reopened.Build(null).SequenceEqual(image))
+            if ((image.Length != 524288 && image.Length != 262144) || !reopened.Build(null).SequenceEqual(image))
                 throw new InvalidDataException("Final BIOS did not survive a second rebuild.");
             var result = new BootOutput
             {

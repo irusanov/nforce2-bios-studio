@@ -191,6 +191,21 @@ namespace NF2BiosTool.Core
             return true;
         }
 
+        /// <summary>
+        /// The pair of list pointers that belongs to the item range at a distance from the start of the range table, or -1.
+        /// awardext: mov si, table; mov bx, buffer; mov cx, 2; push cx; mov di, es:[si]
+        /// </summary>
+        internal static int ListSlot(byte[] ext, int d, out int table, out int tableEnd)
+        {
+            table = tableEnd = -1;
+            int at = FindPattern(ext, 0, ext.Length, new int[] { 0xBE, -1, -1, 0xBB, -1, -1, 0xB9, 0x02, 0x00, 0x51, 0x26, 0x8B, 0x3C });
+            if (at < 0) return -1;
+            table = W(ext, at + 1);
+            int endAt = FindPattern(ext, at, Math.Min(ext.Length, at + 48), new int[] { 0x81, 0xFE, -1, -1 });
+            tableEnd = endAt >= 0 ? W(ext, endAt + 2) : -1;
+            return d >= 0 && d % 6 == 0 && tableEnd > table && table + 4 * (d / 6) + 4 <= tableEnd ? table + 4 * (d / 6) : -1;
+        }
+
         public static Info Detect(byte[] sys, byte[] lang, byte[] ext)
         {
             var info = new Info();
@@ -220,15 +235,9 @@ namespace NF2BiosTool.Core
             info.ThunkDisableWhenEqual = thunks[LinkKind.DisableWhenEqual];
             info.ThunkEnableWhenEqual = thunks[LinkKind.EnableWhenEqual];
 
-            // awardext: mov si, table; mov bx, buffer; mov cx, 2; push cx; mov di, es:[si]
-            int at = FindPattern(ext, 0, ext.Length, new int[] { 0xBE, -1, -1, 0xBB, -1, -1, 0xB9, 0x02, 0x00, 0x51, 0x26, 0x8B, 0x3C });
-            if (at >= 0)
-            {
-                int table = W(ext, at + 1), d = st.RangeEntry - st.RangeTable;
-                int endAt = FindPattern(ext, at, Math.Min(ext.Length, at + 48), new int[] { 0x81, 0xFE, -1, -1 });
-                int tableEnd = endAt >= 0 ? W(ext, endAt + 2) : -1;
-                if (d >= 0 && d % 6 == 0 && tableEnd > table && table + 4 * (d / 6) + 4 <= tableEnd) { info.Slot = table + 4 * (d / 6); info.ListTable = table; info.ListTableEnd = tableEnd; }
-            }
+            int table, tableEnd;
+            info.Slot = ListSlot(ext, st.RangeEntry - st.RangeTable, out table, out tableEnd);
+            if (info.Slot >= 0) { info.ListTable = table; info.ListTableEnd = tableEnd; }
             if (info.Guard < 0 || info.PrintFar < 0 || info.PutsFar < 0 || info.Slot < 0)
             {
                 info.Unsupported = "This BIOS's setup code is not the known Award 6.00PG layout (guard, number printing or the $ml$ pointer table not found).";
@@ -1264,7 +1273,9 @@ namespace NF2BiosTool.Core
 
         private static int FindBlock(byte[] sys)
         {
-            int extra=ExtraBlock(sys,TweaksMenu.ExtraFloor, TweaksMenu.ExtraCeiling);
+            int first, end;
+            TweaksMenu.ExtraBounds(sys, out first, out end);
+            int extra=ExtraBlock(sys, first, end);
             if (extra>=0) return extra;
             for (int i = F; i + HeaderSize + 8 <= F + 0x10000; i += 16)
                 if (Match(sys, i, Signature) && Match(sys, i + HeaderSize, 0x24, 0x6D, 0x6C, 0x24)) return i - F;

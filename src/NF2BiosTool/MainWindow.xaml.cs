@@ -220,6 +220,7 @@ namespace NF2BiosTool
 
                 Log(string.Format("Opened {0} ({1}, {2})", path, Kb(data.Length), bios.Vendor == BiosVendor.Ami ? "AMIBIOS 8" : "Award 6.00PG"));
                 foreach (var w in bios.Warnings) Log("  Warning: " + w);
+                foreach (var n in bios.Notes) Log("  Note: " + n);
                 if (bios.LayoutError != null) Log("  " + bios.LayoutError);
 
                 LogLines(problems, "");
@@ -603,6 +604,8 @@ namespace NF2BiosTool
             if (bios.LayoutError != null) warnings.Insert(0, bios.LayoutError);
             WarningsText.Text = string.Join(Environment.NewLine, warnings);
             WarningsText.Visibility = warnings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            NotesText.Text = string.Join(Environment.NewLine, bios.Notes);
+            NotesText.Visibility = bios.Notes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private List<BiosInfoField> BiosInfoFields()
@@ -1334,6 +1337,10 @@ namespace NF2BiosTool
             string warning = award.BplConfirmation(data);
             if (warning != null && !Confirm(warning, "Check BPL completeness")) return false;
             string action = convert ? "Convert the current BPL to CPC off (2T)" : "Apply the selected BPL";
+            if (award.NeedsBplConversion(data) &&
+                !Confirm(string.Format("This BPL is built for F000:{0:X4}. It will be converted to F000:{1:X4}, the address this image runs its BPL at. " +
+                    "This is experimental: no converted BPL has been started on a board yet. Have a way to recover the flash chip before you use the image. Continue?",
+                    Bpl.LinkBase(data, 0, data.Length), award.BplLinkBase), "Convert BPL address")) return false;
             if (award.NeedsHookChange(data))
             {
                 bool upgrade = CommandRateHook.SetsTwoT(data, 0, Math.Min(data.Length, award.BplLength));
@@ -2298,7 +2305,8 @@ namespace NF2BiosTool
                 {
                     if (TweaksMenu.Detect(sys,lang).ExtensionOffset==offset)
                         return ExtensionAction(owner ?? this,LoadSetupScreen().Items.Single(x=>x.Offset==offset),null,"RemovePage");
-                    Dialogs.Show(owner ?? this, string.Format("Cannot remove {0} (F000:{1:X4}). {2}\n\nUse Hide to keep the record and its firmware links intact.",item.Name,offset,why),
+                    Dialogs.Show(owner ?? this, TweaksMenu.IsEmptySlot(TweaksMenu.Detect(sys, lang), offset) ? why :
+                        string.Format("Cannot remove {0} (F000:{1:X4}). {2}\n\nUse Hide to keep the record and its firmware links intact.",item.Name,offset,why),
                         "Remove setup item",MessageBoxButton.OK,MessageBoxImage.Information);
                     return false;
                 }
@@ -2353,6 +2361,13 @@ namespace NF2BiosTool
             }
         }
 
+        /// <summary>An item's label for a list in a message; an empty one is named by its address.</summary>
+        private static string ItemTitle(SetupItem item)
+        {
+            string name = SetupText.FromBios(item.Name ?? "").Trim();
+            return name.Length > 0 ? name : string.Format("(empty line F000:{0:X4})", item.Offset);
+        }
+
         /// <summary>
         /// Remove eligible items after one confirmation and report any protected records.
         /// </summary>
@@ -2381,11 +2396,20 @@ namespace NF2BiosTool
                 // highest offset first: a removal moves only the records after it
                 var removed = new List<SetupItem>();
                 var kept = new List<string>();
+                var menu = TweaksMenu.Detect(sys, lang);
                 foreach (var it in items)
                 {
                     string why = TweaksMenu.CanRemove(sys, lang, ext, it.Offset);
                     if (why == null) { TweaksMenu.RemoveItem(sys, lang, ext, it.Offset); removed.Add(it); }
-                    else kept.Add(SetupText.FromBios(it.Name ?? "").Trim() + ": " + why);
+                    else kept.Add(ItemTitle(it) + ": " + why);
+                }
+                if (removed.Count == 0 && items.All(i => TweaksMenu.IsEmptySlot(menu, i.Offset)))
+                {
+                    Dialogs.Show(this, (menu.Available.Count > 0
+                        ? "These " + items.Count + " lines are free slots of the BIOS. They are already empty, so there is nothing to remove. New settings on any page use them first."
+                        : "These " + items.Count + " lines are hidden empty lines of the BIOS, not settings. There is nothing to remove. Make room (BIOS patches page) can use them as slots for new settings."),
+                        "Remove setup items", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return false;
                 }
                 var rom = ReadTableRom();
                 var others = AwardSetup.Parse(sys, lang).Items.Where(i => i.UsesCmos).ToList();
@@ -2393,7 +2417,7 @@ namespace NF2BiosTool
                     removed.Any(r => r.UsesCmos && r.CmosBytes().Any(c => c.Key == f.CmosIndex && (c.Value & f.CmosMask) != 0)) &&
                     !others.Any(o => o.CmosBytes().Any(c => c.Key == f.CmosIndex && (c.Value & f.CmosMask) != 0))).ToList();
 
-                Func<SetupItem, string> nm = i => "  " + SetupText.FromBios(i.Name ?? "").Trim();
+                Func<SetupItem, string> nm = i => "  " + ItemTitle(i);
                 var lines = new List<string>();
                 if (removed.Count > 0)
                 {
@@ -2412,9 +2436,12 @@ namespace NF2BiosTool
                     lines.Add("");
                     lines.Add("The option ROM stops programming: " + string.Join(", ", drop.Select(f => string.Format("{0:X2}h/{1:X2}h", f.CmosIndex, f.CmosMask))) + ".");
                 }
-                lines.Add("");
-                lines.Add("Not tested on a board.");
-                if (removed.Count == 0)
+                if (removed.Count > 0)
+                {
+                    lines.Add("");
+                    lines.Add("Not tested on a board.");
+                }
+                else
                 {
                     Dialogs.Show(this, string.Join(Environment.NewLine, lines), "Remove setup items", MessageBoxButton.OK, MessageBoxImage.Information);
                     return false;
@@ -2956,6 +2983,8 @@ namespace NF2BiosTool
                 },
                 HasRoom = () => { var st = CurrentTweaksState(); return st != null && st.Unsupported == null && st.Relocated; },
                 SlotsOnly = () => CurrentTweaksState()?.BlanksOnly == true,
+                CanAddRange = () => CurrentTweaksState()?.CanAddRange == true,
+                FreeSlots = () => CurrentTweaksState()?.Available,
                 CanHoldSettings = page => CanHoldSettings(CurrentTweaksState(), page),
                 AddSetting = page => EditTweakSetting(page, -1),
                 EditSetting = offset =>
@@ -3479,8 +3508,8 @@ namespace NF2BiosTool
             TweaksLabelBox.IsEnabled = on;
             TweaksSetBox.IsEnabled = on && !(st.Relocated && st.SubmenuPresent);
             TweaksPrepareButton.IsEnabled = on && !st.BlanksOnly;
-            TweaksRoomButton.IsEnabled = st != null && !st.BlanksOnly && !st.Relocated &&
-                (on || (st.NoRoom && st.Candidates.Count > 0));
+            TweaksRoomButton.IsEnabled = st != null && !st.Relocated && (st.BlanksOnly ? st.CanAddRange
+                : on || (st.NoRoom && st.Candidates.Count > 0));
             ShowRoomStatus(st);
         }
 
@@ -3629,7 +3658,8 @@ namespace NF2BiosTool
             if (st.ExtensionOffset < 0 && setup != null && (st.Relocated || st.BlanksOnly)) RefreshCrHook(award, st, st.CommandRateChoices(setup));
             if (st.BlanksOnly)
             {
-                RoomCard.State = "Hidden slot reuse enabled. Room for " + st.FreeSettings + " more settings on existing pages.";
+                RoomCard.State = "Hidden slot reuse enabled. Room for " + st.FreeSettings + " more settings on existing pages." +
+                    (st.CanAddRange ? " Make room can add " + st.ExtraRecords + " more records, also for a page or an extension (experimental)." : "");
                 return;
             }
             var missing = new List<string>();
@@ -3641,9 +3671,9 @@ namespace NF2BiosTool
                 TweaksPrepareButton.Content = "Prepare BIOS...";
                 RoomCard.State = st.Relocated
                     ? string.Format("Room for {0} more settings, including {1} general records. For a custom page, use Add page in the Setup editor (page menu or right-click).", st.FreeSettings, st.FreeRecords)
-                    : st.ExtraRange && st.Candidates.Count > 0 ? "Make room can check for reusable hidden settings (experimental). Adding the first page in the Setup editor uses four records."
+                    : st.ExtraRange && st.Candidates.Count > 0 ? "Make room can add " + st.ExtraRecords + " records and reuse hidden blank lines as slots for settings (experimental)."
                     : st.CanPackExtra ? "Make room offers four records or an experimental compact layout with five. A new submenu uses one record. Adding the first page alone uses four."
-                    : st.ExtraRange ? "Experimental Make room can add four records on existing pages, or one new submenu and up to three settings. Choose no set to start with an empty page."
+                    : st.ExtraRange ? string.Format("Experimental Make room can add {0} records on existing pages, or one new submenu and up to {1} settings. Choose no set to start with an empty page.", st.ExtraRecords, st.ExtraRecords - 1)
                     : "This BIOS needs " + string.Join(", ", missing) + ". Make room only frees records (for label lines, moves, current values, pages later); " +
                       "adding a page in the Setup editor also does that and inserts the option ROM. The current settings are kept.";
                 return;
@@ -4900,11 +4930,11 @@ namespace NF2BiosTool
             }
             var award = bios as AwardBios;
             var st = tweaksState;
-            if (award == null || st == null || (st.Unsupported != null && !st.NoRoom) || st.Relocated || st.BlanksOnly) return;
+            if (award == null || st == null || (st.Unsupported != null && !st.NoRoom) || st.Relocated || (st.BlanksOnly && !st.CanAddRange)) return;
             int room = (st.FreeEnd - st.FreeStart - (st.RangeEnd - st.RangeStart)) / TweaksMenu.RecordSize - 1;
             bool packExtra = false;
             bool reuseBlanks = false;
-            int slots = (st.NoRoom || st.ExtraRange) ? TweaksMenu.ReusableSlots(award.SystemModule.GetData(),
+            int slots = !st.BlanksOnly && (st.NoRoom || st.ExtraRange) ? TweaksMenu.ReusableSlots(award.SystemModule.GetData(),
                 SafeData(LanguageModule(award)), SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F))).Count : 0;
             if (st.NoRoom)
             {
@@ -4916,15 +4946,16 @@ namespace NF2BiosTool
             else if (st.CanPackExtra || slots > 0)
             {
                 var size = new PickDialog.Choice { Label = "Setup capacity", Selected = 4 };
-                size.Items.Add(new KeyValuePair<int, string>(4, "Four records (16 bytes spare)"));
+                size.Items.Add(new KeyValuePair<int, string>(4, st.CanPackExtra ? "Four records (16 bytes spare)" : st.ExtraRecords + " records"));
                 if (st.CanPackExtra) size.Items.Add(new KeyValuePair<int, string>(5, "Five records (one byte spare, experimental)"));
                 if (slots > 0)
-                    size.Items.Add(new KeyValuePair<int, string>(9, "Four records + " + slots + " hidden slots for settings (experimental)"));
+                    size.Items.Add(new KeyValuePair<int, string>(9, st.ExtraRecords + " records + " + slots + " hidden slots for settings (experimental)"));
                 var dlg = new PickDialog("Make room",
-                    "A submenu uses one record. The compact layout uses the gap immediately after the PCI routing table length. " +
+                    "The records go into an empty area of the system BIOS and can hold settings, label lines, a submenu or the entry of a Setup extension. A submenu uses one record. " +
+                    (st.CanPackExtra ? "The compact layout uses the gap immediately after the PCI routing table length. " : "") +
                     (slots > 0 ? "Hidden slot reuse overwrites blank lines as needed. Their runtime purpose is unverified. " : "") +
                     "Check that DOS DEBUG shows only zeros on the original BIOS " +
-                    "with 'd f000:df82 l 7e'. Runtime use of this area could prevent setup or POST.",
+                    "with '" + (st.CanPackExtra ? "d f000:df82 l 7e" : st.DebugCommand) + "'. Runtime use of this area could prevent setup or POST.",
                     new[] { size }, "Make room") { Owner = this };
                 if (dlg.ShowDialog() != true) return;
                 packExtra = dlg.Result[0] == 5;
@@ -4976,7 +5007,7 @@ namespace NF2BiosTool
 
         private static string ExtraRangeNotice(TweaksMenu.State st)
         {
-            return "Experimental setup expansion uses an empty range for four records and leaves the main menu in place. " +
+            return "Experimental setup expansion uses an empty range for " + st.ExtraRecords + " records and leaves the main menu in place. " +
                 "A submenu and its placeholder take two records. Runtime use of this area is unverified. " +
                 "Before flashing, check the original BIOS in DOS DEBUG with '" + st.DebugCommand + "' for all zeros. " +
                 "If the firmware uses this area, setup or POST may fail.";

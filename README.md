@@ -16,7 +16,7 @@ Some features depend on the BIOS. The app says when one is not available, and th
 ## Features
 
 - **[ROMSIP tables](docs/MANUAL.md#romsip-editor):** edit them byte by byte or load a set from the library.
-- **[Memory init code (BPL)](docs/MANUAL.md#bpl-memory-init):** replace, export, or convert CPC on to CPC off.
+- **[Memory init code (BPL)](docs/MANUAL.md#bpl-memory-init):** replace, export, convert CPC on to CPC off, or convert to another board's BPL address (experimental).
 - **[Option ROMs](docs/MANUAL.md#option-roms) and [modules](docs/MANUAL.md#modules):** add, replace, extract and remove them.
 - **[Setup editor](docs/MANUAL.md#setup-editor):** change setup pages, items and defaults, and add your own settings that write chipset registers.
 - **[CMOS bit map](docs/MANUAL.md#cmos-bit-map):** see which CMOS bits are used and which are free.

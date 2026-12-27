@@ -25,7 +25,9 @@ namespace NF2BiosTool.Core
     /// hold anything until setup saves once.
     ///
     /// Indexes 80h-8Fh are left alone (the BIOS keeps CPU data at 80h-8Eh), as are F0h-FFh (FAh/FBh flag word).
-    /// Code and data go into the E000 FFh padding of the system BIOS ("$NFC" block).
+    /// Code and data go into the E000 FFh padding of the system BIOS ("$NFC" block). A native BIOS with only a few bytes of
+    /// padding (EPoX 8RDA4729) gets the checksum code there and the data at 7FE0h. The BIOS clears or overwrites E000:0-7FFF
+    /// while it starts, so no code can go there, but only this tool reads the data, from the image.
     /// </summary>
     public static class UpperCmos
     {
@@ -33,8 +35,11 @@ namespace NF2BiosTool.Core
         // Native upper-bank firmware can use 90h-93h outside the Setup item
         // array. Keep these bytes out of both new allocations and new checksums.
         public const int NativeFirst = 0x94;
+        // EPoX boards keep the network MAC address at 90h-95h (the BIOS copies it to and from the bank).
+        public const int NativeFirstEpox = 0x96;
         public const int DefaultCheck = 0xEE;      // data 90h-EDh, checksum EEh (high) / EFh (low)
         public const int MinBytes = 8;
+        private const int LowData = 0x7FE0, LowDataLength = 0x20;
         private const byte DataVersion = 1;
         private static readonly byte[] Signature = Encoding.ASCII.GetBytes("$NFC");
 
@@ -47,7 +52,14 @@ namespace NF2BiosTool.Core
             public int Check = DefaultCheck;       // checksum high byte; low byte at Check+1
             public int Block = -1;                 // sys offset of the code when applied
             public int BlockLength;
+            public int DataAt = -1;                // sys offset of the data when it is not behind the code
+            public int NativeFloor = NativeFirst;  // first index new settings may use on a native BIOS
             public int NativeTop = -1;             // highest index the BIOS saves (native)
+            /// <summary>
+            /// Applied by an older version over a byte the BIOS's own code changes (that index), or -1. The checksum can
+            /// then go bad between two starts and the BIOS loads defaults; disabling and enabling picks a safe range.
+            /// </summary>
+            public int CodeUse = -1;
             internal List<Patch> Patches = new List<Patch>();
             internal int LoadSite = -1, SaveSite = -1, SumSite = -1, SumFail = -1, OldSite = -1, OldRead = -1;
             internal ushort LoadPush;
@@ -57,7 +69,7 @@ namespace NF2BiosTool.Core
             public bool Supported { get { return Reason == null; } }
             // Keep First intact when opening an older image: existing checksum
             // routines and register hooks must still agree on the physical range.
-            public int AllocationFirst => Native ? Math.Max(First, NativeFirst) : First;
+            public int AllocationFirst => Native ? Math.Max(First, NativeFloor) : First;
             public bool CanAllocate(int index) => Contains(index) && index >= AllocationFirst;
             public int Last { get { return Check - 1; } }
 
@@ -68,6 +80,8 @@ namespace NF2BiosTool.Core
             {
                 if (!Supported) return "Not available: " + Reason;
                 string range = string.Format("{0:X2}h-{1:X2}h ({2} bytes, checksum in {3:X2}h/{4:X2}h)", AllocationFirst, Last, Math.Max(0, Check - AllocationFirst), Check, Check + 1);
+                if (Applied && CodeUse >= 0)
+                    return string.Format("Enabled, but the BIOS itself changes {0:X2}h in this range, which can cause a CMOS checksum error at startup. Disable upper CMOS and enable it again.", CodeUse);
                 if (Applied) return "Enabled: settings can use " + range;
                 return (Native ? "Not enabled (this BIOS loads and saves the upper bank itself; enabling adds the checksum): " : "Not enabled: would add ") + range;
             }
@@ -129,6 +143,8 @@ namespace NF2BiosTool.Core
             {
                 info.Native = true;
                 info.NativeTop = sys[nsave + 3];
+                // mov al,C2h / out 72h,al / out EBh,al: the flag bytes C2h-C8h of EPoX system BIOSes
+                if (Find(sys, 0, sys.Length, new int[] { 0xB0, 0xC2, 0xE6, 0x72, 0xE6, 0xEB }) >= 0) info.NativeFloor = NativeFirstEpox;
             }
             else
             {
@@ -170,30 +186,22 @@ namespace NF2BiosTool.Core
             info.SumEnd = (info.SumSite + 3 + (short)W(sys, info.SumSite + 1)) & 0xFFFF;
 
             // Applied?
-            if (ReadBlock(sys, info)) return info;
+            if (ReadBlock(sys, info))
+            {
+                info.CodeUse = LowestCodeUse(sys, info.First, info.Check + 2);
+                return info;
+            }
             if (sys[info.SumSite] != 0xE9) { info.Reason = "the checksum routine is patched by something else"; return info; }
 
             // Range: from 90h up to the checksum word, below anything the BIOS's own items use (and below its native save top)
             int limit = 0xF0;
             if (info.Native) limit = Math.Min(limit, info.NativeTop + 1);
-            info.First = info.Native ? NativeFirst : DefaultFirst;
+            info.First = info.Native ? info.NativeFloor : DefaultFirst;
             if (usedUpper != null)
                 foreach (int u in usedUpper) if (u >= info.First && u < limit) limit = u;
-            // Before installing a checksum, keep even code-only accesses outside
-            // its span. Recognize mov al,index / out 72h / [I/O delays] /
-            // in al,73h or mov al,value / out 73h in the system module.
-            for (int p = 0; p + 5 < sys.Length; p++)
-            {
-                if (sys[p] != 0xB0 || sys[p + 1] < info.First || sys[p + 1] >= limit ||
-                    sys[p + 2] != 0xE6 || sys[p + 3] != 0x72) continue;
-                int q = p + 4;
-                while (q + 1 < sys.Length && sys[q] == 0xE3 && sys[q + 1] == 0) q += 2;
-                if (q + 1 >= sys.Length) continue;
-                bool read = sys[q] == 0xE4 && sys[q + 1] == 0x73;
-                if (sys[q] == 0xB0) q += 2;
-                if (read || (q + 1 < sys.Length && sys[q] == 0xE6 && sys[q + 1] == 0x73))
-                    limit = sys[p + 1];
-            }
+            // keep code-only accesses outside the checksum's span as well
+            int code = LowestCodeUse(sys, info.First, limit);
+            if (code >= 0) limit = code;
             info.Check = limit - 2;
             if (info.Check - info.First < MinBytes)
             {
@@ -208,16 +216,49 @@ namespace NF2BiosTool.Core
             info.FreeEnd = 0x10000 - 0x10;
             if (info.FreeEnd - info.FreeStart < 0x100)
             {
+                // the checksum code alone, right behind the BIOS's own bytes (4 kept free), with the data out of the way
+                if (info.Native && e + 4 + BuildCode(info, 0).Code.Length <= info.FreeEnd &&
+                    sys.Skip(LowData - 0x100).Take(0x100 + LowDataLength).All(b => b == 0))
+                {
+                    info.FreeStart = e + 4;
+                    info.DataAt = LowData;
+                    return info;
+                }
                 info.Reason = "no free space at the end of the E000 half";
                 return info;
             }
             return info;
         }
 
+        /// <summary>
+        /// The lowest upper-bank index in from..to-1 that the system module's code reads or writes by itself, or -1:
+        /// mov al,index / out 72h / [I/O delays] / in al,73h, or [delays] mov al,value (or a RAM copy) / out 73h.
+        /// The delays are jcxz +0 (AN7) or out EBh,al (EPoX).
+        /// </summary>
+        private static int LowestCodeUse(byte[] sys, int from, int to)
+        {
+            int lowest = -1;
+            for (int p = 0; p + 5 < sys.Length; p++)
+            {
+                if (sys[p] != 0xB0 || sys[p + 1] < from || sys[p + 1] >= to ||
+                    sys[p + 2] != 0xE6 || sys[p + 3] != 0x72) continue;
+                int q = p + 4;
+                while (q + 1 < sys.Length && (sys[q] == 0xE3 && sys[q + 1] == 0 || sys[q] == 0xE6 && sys[q + 1] == 0xEB)) q += 2;
+                if (q + 1 >= sys.Length) continue;
+                bool read = sys[q] == 0xE4 && sys[q + 1] == 0x73;
+                if (sys[q] == 0xB0) q += 2;                                                        // mov al,value
+                else if (q + 1 < sys.Length && sys[q] == 0x8A && sys[q + 1] == 0x86) q += 4;       // mov al,[bp+index]
+                if ((read || (q + 1 < sys.Length && sys[q] == 0xE6 && sys[q + 1] == 0x73)) && (lowest < 0 || sys[p + 1] < lowest))
+                    lowest = sys[p + 1];
+            }
+            return lowest;
+        }
+
         private static bool ReadBlock(byte[] sys, Info info)
         {
-            for (int d = 0x8000; d + 16 <= 0x10000; d++)
+            for (int d = LowData; d + 16 <= 0x10000; d++)
             {
+                if (d > LowData && d < 0x8000) continue;
                 if (!Matches(sys, d, Signature)) continue;
                 try
                 {
@@ -234,7 +275,7 @@ namespace NF2BiosTool.Core
                         patches.Add(new Patch { Offset = off, Original = sys.Skip(p + 4).Take(len).ToArray() });
                         p += 4 + len;
                     }
-                    if (native != info.Native || code >= d) continue;
+                    if (native != info.Native || (d == LowData ? !native || code < 0x8000 : code >= d)) continue;
                     var probe = new Info
                     {
                         Native = native, First = first, Check = check, LoadSite = info.LoadSite, LoadPush = info.LoadPush, SaveSite = info.SaveSite,
@@ -248,7 +289,13 @@ namespace NF2BiosTool.Core
                         if (pt.Offset == info.SumSite) probe.SumEnd = (pt.Offset + 3 + (short)W(pt.Original, 1)) & 0xFFFF;
                     }
                     if (probe.SumEnd < 0) continue;
-                    byte[] built = Build(probe, code, patches);
+                    byte[] built = Build(probe, code, patches), data = null;
+                    if (d == LowData)
+                    {
+                        data = built.Skip(BuildCode(probe, code).Code.Length).ToArray();
+                        built = built.Take(built.Length - data.Length).ToArray();
+                        if (!Matches(sys, d, data)) continue;
+                    }
                     if (!Matches(sys, code, built)) continue;
                     var sites = SiteBytes(probe, code);
                     if (sites.Any(s => !Matches(sys, s.Key, s.Value))) continue;
@@ -258,6 +305,7 @@ namespace NF2BiosTool.Core
                     info.Check = check;
                     info.Block = code;
                     info.BlockLength = built.Length;
+                    info.DataAt = data == null ? -1 : d;
                     info.Patches = patches;
                     info.LoadPush = probe.LoadPush;
                     info.SaveCall = probe.SaveCall;
@@ -283,11 +331,18 @@ namespace NF2BiosTool.Core
             int code = info.FreeStart;
             var sitesProbe = SiteBytes(info, code);
             var patches = sitesProbe.Select(s => new Patch { Offset = s.Key, Original = sys.Skip(s.Key).Take(s.Value.Length).ToArray() }).ToList();
-            byte[] built = Build(info, code, patches);
+            byte[] built = Build(info, code, patches), data = null;
+            if (info.DataAt >= 0)
+            {
+                data = built.Skip(BuildCode(info, code).Code.Length).ToArray();
+                built = built.Take(built.Length - data.Length).ToArray();
+                if (data.Length > LowDataLength) throw new InvalidOperationException("Upper CMOS bank: the data does not fit.");
+            }
             if (code + built.Length > info.FreeEnd) throw new InvalidOperationException("Upper CMOS bank: the code does not fit in the E000 padding.");
 
             byte[] original = (byte[])sys.Clone();
             Buffer.BlockCopy(built, 0, sys, code, built.Length);
+            if (data != null) Buffer.BlockCopy(data, 0, sys, info.DataAt, data.Length);
             foreach (var s in sitesProbe) Buffer.BlockCopy(s.Value, 0, sys, s.Key, s.Value.Length);
 
             var log = new List<string>
@@ -312,6 +367,7 @@ namespace NF2BiosTool.Core
             if (!info.Applied) throw new InvalidOperationException("The upper CMOS bank is not enabled.");
             foreach (var p in info.Patches) Buffer.BlockCopy(p.Original, 0, sys, p.Offset, p.Original.Length);
             for (int i = 0; i < info.BlockLength; i++) sys[info.Block + i] = 0xFF;
+            if (info.DataAt >= 0) Array.Clear(sys, info.DataAt, LowDataLength);
             return new List<string> { string.Format("Upper CMOS bank removed (code at E000:{0:X4} cleared)", info.Block) };
         }
 

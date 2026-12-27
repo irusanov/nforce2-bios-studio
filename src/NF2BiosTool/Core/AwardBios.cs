@@ -323,6 +323,12 @@ namespace NF2BiosTool.Core
                         Warnings.Add(string.Format("Isolated zero at {0:X}h treated as padding. Repacking preserves the 16-byte suffix after the modules.", i));
                         break;
                     }
+                    int leftover = LeftoverTail(i);
+                    if (leftover > 0)
+                    {
+                        Notes.Add(string.Format("{0} leftover bytes of an earlier, longer last module at {1:X}h. They are not used and don't limit module space; repacking clears them.", leftover, i));
+                        break;
+                    }
                     ModuleAreaLimit = i;
                     // A BPL there (256 KB layout, F000:3000) is found by ParseBpl, which rewords this warning
                     pendingDataWarning = Warnings.Count;
@@ -332,6 +338,23 @@ namespace NF2BiosTool.Core
             }
 
             BootBlockOffset = boot;
+        }
+
+        /// <summary>
+        /// A tool that wrote a shorter last module over a longer one can leave the old end behind: the same final bytes as the module
+        /// chain has now, a little further on, and erased flash up to the decompression block. Returns their number, 0 = something else.
+        /// </summary>
+        private int LeftoverTail(int at)
+        {
+            int end = at;
+            while (end < DecompBlockStart && image[end] != 0xFF) end++;
+            int n = end - at;
+            if (n < 3 || n > 16 || at - ModuleAreaEnd > 64 || DecompBlockStart - end <= 64 || ModuleAreaEnd - n < 0) return 0;
+            for (int k = 0; k < n; k++)
+                if (image[at + k] != image[ModuleAreaEnd - n + k]) return 0;
+            for (int k = end; k < DecompBlockStart; k++)
+                if (image[k] != 0xFF) return 0;
+            return n;
         }
 
         private static bool IsFiller(byte[] d, int from, int count)
@@ -360,33 +383,47 @@ namespace NF2BiosTool.Core
         private void ParseBpl()
         {
             if (ChecksumOffset < 0) return;
-            ParseBplAfterChecksum();
-            if (BplStart < 0) ParseBplBeforeDecompBlock();
+            // On 256 KB images the first call of the code tells where it is, so a version text elsewhere can't mislead
+            if (!ParseBplBeforeDecompBlock(true))
+            {
+                ParseBplAfterChecksum();
+                if (BplStart < 0) ParseBplBeforeDecompBlock(false);
+            }
             if (BplStart >= 0) BplLinkBase = Bpl.LinkBase(image, BplStart, BplLength);
         }
 
         /// <summary>
         /// 256 KB layout (8RDA4729): the BPL sits between the modules and the decompression block, at F000:3000 (33000h-37CFFh,
-        /// ending with AA 55), followed by the MCP strap tables. It is inside the modules checksum.
+        /// ending with AA 55), F000:2000 (ASUS) or F000:4000, followed by the MCP strap tables. It is inside the modules checksum.
+        /// Some images have leftover bytes between the modules and the BPL: it starts where its link address says.
         /// </summary>
-        private void ParseBplBeforeDecompBlock()
+        private bool ParseBplBeforeDecompBlock(bool byLinkBase)
         {
-            if (decompSignature < 0 || ModuleAreaLimit >= decompSignature || pendingDataWarning < 0) return;
+            // Without 64 erased bytes at its end the BPL reads as the start of the decompression block, and there is no warning
+            if (decompSignature < 0 || ModuleAreaLimit >= decompSignature || (pendingDataWarning < 0 && image[ModuleAreaLimit] == 0xFF)) return false;
             int start = ModuleAreaLimit;
             int count;
             int mcp = Romsip.FindTableRun(image, start, decompSignature, out count);
-            if (mcp <= start) return;
+            if (mcp <= start) return false;
+            if (byLinkBase)
+            {
+                start = (start + 0xFF) & ~0xFF;
+                while (start < mcp && Bpl.LinkBase(image, start, mcp - start) != (start & 0xFFFF)) start += 0x100;
+                if (start >= mcp) return false;
+            }
             int pos;
             string version = Bpl.FindVersion(image, start, mcp - start, out pos);
-            if (version == null) return;
+            if (version == null) return false;
             BplStart = start;
             BplLength = mcp - start;
             bplVersion = version;
-            bplWritable = true;
+            bplWritable = byLinkBase;
             McpRomsipOffset = mcp;
             McpRomsipCount = count;
-            if (pendingDataWarning < Warnings.Count)
-                Warnings[pendingDataWarning] = string.Format("BPL ({0}) at {1:X}h between the modules and the decompression block; module space ends there", version, start);
+            if (pendingDataWarning >= 0 && pendingDataWarning < Warnings.Count) Warnings.RemoveAt(pendingDataWarning);
+            if (byLinkBase) Notes.Add(string.Format("This BIOS keeps its BPL ({0}) at {1:X}h, right after the space for modules.", version, start));
+            else Warnings.Add(string.Format("BPL ({0}) near {1:X}h, right after the space for modules. Its exact start was not found; it can be exported but not replaced", version, start));
+            return true;
         }
 
         private void ParseBplAfterChecksum()
@@ -595,7 +632,7 @@ namespace NF2BiosTool.Core
         private bool ValidateBpl(byte[] bpl, out string message, bool allowHookChange)
         {
             if (BplStart < 0) { message = "This image has no BPL area."; return false; }
-            if (!bplWritable) { message = "The end of the BPL area is unknown for this image, replacing is disabled."; return false; }
+            if (!bplWritable) { message = "The exact place of the BPL area is unknown for this image, replacing is disabled."; return false; }
             if (bpl == null || bpl.Length < 0x400 || BplLength < 2)
             {
                 message = "BPL is too small.";
@@ -608,20 +645,37 @@ namespace NF2BiosTool.Core
                 return false;
             }
             if (Bpl.FindVersion(bpl) == null) { message = "The file has no NVDAMC/NVMM version string."; return false; }
-            int fileBase = Bpl.LinkBase(bpl, 0, bpl.Length);
-            if (BplLinkBase > 0 && fileBase != BplLinkBase)
+            string conversion = null;
+            if (NeedsBplConversion(bpl))
             {
-                message = fileBase < 0
-                    ? string.Format("This image runs its BPL at F000:{0:X4}, and the file's link address could not be read. Only a BPL built for F000:{0:X4} (from a BIOS with the same layout) can go here.", BplLinkBase)
-                    : string.Format("The file is built to run at F000:{0:X4}, this image runs its BPL at F000:{1:X4}. The code has absolute addresses, so it would crash here. Use a BPL from a BIOS with the same layout.", fileBase, BplLinkBase);
-                return false;
-            }
-            if (BplLinkBase == 0 && fileBase > 0)
-            {
-                message = string.Format("The file is built to run at F000:{0:X4}, this image runs its BPL at F000:0000. The code has absolute addresses, so it would crash here.", fileBase);
-                return false;
+                string error;
+                byte[] converted = BplRelocate.Convert(bpl, BplLinkBase, out error);
+                if (converted == null)
+                {
+                    message = string.Format("This image runs its BPL at F000:{0:X4}, and the file can't be converted to that address: {1}. It would crash here.", BplLinkBase, error);
+                    return false;
+                }
+                conversion = string.Format("Built for F000:{0:X4}, will be converted to F000:{1:X4} (experimental). ",
+                    Bpl.LinkBase(bpl, 0, bpl.Length), BplLinkBase);
+                bpl = converted;
             }
 
+            bool valid = ValidateBplFit(bpl, out message, allowHookChange);
+            if (valid) message = conversion + message;
+            return valid;
+        }
+
+        /// <summary>
+        /// The BPL is built for another F000 address than the one this image runs it at (see Bpl.LinkBase). ReplaceBpl converts it.
+        /// </summary>
+        public bool NeedsBplConversion(byte[] bpl)
+        {
+            int fileBase = Bpl.LinkBase(bpl, 0, bpl.Length);
+            return BplLinkBase > 0 ? fileBase != BplLinkBase : BplLinkBase == 0 && fileBase > 0;
+        }
+
+        private bool ValidateBplFit(byte[] bpl, out string message, bool allowHookChange)
+        {
             if (!allowHookChange && NeedsHookChange(bpl))
             {
                 message = HookConflict;
@@ -691,6 +745,14 @@ namespace NF2BiosTool.Core
             if (warning != null && !shortBplConfirmed) throw new InvalidOperationException(warning);
 
             var notes = new List<string>();
+            if (NeedsBplConversion(bpl))
+            {
+                string error;
+                int fileBase = Bpl.LinkBase(bpl, 0, bpl.Length);
+                bpl = BplRelocate.Convert(bpl, BplLinkBase, out error);
+                if (bpl == null) throw new InvalidOperationException(error);
+                notes.Add(string.Format("Converted the BPL from F000:{0:X4} to F000:{1:X4}", fileBase, BplLinkBase));
+            }
             int len = Math.Min(bpl.Length, BplLength);
             if (bpl.Length > BplLength) notes.Add(string.Format("Truncated empty bytes past {0} bytes", BplLength));
 
@@ -1644,8 +1706,10 @@ namespace NF2BiosTool.Core
                     throw new InvalidOperationException("Unexpected module padding after repack.");
                 pos += moduleSuffixLength;
             }
+            // an unchanged chain keeps what the image had behind it (LeftoverTail); a rewritten one is followed by erased bytes
+            bool rewritten = keep < Modules.Count || keep < originalModules.Count;
             for (int i = pos; i < ModuleAreaLimit; i++)
-                if (output[i] != 0xFF) throw new InvalidOperationException("Unexpected data after module chain");
+                if (output[i] != 0xFF && (rewritten || output[i] != image[i])) throw new InvalidOperationException("Unexpected data after module chain");
             int sum = 0;
             for (int i = 0; i < output.Length; i++)
             {
@@ -1682,7 +1746,7 @@ namespace NF2BiosTool.Core
 
             if (check.ChecksumOffset != ChecksumOffset || check.DecompChecksumStart != DecompChecksumStart ||
                 output[ChecksumOffset + 1] != SecondChecksum(output))
-                throw new InvalidOperationException("Verification failed: the modules checksum does not match");
+                throw new InvalidOperationException(string.Format("Verification failed: the modules checksum does not match (at {0:X}h, found {1:X}h) {2} {3:X} {4:X}", ChecksumOffset, check.ChecksumOffset, check.LayoutError, DecompChecksumStart, check.DecompChecksumStart));
 
             if (RomsipOffset >= 0 && (check.RomsipOffset != RomsipOffset || check.RomsipCount != RomsipCount))
                 throw new InvalidOperationException("Verification failed: ROMSIP tables moved");

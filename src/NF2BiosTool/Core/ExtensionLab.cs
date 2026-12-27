@@ -150,7 +150,7 @@ namespace NF2BiosTool.Core
             int start = Locate(e, @"\x60\x8a\x66\x32\x68..\xe8..\x88\x66\x32\x80\x7e\x19\x2f");
             Check(0 < anchor - start && anchor - start < 256, "Unexpected Save_All_Cmos layout");
             int table = 65536 + Word(e, anchor + 6);
-            Check(flash.Length == 524288, "Expected a 512 KiB flash map");
+            Check(flash.Length == 524288 || flash.Length == 262144, "Expected a 256 or 512 KiB flash map");
             var u = new Machine(0x200000);
             u.Cpu.Mem[0x100000] = (byte)'A';   // A20 enabled
             u.Cpu.Flash = (byte[])flash.Clone();
@@ -243,7 +243,9 @@ namespace NF2BiosTool.Core
                 int sum = 0;
                 for (int k = upper.First; k < upper.Check; k++) sum += cmos[k];
                 Check((sum & 0xFFFF) == (cmos[upper.Check] << 8 | cmos[upper.Check + 1]), string.Format("Wrong upper CMOS checksum {0:X4} vs {1:X2}{2:X2} (buffer {3:X2}{4:X2})", sum & 0xFFFF, cmos[upper.Check], cmos[upper.Check + 1], bank[upper.Check], bank[upper.Check + 1]));
-                Check(Enumerable.Range(upper.First, upper.Check - upper.First).All(k => cmos[k] == staged[k]), "Upper CMOS bank not saved from Setup's buffer");
+                var changed = Enumerable.Range(upper.First, upper.Check - upper.First).Where(k => cmos[k] != staged[k]).ToList();
+                if (changed.Count > 0 && upper.CodeUse >= 0) throw new LabFailure(upper.Describe());
+                Check(changed.Count == 0, "Upper CMOS bank not saved from Setup's buffer: " + string.Join(" ", changed.Take(8).Select(k => string.Format("{0:X2}h {1:X2} -> {2:X2}", k, staged[k], cmos[k]))));
             }
             return cmos;
         }
@@ -654,7 +656,7 @@ namespace NF2BiosTool.Core
                             Check((persisted[index] ^ reference[index]) == (values[index] ^ baseline[index]), string.Format("Unexpected side effect at CMOS {0:X2}h", index));
                 }
                 var boot = ExtensionBuilder.Boot(flash, set, host, persisted, template, isaTarget);
-                Check(boot.Image.Length == 524288, "Incomplete boot validation result");
+                Check(boot.Image.Length == flash.Length, "Incomplete boot validation result");
                 // All cases must produce identical bytes. Check the real profile
                 // code once, including hooks reused unchanged on an edit.
                 if (candidate == null)

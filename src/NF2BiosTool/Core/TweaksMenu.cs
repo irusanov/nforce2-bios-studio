@@ -37,8 +37,6 @@ namespace NF2BiosTool.Core
         // $PIR at DEB0 ends at DF80. The following word is the routing
         // payload length used by the PCI BIOS. Never consume that word.
         private const int PackedStart = 0xDF82;
-        internal const int ExtraFloor = PackedStart;
-        internal const int ExtraCeiling = 0xE000;
         private const int PackedEnd = PackedStart + 5 * RecordSize;
         // Only use the tail following a complete Award $PIR and its length word.
         // Some builds place the same table earlier, leaving a longer tail.
@@ -81,6 +79,38 @@ namespace NF2BiosTool.Core
                 W(sys, F + 0xDF80) == 0xB0 && Encoding.ASCII.GetString(sys, F + 0xE000, 6) == "Phoeni";
         }
         private static readonly byte[] ExtraTag = Encoding.ASCII.GetBytes("NFT4");
+        // An extra range in any other empty area of F000: this tag and the end of the area sit in front of its first record.
+        private static readonly byte[] AreaTag = Encoding.ASCII.GetBytes("NFT5");
+        private const int AreaHeader = 6;
+
+        /// <summary>The range table entry of an extra range in an empty F000 area and the bounds of that area, or 0.</summary>
+        private static int FindArea(byte[] sys, IEnumerable<int> entries, out int start, out int end)
+        {
+            foreach (int p in entries)
+            {
+                start = W(sys, F + p) - AreaHeader;
+                if (start < 0 || !sys.Skip(F + start).Take(AreaTag.Length).SequenceEqual(AreaTag)) continue;
+                end = W(sys, F + start + AreaTag.Length);
+                if ((start & 1) == 0 && (end & 1) == 0 && end >= start + AreaHeader + Margin) return p;
+            }
+            start = end = 0;
+            return 0;
+        }
+
+        /// <summary>Where the current values block of an extra range can be.</summary>
+        internal static void ExtraBounds(byte[] sys, out int first, out int end)
+        {
+            first = PackedStart;
+            end = 0xE000;
+            for (int p = F; (p = Find(sys, p, F + 0x10000, AreaTag, 0, AreaTag.Length)) >= 0; p++)
+            {
+                int stop = W(sys, p + AreaTag.Length);
+                if (((p | stop) & 1) != 0 || stop < p - F + AreaHeader + Margin) continue;
+                first = p - F + AreaHeader;
+                end = stop;
+                return;
+            }
+        }
         // Keep original bytes in an unreferenced language trailer. No stock
         // range is moved or shortened when a hidden record is repurposed.
         private static readonly byte[] SlotTag = Encoding.ASCII.GetBytes("NFT-SLOTS1");
@@ -129,7 +159,7 @@ namespace NF2BiosTool.Core
                 else if (UpperCmos.IsReal(sys[F + off + 8]) && W(sys, F + off + 9) != 0)
                     st.Reused.Add(off, pair.Value);
             }
-            if (!st.Relocated && st.NoRoom)
+            if (!st.Relocated && (st.NoRoom || st.AreaStart > 0))
             {
                 st.BlanksOnly = true;
                 st.Unsupported = null;
@@ -144,6 +174,9 @@ namespace NF2BiosTool.Core
             var pointers = new HashSet<int>(ListItemPointers(sys).Select(p => W(sys, F + p)));
             return st.Candidates.Where(o => !pointers.Contains(o) && CodeRefs(sys, ext, o, setup).Count == 0).ToList();
         }
+
+        /// <summary>A hidden blank line of the BIOS that is, or can become, a slot for a setting. There is nothing to remove from it.</summary>
+        public static bool IsEmptySlot(State st, int offset) { return st.Available.Contains(offset) || st.Candidates.Contains(offset); }
 
         public static void EnableBlankSlots(byte[] sys, ref byte[] lang, byte[] ext)
         {
@@ -217,6 +250,12 @@ namespace NF2BiosTool.Core
             public bool ExtraRange { get; set; }
             public bool CanPackExtra { get; internal set; }
             internal bool NoRoom, BlanksOnly;
+            /// <summary>The empty F000 area of an extra range that is not at the fixed place in front of E000h; 0 = none.</summary>
+            internal int AreaStart, AreaEnd;
+            /// <summary>An extra range can still be added, also next to hidden slots already in use.</summary>
+            public bool CanAddRange { get { return ExtraRange && !Relocated; } }
+            /// <summary>Records an extra range holds.</summary>
+            public int ExtraRecords { get { return (CheckEnd - Margin - (Relocated ? RangeStart : FreeStart)) / RecordSize; } }
             internal readonly List<int> Candidates = new List<int>();
             internal readonly List<int> Available = new List<int>();
             internal readonly Dictionary<int, byte[]> Reused = new Dictionary<int, byte[]>();
@@ -286,8 +325,8 @@ namespace NF2BiosTool.Core
             public int FreeRecords { get { return Relocated ? Math.Max(0, (Limit - RangeEnd) / RecordSize) : 0; } }
 
             /// <summary>Area that must stay zero at run time: start, length.</summary>
-            public int CheckStart { get { return ExtraRange ? (RangeStart == PackedStart ? PackedStart : ExtraStart - 6) : Relocated ? RangeStart - 2 : FreeStart - 2; } }
-            public int CheckEnd { get { return ExtraRange ? 0xE000 : Relocated ? Limit + Margin : FreeEnd + Margin; } }
+            public int CheckStart { get { return ExtraRange && AreaStart > 0 ? AreaStart : ExtraRange ? (RangeStart == PackedStart ? PackedStart : ExtraStart - 6) : Relocated ? RangeStart - 2 : FreeStart - 2; } }
+            public int CheckEnd { get { return ExtraRange && AreaStart > 0 ? AreaEnd : ExtraRange ? 0xE000 : Relocated ? Limit + Margin : FreeEnd + Margin; } }
             public string DebugCommand { get { return string.Format("d f000:{0:x4} l {1:x}", CheckStart, CheckEnd - CheckStart); } }
         }
 
@@ -368,15 +407,21 @@ namespace NF2BiosTool.Core
             int extra = entries.FirstOrDefault(p => W(sys, F + p) == PackedStart && HasRoutingBoundary(sys));
             bool packed = extra != 0;
             if (!packed) extra = entries.FirstOrDefault(p => W(sys, F + p) == ExtraStart);
-            if (extra != 0 && (packed || sys.Skip(F + ExtraStart - 6).Take(4).SequenceEqual(ExtraTag)))
+            bool tail = extra != 0 && (packed || sys.Skip(F + ExtraStart - 6).Take(4).SequenceEqual(ExtraTag));
+            int areaStart, areaEnd;
+            if (!tail) extra = FindArea(sys, entries, out areaStart, out areaEnd);
+            else areaStart = areaEnd = 0;
+            if (extra != 0)
             {
                 st.ExtraRange = st.Relocated = true;
+                st.AreaStart = areaStart;
+                st.AreaEnd = areaEnd;
                 st.RangeEntry = extra;
                 st.RangeStart = W(sys, F + extra);
                 st.RangeEnd = W(sys, F + extra + 2);
                 st.EndRefs.Clear();
                 st.EndRefs.Add(extra + 2);
-                st.Limit = packed ? PackedEnd : 0xE000 - Margin;
+                st.Limit = packed ? PackedEnd : st.CheckEnd - Margin;
                 int block=LiveValues.ExtraBlock(sys,st.RangeStart,st.CheckEnd);
                 if (block>=0) st.Limit=Math.Min(st.Limit,block-Margin);
                 if (st.RangeEnd < st.RangeStart || (st.RangeEnd - st.RangeStart) % RecordSize != 0 ||
@@ -425,6 +470,16 @@ namespace NF2BiosTool.Core
                         st.CanPackExtra = HasRoutingBoundary(sys) && IsZero(sys, F + PackedStart, F + 0xE000) &&
                             !setup.Ranges.Any(r => r.Key < 0xE000 && r.Value >= PackedStart);
                         st.FreeEnd = 0xE000 - Margin;
+                    }
+                    else if (unused != 0 && bs >= 0 && (be & ~1) - st.FreeStart >= AreaHeader + 3 * RecordSize + Margin)
+                    {
+                        // The main menu does not fit there, but new records do, as a range of their own.
+                        st.ExtraRange = true;
+                        st.RangeEntry = unused;
+                        st.AreaStart = st.FreeStart;
+                        st.AreaEnd = be & ~1;
+                        st.FreeStart += AreaHeader;
+                        st.FreeEnd = st.AreaEnd - Margin;
                     }
                     else { st.NoRoom = true; st.Unsupported = string.Format("No free area in the F000 segment big enough for the main item range ({0} bytes) plus new settings.", size + 4 * RecordSize); }
                 }
@@ -607,18 +662,20 @@ namespace NF2BiosTool.Core
                 if (ListItemPointers(sys).Any(p => W(sys, F + p) >= start && W(sys, F + p) < st.CheckEnd))
                     throw new InvalidOperationException("A setup list references the proposed extra setup area.");
                 for (int p = start; p < st.CheckEnd; p++)
-                    if (CodeRefs(sys, awardext, p, setup).Count != 0)
+                    if (CodeRefs(sys, awardext, p, setup).Count != 0 && (st.AreaStart == 0 || AreaRefs(sys, awardext, p, setup)))
                         throw new InvalidOperationException("BIOS code references the proposed extra setup area.");
+                NameTexts(sys, awardext, st);
                 if (packExtra)
                 {
                     PutW(sys, F + st.RangeEntry, PackedStart);
                     PutW(sys, F + st.RangeEntry + 2, PackedStart);
                     return new List<string> { "Enabled a compact setup range for five records. The main menu stays in place." };
                 }
-                Array.Copy(ExtraTag, 0, sys, F + st.CheckStart, ExtraTag.Length);
-                PutW(sys, F + st.RangeEntry, ExtraStart);
-                PutW(sys, F + st.RangeEntry + 2, ExtraStart);
-                return new List<string> { "Enabled an extra setup range for four records. The main menu stays in place." };
+                Array.Copy(st.AreaStart > 0 ? AreaTag : ExtraTag, 0, sys, F + st.CheckStart, ExtraTag.Length);
+                if (st.AreaStart > 0) PutW(sys, F + st.AreaStart + AreaTag.Length, st.AreaEnd);
+                PutW(sys, F + st.RangeEntry, st.FreeStart);
+                PutW(sys, F + st.RangeEntry + 2, st.FreeStart);
+                return new List<string> { string.Format("Enabled an extra setup range for {0} records at F000:{1:X4}. The main menu stays in place.", st.ExtraRecords, st.FreeStart) };
             }
             int size = st.RangeEnd - st.RangeStart;
             int to = st.FreeStart, delta = to - st.RangeStart;
@@ -1664,6 +1721,60 @@ namespace NF2BiosTool.Core
             return refs;
         }
 
+        /// <summary>
+        /// Setup looks the texts of a range up in _EN_CODE.BIN only when "$ml$" stands in front of the range's own list. The unused
+        /// range has empty lists, on some boards without it: its records would show whatever F000 holds at their string numbers.
+        /// </summary>
+        private static void NameTexts(byte[] sys, byte[] ext, State st)
+        {
+            int slot = ext == null ? -1 : LiveValues.ListSlot(ext, st.RangeEntry - st.RangeTable, out _, out _);
+            int list = slot < 0 ? 0 : W(sys, F + slot);
+            byte[] mark = Encoding.ASCII.GetBytes("$ml$");
+            if (list > 4 && sys.Skip(F + list - 4).Take(4).SequenceEqual(mark)) return;
+            if (list > 4 && W(sys, F + slot + 2) == list + 2 && !IsZero(sys, F + list - 4, F + list) && IsZero(sys, F + list, F + list + 8))
+            {
+                // code right in front of the lists: they move up to make room for the mark
+                list += 4;
+                PutW(sys, F + slot, list);
+                PutW(sys, F + slot + 2, list + 2);
+            }
+            if (list <= 4 || W(sys, F + slot + 2) != list + 2 || !IsZero(sys, F + list - 4, F + list + 4))
+                throw new InvalidOperationException("The text list of the unused setup range could not be verified.");
+            mark.CopyTo(sys, F + list - 4);
+        }
+
+        /// <summary>
+        /// Whether code really refers to an address in an empty F000 area. CodeRefs looks at single bytes, and over a few hundred
+        /// addresses some match by chance: the end of a near call in front of another instruction, letters of a text, and tables of
+        /// awardext itself, which has data at the same offset in its own segment.
+        /// </summary>
+        private static bool AreaRefs(byte[] sys, byte[] ext, int offset, AwardSetup setup)
+        {
+            foreach (var d in new[] { sys, ext })
+                for (int i = 4; d != null && i + 2 < d.Length; i++)
+                {
+                    if (W(d, i) != offset) continue;
+                    byte op = d[i - 1];
+                    bool compare = d[i - 2] == 0x81 && (op == 0xFB || op == 0xFE || op == 0xFF);
+                    if (!compare && op != 0xBB && op != 0xBE && op != 0xBF && op != 0x68) continue;
+                    if (d == sys && setup.Ranges.Any(r => i - F >= r.Key - 4 && i - F < r.Value + 4)) continue;
+                    // call rel16 / mov si,text: the "opcode" is the high byte of the distance
+                    if (!compare && d[i - 3] == 0xE8 && (d[i] == 0xBE || d[i] == 0xBB || d[i] == 0xBF)) continue;
+                    if (InText(d, i)) continue;
+                    if (d == ext && offset + 16 <= d.Length && !IsZero(d, offset, offset + 16)) continue;
+                    return true;
+                }
+            return false;
+        }
+
+        private static bool InText(byte[] d, int at)
+        {
+            int a = at - 1, b = at;
+            while (a >= 0 && d[a] >= 0x20 && d[a] < 0x7F) a--;
+            while (b < d.Length && d[b] >= 0x20 && d[b] < 0x7F) b++;
+            return b - a > 10 && a >= 0 && b < d.Length && d[b] == 0;
+        }
+
         // Awardext display routine: push ds / push cs / pop ds / mov si,local
         // / call near service stub / pop ds. DS alone is insufficient evidence:
         // require the local data following RET and the Award service trampoline.
@@ -1689,6 +1800,8 @@ namespace NF2BiosTool.Core
         public static string CanRemove(byte[] sys, byte[] lang, byte[] ext, int offset)
         {
             var st = Detect(sys, lang);
+            if (st.Available.Contains(offset)) return "This is a free slot of the BIOS, already empty. A new setting on any page can use it.";
+            if (st.Candidates.Contains(offset)) return "This is a hidden empty line of the BIOS, not a setting. Make room can use it as a slot for a new setting.";
             if (st.Reused.ContainsKey(offset))
                 return CodeRefs(sys, ext, offset).Count == 0 && !ListItemPointers(sys).Any(p => W(sys, F + p) == offset)
                     ? null : "Firmware references this setting.";
@@ -1882,7 +1995,8 @@ namespace NF2BiosTool.Core
             if (end != st.RangeEnd)
             {
                 if (end > Math.Min(st.Limit, 0xFF00))
-                    throw new InvalidOperationException(string.Format("No room in F000 for {0} defaults records.", fields.Count));
+                    throw new InvalidOperationException(string.Format("The settings need {0} defaults records in F000 (one per two neighbouring CMOS bytes), but this BIOS has room for {1}. Use fewer settings.",
+                        fields.Count, Math.Max(0, (Math.Min(st.Limit, 0xFF00) - first) / RecordSize - 1)));
                 for (int i = F + st.RangeEnd; i < F + end; i++)
                     if (sys[i] != 0) throw new InvalidOperationException(string.Format("F000:{0:X4} is not empty.", i - F));
                 foreach (var slot in ListItemPointers(sys).Concat(LiveValues.OwnPointerSlots(sys)))

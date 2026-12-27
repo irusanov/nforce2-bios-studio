@@ -42,6 +42,10 @@ namespace NF2BiosTool
         /// <summary>The image has the relocated range (room for new records).</summary>
         public Func<bool> HasRoom { get; set; }
         public Func<bool> SlotsOnly { get; set; }
+        /// <summary>Slots only, and Make room can still add a record range.</summary>
+        public Func<bool> CanAddRange { get; set; }
+        /// <summary>Records of the BIOS's blank lines that new settings can take over (null = none).</summary>
+        public Func<ICollection<int>> FreeSlots { get; set; }
         /// <summary>The page can take settings and sets (custom pages, and stock pages but the main menu once room is made).</summary>
         public Func<int, bool> CanHoldSettings { get; set; }
         public Func<int, bool> AddSetting { get; set; }
@@ -266,6 +270,7 @@ namespace NF2BiosTool
             var keep = Selected().Select(r => r.Offset).ToList();
             try { model = actions.Load != null ? actions.Load() : null; }
             catch (Exception) { model = null; }
+            freeSlots = actions.FreeSlots?.Invoke();
             model?.UpdateLinks();
             writes = null;
             bootSteps = null;
@@ -466,6 +471,8 @@ namespace NF2BiosTool
             return false;
         }
 
+        private ICollection<int> freeSlots;
+
         private SetupEditorRow Row(ScreenItem i)
         {
             if (InExtension) return ExtensionRow(i);
@@ -474,7 +481,7 @@ namespace NF2BiosTool
             if (i.NameIsCode && r.Label.Trim().Length == 0) r.Label = "(field drawn by code)";
             if (i.Extension != null) r.Type = "Extension, " + Lines(i) + (i.ExtensionTabbed ? " tabs" : " items");
             else if (i.OpensPage) r.Type = "[Press Enter], page " + i.Target;
-            else if (i.IsEntry) r.Type = string.IsNullOrWhiteSpace(i.Name) ? "Empty line" : (i.Flags & 4) != 0 ? SetupItemTable.LabelLine : "Action";
+            else if (i.IsEntry) r.Type = string.IsNullOrWhiteSpace(i.Name) ? (freeSlots != null && freeSlots.Contains(i.Offset) ? "Free slot" : "Empty line") : (i.Flags & 4) != 0 ? SetupItemTable.LabelLine : "Action";
             else if (i.Options.Count > 0) r.Type = SetupItemTable.List(i.Options.Count);
             else r.Type = SetupItemTable.Number(i.Number(i.Min), i.Number(i.Max), i.HexInput);
             bool real = !i.IsEntry && UpperCmos.IsReal(i.CmosIndex), showOnly = !i.IsEntry && (i.Flags & 4) != 0;
@@ -724,7 +731,7 @@ namespace NF2BiosTool
         private void ShowMany(List<SetupEditorRow> sel)
         {
             panel.Children.Add(new TextBlock { Text = sel.Count + " items selected", FontSize = 15, FontWeight = FontWeights.SemiBold });
-            panel.Children.Add(Text(string.Join(", ", sel.Take(8).Select(r => r.Label.Trim())) + (sel.Count > 8 ? ", ..." : ""), "Hint"));
+            panel.Children.Add(Text(string.Join(", ", sel.Take(8).Select(r => r.Label.Trim().Length > 0 ? r.Label.Trim() : "(empty " + r.First + ")")) + (sel.Count > 8 ? ", ..." : ""), "Hint"));
             panel.Children.Add(Caption("Change them all"));
             var wrap = new WrapPanel();
             foreach (var a in ManyActions(sel.Select(r => r.Offset).ToList())) wrap.Children.Add(Btn(a.Item1, a.Item2, false));
@@ -1017,6 +1024,7 @@ namespace NF2BiosTool
             bool custom = customPages.Contains(p);
             bool room = actions.HasRoom != null && actions.HasRoom();
             bool slotsOnly = actions.SlotsOnly?.Invoke() == true;
+            bool canAddRange = actions.CanAddRange?.Invoke() == true;
             bool holds = actions.CanHoldSettings != null && actions.CanHoldSettings(p);
             Action<string, bool, Func<bool>> add = (name, ok, f) => { if (ok) list.Add(Tuple.Create(name, (Func<bool>)(() => Run(f)))); };
             add("Add setting...", holds && actions.AddSetting != null, () => actions.AddSetting(p));
@@ -1034,7 +1042,7 @@ namespace NF2BiosTool
             add("Current values...", !slotsOnly && holds && actions.CurrentValues != null, () => actions.CurrentValues(p));
             add("Export page's settings as set...", holds && actions.ExportPage != null, () => actions.ExportPage(p));
             add(model.Tabs.Any(t => t.Page == p) ? "Remove setup tab..." : "Remove page...", custom && actions.RemovePage != null, () => actions.RemovePage(p));
-            add("Make room for new items...", !room && !slotsOnly && actions.MakeRoom != null, () => actions.MakeRoom());
+            add("Make room for new items...", !room && (!slotsOnly || canAddRange) && actions.MakeRoom != null, () => actions.MakeRoom());
             if (actions.OpenScreen != null && p != 0) list.Add(Tuple.Create("Show in setup screen", (Func<bool>)(() => { actions.OpenScreen(p, -1); return true; })));
             return list;
         }
@@ -1065,7 +1073,8 @@ namespace NF2BiosTool
             }
             if (model.Items.Any(i => i.Extension != null)) return;
             if (actions.SlotsOnly?.Invoke() == true)
-                toolbar.Children.Add(ToolbarNote(Text("Hidden slots can hold settings on existing pages only.", "Hint")));
+                toolbar.Children.Add(ToolbarNote(Text("Hidden slots can hold settings on existing pages only." +
+                    (actions.CanAddRange?.Invoke() == true ? " Make room (Page menu) adds more records." : ""), "Hint")));
             else if (actions.HasRoom != null && !actions.HasRoom())
                 toolbar.Children.Add(ToolbarNote(Text("Make room first (Page menu or BIOS patches tab) to add settings, label lines and pages.", "Hint")));
         }

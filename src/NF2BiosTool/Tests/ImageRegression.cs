@@ -163,6 +163,17 @@ static class ImageRegression
             foreach (string file in args.Skip(2)) { Console.WriteLine(file); TestSplash(File.ReadAllBytes(file), args[1], false); }
             return;
         }
+        if (args[0] == "epox")       // epox, Library/BPL, then EPoX 8RDA+/8RDA3+ images: the extra setup range in an empty F000 area
+        {
+            AwardBios.TableRomTemplate = File.ReadAllBytes(Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
+            foreach (string file in args.Skip(2)) { Console.WriteLine(file); TestExtraArea(File.ReadAllBytes(file), Path.Combine(args[1], "..", "Tweaks")); }
+            return;
+        }
+        if (args[0] == "bpl")        // bpl, Library/BPL, then Award images: BPLs converted to another F000 address
+        {
+            TestBplAddresses(args[1], args.Skip(2).ToArray());
+            return;
+        }
         TestExtensionSetActions();
         TestCodec();
         byte[] compact = { 0x8C, 0xC8, 0x8E, 0xD0, 0x73, 0x0F, 0xB3, 1, 0xBC, 0x9A, 5,
@@ -194,6 +205,7 @@ static class ImageRegression
         Check(a.ChecksumOffset == Global && a.Modules.Count == 10 && a.RomsipOffset == 0xAD25 &&
             b[0x33A94] == 0x90 && a.Build(null).SequenceEqual(b), "NF7D_27 baseline");
         TestUndoneEdit(b);
+        TestLeftoverTail(b);
         a.SystemModule.MarkModified();
         Check(a.Build(null).SequenceEqual(b), "forced rewrite");
 
@@ -1184,6 +1196,176 @@ static class ImageRegression
             (original==null || original.GetData().SequenceEqual(image.IsaModules[0].GetData())),"Targeted ISA replacement preserves first ROM");
     }
 
+    /// <summary>The end of an earlier, longer last module behind the chain doesn't limit module space; other data does.</summary>
+    static void TestLeftoverTail(byte[] stock)
+    {
+        var clean = AwardBios.Load(stock);
+        int end = clean.ModuleAreaEnd;
+        var image = (byte[])stock.Clone();
+        Buffer.BlockCopy(image, end - 3, image, end + 8, 3);
+        SetPair(image, Global);
+        var left = AwardBios.Load(image);
+        Check(left.FreeSpace == clean.FreeSpace && left.Notes.Any(w => w.StartsWith("3 leftover bytes")) &&
+            left.Build(null).SequenceEqual(image), "Leftover module bytes keep the module space and an unchanged image");
+        left.SystemModule.MarkModified();
+        Check(AwardBios.Load(left.Build(null)).FreeSpace == clean.FreeSpace, "Leftover module bytes after a rewrite");
+        image[end + 9] ^= 0x55;
+        SetPair(image, Global);
+        Check(AwardBios.Load(image).FreeSpace < clean.FreeSpace, "Other data behind the modules still limits the space");
+    }
+
+    static string ScreenText(AwardSetupScreen screen)
+    {
+        var d = screen.Draw();
+        return string.Join("\n", Enumerable.Range(0, 25).Select(r => string.Concat(Enumerable.Range(0, 80).Select(c => d.Ch[r, c]))));
+    }
+
+    /// <summary>
+    /// EPoX 8RDA+/8RDA3+: the main menu range fits nowhere, an unused range descriptor points to records in an empty F000 area.
+    /// Every record and slot gets a setting; the image is rebuilt and the board's own Setup must show the labels.
+    /// </summary>
+    static void TestExtraArea(byte[] stock, string sets)
+    {
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            var image = AwardBios.Load(stock);
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            var em = image.Modules.Single(m => m.TypeId == 0x407F);
+            byte[] sys = image.SystemModule.GetData(), lang = lm.GetData(), ext = em.GetData(), old = image.SystemModule.GetData();
+            LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            var st = TweaksMenu.Detect(sys, lang);
+            var main = st;
+            Check(st.Unsupported == null && st.CanAddRange && st.ExtraRecords >= 3, "Extra range offered for " + st.ExtraRecords + " records");
+            var slots = TweaksMenu.ReusableSlots(sys, lang, ext);
+            Check(slots.Count == 5 && slots.All(s => TweaksMenu.CanRemove(sys, lang, ext, s) != null), "Hidden blank lines are not removable settings");
+
+            // images saved by versions that only enabled the slots get the range later
+            byte[] only = (byte[])old.Clone(), onlyLang = (byte[])lang.Clone();
+            TweaksMenu.EnableBlankSlots(sys, ref lang, ext);
+            onlyLang = (byte[])lang.Clone();
+            var late = TweaksMenu.Detect(only, onlyLang);
+            Check(late.BlanksOnly && late.CanAddRange && late.FreeSettings == 5, "Slots without the range");
+            TweaksMenu.Relocate(only, em.GetData());
+            Check(only.SequenceEqual(sys), "Range added after the slots");
+
+            st = TweaksMenu.Detect(sys, lang);
+            int count = st.FreeSettings;
+            Check(st.Relocated && !st.BlanksOnly && count == st.FreeRecords + 5, "Room for " + count + " settings");
+            Check(old.Skip(0x10000 + main.RangeStart).Take(main.RangeEnd - main.RangeStart).Where((x, i) => slots.All(s => main.RangeStart + i < s || main.RangeStart + i >= s + 25))
+                .SequenceEqual(sys.Skip(0x10000 + main.RangeStart).Take(main.RangeEnd - main.RangeStart).Where((x, i) => slots.All(s => main.RangeStart + i < s || main.RangeStart + i >= s + 25))), "Main menu stays in place");
+            int page = AwardSetup.Parse(sys, lang).Items.First(i => (i.Name ?? "").Contains("CPU Interface") || (i.Name ?? "").Contains("System BIOS Cacheable")).Page;
+            TweaksMenu.SelectedPage = page;
+            for (int k = 0; k < count; k++)
+            {
+                var def = ExampleSetting(1 << (k % 8));
+                def.Name = "Area test " + (char)('A' + k);
+                def.CmosIndex = 0x68 + k / 8;
+                def.Row = 40 + k;
+                TweaksMenu.WriteItem(sys, ref lang, -1, def, ext: ext);
+            }
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image.ReplaceModule(em, ext, null);
+            image = AwardBios.Load(image.Build(null));
+            sys = image.SystemModule.GetData();
+            lang = image.Modules.Single(m => m.TypeId == 0x4029).GetData();
+            st = TweaksMenu.Detect(sys, lang);
+            Check(st.FreeSettings == 0 && AwardSetup.Parse(sys, lang).Items.Count(i => (i.Name ?? "").StartsWith("Area test")) == count, "Settings after a rebuild");
+            var screen = AwardSetupScreen.Load(image);
+            var seen = new HashSet<char>();
+            string title = (AwardSetup.Parse(sys, lang).Items.First(i => i.SubPage == page && i.Page != page && !string.IsNullOrWhiteSpace(i.Name)).Name ?? "").Trim();
+            var lines = ScreenText(screen).Split('\n').ToList();
+            int row = lines.FindIndex(x => x.Contains(title));
+            Check(row >= 0, "Main menu entry " + title);
+            screen.Select(row, lines[row].IndexOf(title));
+            screen.Press(AwardSetupScreen.KeyEnter);
+            for (int k = 0; k < 60; k++)
+            {
+                string text = ScreenText(screen);
+                for (int at = text.IndexOf("Area test "); at >= 0; at = text.IndexOf("Area test ", at + 1)) seen.Add(text[at + 10]);
+                screen.Press(0x5000);
+            }
+            Check(seen.Count == count && screen.Error == null, "The board's own Setup shows all " + count + " labels: " + string.Concat(seen.OrderBy(x => x)));
+        }
+
+        var set = TweakSet.FromXml(File.ReadAllText(Path.Combine(sets, "nForce2 memory tweaks.nf2tweaks")));
+        var built = AwardBios.Load(ExtensionLab.Validate(stock, set, 4, AwardBios.TableRomTemplate, 0).Image);
+        var now = TweaksMenu.Detect(built.SystemModule.GetData(), built.Modules.Single(m => m.TypeId == 0x4029).GetData());
+        Check(now.ExtensionOffset >= 0, "Setup extension with " + set.Settings.Count + " settings");
+
+        var bank = AwardBios.Load(stock);
+        var bankSys = bank.SystemModule.GetData();
+        var used = AwardSetup.Parse(bankSys, bank.Modules.Single(m => m.TypeId == 0x4029).GetData()).Items.Where(i => i.CmosIndex >= 0x80).Select(i => (int)i.CmosIndex).ToList();
+        if (!UpperCmos.Detect(bankSys, used).Supported) { Console.WriteLine("Skipped upper CMOS: " + UpperCmos.Detect(bankSys, used).Reason); return; }
+        UpperCmos.Apply(bankSys, used);
+        var info = UpperCmos.Detect(bankSys, used);
+        Check(info.AllocationFirst == 0x96 && info.Check + 1 < 0xC2 && info.CodeUse < 0, "Upper CMOS leaves the MAC address and the BIOS's flags alone");
+        var removed = (byte[])bankSys.Clone();
+        UpperCmos.Remove(removed);
+        Check(removed.SequenceEqual(bank.SystemModule.GetData()), "Upper CMOS can be taken out again");
+        bank.ReplaceModule(bank.SystemModule, bankSys, null);
+        TestUpperSave(AwardBios.Load(bank.Build(null)), info);
+        Check(ExtensionLab.Validate(bank.Build(null), set, 4, AwardBios.TableRomTemplate, 0).Image != null, "Setup extension with upper CMOS");
+    }
+
+    /// <summary>A setting in the upper bank, changed and saved in the board's own Setup, is still there at the next start.</summary>
+    static void TestUpperSave(AwardBios image, UpperCmos.Info bank)
+    {
+        var current = UpperCmos.Current;
+        UpperCmos.Current = bank;
+        try { using (new TweaksMenu.PageSelectionEdit())
+        {
+            var lm = image.Modules.Single(m => m.TypeId == 0x4029);
+            byte[] sys = image.SystemModule.GetData(), lang = lm.GetData(), ext = image.Modules.Single(m => m.TypeId == 0x407F).GetData();
+            LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            TweaksMenu.Relocate(sys, ext);
+            var entry = AwardSetup.Parse(sys, lang).Items.First(i => (i.Name ?? "").Contains("Integrated Peripherals"));
+            TweaksMenu.SelectedPage = entry.SubPage;
+            var def = ExampleSetting(3);
+            def.Name = "Upper test";
+            def.CmosIndex = bank.AllocationFirst;
+            def.Row = 0;
+            def.Options.Clear();
+            def.Options.AddRange(new[] { "Alpha", "Beta" });
+            TweaksMenu.WriteItem(sys, ref lang, -1, def, ext: ext);
+            image.ReplaceModule(image.SystemModule, sys, null);
+            image.ReplaceModule(lm, lang, null);
+            image = AwardBios.Load(image.Build(null));
+
+            var screen = AwardSetupScreen.Load(image);
+            Func<string, bool> find = t =>
+            {
+                for (int k = 0; k < 40; k++, screen.Press(AwardSetupScreen.KeyDown))
+                {
+                    var lines = ScreenText(screen).Split('\n');
+                    int r = Array.FindIndex(lines, x => x.Contains(t));
+                    if (r < 0) continue;
+                    screen.Select(r, lines[r].IndexOf(t));
+                    return true;
+                }
+                return false;
+            };
+            Func<string> value = () => ScreenText(screen).Split('\n').First(x => x.Contains("Upper test"));
+            Check(find("Integrated Peripherals"), "Page for the upper setting");
+            screen.Press(AwardSetupScreen.KeyEnter);
+            Check(find("Upper test") && value().Contains("Alpha"), "Upper setting in the board's own Setup");
+            screen.Press(0x4E2B);
+            Check(value().Contains("Beta"), "Upper setting changes");
+            screen.Press(0x011B);
+            screen.Press(0x4400);
+            screen.Press(0x1579);
+            screen.Press(AwardSetupScreen.KeyEnter);
+            var saved = screen.SavedChanges.ToDictionary(c => c.Item1, c => c.Item3);
+            Check(screen.Ended && screen.Error == null && saved.ContainsKey(bank.AllocationFirst) && (saved[bank.AllocationFirst] & 3) == 1 && saved.ContainsKey(bank.Check + 1),
+                "Setup saves the upper setting and its checksum");
+            screen.Start();
+            find("Integrated Peripherals");
+            screen.Press(AwardSetupScreen.KeyEnter);
+            Check(find("Upper test") && value().Contains("Beta"), "The upper setting is still there at the next start");
+        } }
+        finally { UpperCmos.Current = current; }
+    }
+
     static void TestBlankSlots(byte[] stock, int expected)
     {
         using (new TweaksMenu.PageSelectionEdit())
@@ -1300,7 +1482,13 @@ static class ImageRegression
             Check(full && after.Unsupported == null && after.FreeRecords == 0 && after.Page == page &&
                 AwardSetup.Parse(sys, lang).Items.Count(i => after.IsSetting(i)) == 4,
                 board + " submenu and four settings survive reopening");
+            // the extra range's texts are looked up in _EN_CODE.BIN only behind a "$ml$" mark; its two list pointers may move past it
+            int list = LiveValues.ListSlot(ext, st.RangeEntry - st.RangeTable, out _, out _) + 0x10000;
+            int texts = 0x10000 + BitConverter.ToUInt16(sys, list);
+            Check(Encoding.ASCII.GetString(sys, texts - 4, 4) == "$ml$" && BitConverter.ToUInt16(sys, list + 2) == texts - 0x10000 + 2 &&
+                original.Skip(texts - 4).Take(8).All(x => x == 0), board + " extra range has its own marked text list");
             Check(Enumerable.Range(0, sys.Length).All(i => sys[i] == original[i] ||
+                (i >= list && i < list + 4) || (i >= texts - 4 && i < texts) ||
                 (i >= 0x10000 + st.RangeEntry && i < 0x10004 + st.RangeEntry) ||
                 (i >= 0x1DF82 && i < 0x1DFFF)), board + " preserves hidden records, routing data and Phoenix header");
         }
@@ -1377,7 +1565,9 @@ static class ImageRegression
             var st = TweaksMenu.Detect(sys, lang);
             Check(st.ExtraRange && !st.Relocated && st.Unsupported == null, "MSI B72 offers extra range");
             sys[0x10000 + st.FreeStart] = 1;
-            Check(TweaksMenu.Detect(sys, lang).Unsupported != null, "MSI B72 protects occupied setup space");
+            var other = TweaksMenu.Detect(sys, lang);
+            Check(other.Unsupported != null || other.CheckStart > st.FreeStart || other.CheckEnd <= st.FreeStart, "MSI B72 protects occupied setup space");
+            if (other.Unsupported == null) Console.WriteLine("  other empty area: F000:" + other.CheckStart.ToString("X4") + ", " + other.ExtraRecords + " records");
             sys[0x10000 + st.FreeStart] = 0;
             TweaksMenu.Relocate(sys, ext);
             Check(TweaksMenu.Detect(sys, lang).FreeRecords == 4, "MSI B72 four extra records");
@@ -1422,6 +1612,68 @@ static class ImageRegression
                 output[image.ModuleAreaEnd + 15] == 0 && image.ModuleAreaLimit == image.DecompBlockStart,
                 "MSI B72 submenu and three settings survive repacking with stock menu intact");
         }
+    }
+
+    // Two official images with the same build at different addresses must turn into each other byte for byte.
+    static void TestBplAddresses(string folder, string[] files)
+    {
+        var images = files.Select(f => AwardBios.Load(File.ReadAllBytes(f))).ToArray();
+        var bpls = images.Select(a => a.GetBpl()).ToArray();
+        int pairs = 0;
+        for (int i = 0; i < images.Length; i++)
+        {
+            string from = Path.GetFileName(files[i]), reason;
+            Console.WriteLine("{0}: {1} at F000:{2:X4}", from, images[i].BplVersion, images[i].BplLinkBase);
+            for (int j = 0; j < images.Length; j++)
+            {
+                if (images[i].BplLinkBase < 0 || images[j].BplLinkBase < 0 || images[i].BplLinkBase == images[j].BplLinkBase) continue;
+                var moved = BplRelocate.Convert(bpls[i], images[j].BplLinkBase, out reason);
+                Check(moved != null, from + " converts to " + images[j].BplLinkBase.ToString("X4") + " " + reason);
+                Check(BplRelocate.Convert(moved, images[i].BplLinkBase, out reason).SequenceEqual(bpls[i]), from + " converts back");
+                Check(CommandRateHook.SetsTwoT(moved, 0, moved.Length) == CommandRateHook.SetsTwoT(bpls[i], 0, bpls[i].Length), from + " keeps its command rate");
+
+                // the same build: equal but for the 57-83 address words
+                int n = Math.Min(Bpl.CodeLength(bpls[i]), Bpl.CodeLength(bpls[j]));
+                int differ = Enumerable.Range(0, n).Count(k => bpls[i][k] != bpls[j][k]);
+                if (images[i].BplVersion != images[j].BplVersion || Bpl.CodeLength(bpls[i]) != Bpl.CodeLength(bpls[j]) || differ > 200) continue;
+                int wrong = Enumerable.Range(0, n).Count(k => moved[k] != bpls[j][k]);
+                Console.WriteLine("  {0} -> {1}: {2} bytes differ before, {3} after", from, Path.GetFileName(files[j]), differ, wrong);
+                if (wrong == 0) pairs++;
+            }
+
+            if (images[i].BplLinkBase <= 0) continue;
+            foreach (var path in Directory.GetFiles(folder, "*.bpl"))
+            {
+                var data = File.ReadAllBytes(path);
+                var a = AwardBios.Load(File.ReadAllBytes(files[i]));
+                string name = from + " " + Path.GetFileName(path);
+                if (Bpl.LinkBase(data, 0, data.Length) < 0)
+                {
+                    bool refused = false;
+                    Check(!a.CanSelectBpl(data, out reason) && reason.Contains("converted"), name + " refused");
+                    try { a.ReplaceBpl(data, true); } catch (InvalidOperationException) { refused = true; }
+                    Check(refused && !a.IsModified, name + " refused, image unchanged");
+                    continue;
+                }
+                bool convert = a.NeedsBplConversion(data);
+                if (!a.CanSelectBpl(data, out reason)) { Check(reason.StartsWith("Too large"), name + " " + reason); continue; }
+                Check(reason.StartsWith("Built for") == convert, name + " message");
+                var notes = a.ReplaceBpl(data, true);
+                Check(notes.Any(x => x.StartsWith("Converted")) == convert, name + " log");
+                var saved = AwardBios.Load(a.Build(null));
+                Check(saved.CanSave && saved.BplLinkBase == a.BplLinkBase && !saved.NeedsBplConversion(saved.GetBpl()) &&
+                    saved.BplVersion == Bpl.FindVersion(data), name + " saved and reopened");
+                Check(!convert || BplRelocate.Convert(saved.GetBpl(), Bpl.LinkBase(data, 0, data.Length), out reason).Take(Bpl.CodeLength(data)).SequenceEqual(data.Take(Bpl.CodeLength(data))),
+                    name + " code is the file's");
+            }
+        }
+        Check(pairs > 0, "at least one official pair converts byte for byte");
+
+        string text;
+        var unknown = (byte[])bpls[0].Clone();
+        unknown[9] ^= 1;
+        Check(BplRelocate.Convert(unknown, 0x1000, out text) == null && text != null, "unknown build refused");
+        Console.WriteLine("{0} official pairs byte for byte", pairs);
     }
 
     static byte[] WithCpcOff(byte[] stock)

@@ -54,7 +54,8 @@ namespace NF2BiosTool.Core
         {
             if (AwardSetup.An7SelectorConflict(bios.SystemModule.GetData(), index, mask))
                 throw new InvalidOperationException("AN7 CMOS 47h/80h is reserved. Choose another selector bit.");
-            if (AwardSetup.ReservedIndex(index) || (index >= 0x80 && index < UpperCmos.NativeFirst && UpperCmos.Detect(bios.SystemModule.GetData()).Native))
+            var upper = index >= 0x80 ? UpperCmos.Detect(bios.SystemModule.GetData()) : null;
+            if (AwardSetup.ReservedIndex(index) || (upper != null && upper.Native && index < upper.NativeFloor))
                 throw new InvalidOperationException("This CMOS byte is reserved by the RTC or BIOS.");
             if (RomsipProfiles.MaskCapacity(mask) == 0)
                 throw new InvalidOperationException("Pick consecutive bits in one CMOS byte.");

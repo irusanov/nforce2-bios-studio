@@ -91,6 +91,9 @@ namespace NF2BiosTool.Core
         public byte[] OriginalImage { get; protected set; }
         public List<string> Warnings { get; } = new List<string>();
 
+        /// <summary>Facts about this image's layout that need no attention.</summary>
+        public List<string> Notes { get; } = new List<string>();
+
         /// <summary>Why saving is disabled, or null.</summary>
         public string LayoutError { get; protected set; }
 

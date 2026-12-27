@@ -20,6 +20,10 @@ With an AMIBIOS 8 image as the only argument it runs the setup program of that i
 `RomsipAmi.asm` (assembled by `GenerateRomsipAmi.py`) is that code.
 It also shows current values on a page, with made-up registers and the ROMSIP tables of the image, and compares them with the drawn screen. `AmiCurrentValues.asm` (assembled by `GenerateAmiCurrentValues.py`) is the code for them.
 
+`ImageRegression.exe epox "..\..\Library\BPL" <images>` checks EPoX 8RDA+/8RDA3+ images only: it adds the extra setup range in the empty F000 area, fills every record and free slot, rebuilds, looks for all labels in the board's own Setup, and builds a Setup extension, where possible also with upper CMOS. It also checks that the upper CMOS range leaves the bytes alone that these BIOSes use themselves.
+
+`ImageRegression.exe bpl "..\..\Library\BPL" <images>` checks the BPL address conversion only. Pass at least two images with the same BPL build at different addresses, such as 8RD33A17.BIN and 8rda4729.bin (3.09 at F000:0000 and F000:3000): they must convert into each other byte for byte. It also puts every BPL of the folder into each 256 KB image and reopens it.
+
 The first suite creates synthetic Award images. The second checks LH5 decoding, module export names and a synthetic AMI chain before testing the supplied NF7 image, including POST text and BIOS ID round trips. Pass the bundled Library\BPL folder as the second argument to also test the CPC files and the setup editing workflow. Those checks use the adjacent ROM and Tweaks folders to prepare a copy of the stock image and test hook ownership, partial merges, defaults and visibility after rebuilding. Run ImageRegression.exe without arguments to run only its synthetic checks. Neither suite flashes firmware.
 
 For a Windows UI check, open NF7D_27.BIN, edit a ROMSIP byte without applying it, then open a second copy with identical tables. Cancel the discard prompt and check that the edit remains. Open the copy again and accept the prompt. The pending edit should be gone. Repeat with the ROMSIP tab hidden.

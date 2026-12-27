@@ -197,11 +197,32 @@ The list shows the files in `Library\BPL` with their version and size. *Current*
 image and the picked one, and whether it fits.
 
 - **Apply selected BPL** puts it into the image. The icons next to it browse for a file elsewhere and rescan the folder.
+  A BPL built for another address is converted to the one this image uses, see
+  [BPL address](#bpl-address-experimental).
 - **Convert current BPL to CPC off...** changes a recognized CPC-on (1T) Award BPL in place, so memory starts at 2T. The Command
   Rate hook needs this.
 - **Export current BPL...** saves the BPL in the image as a file.
 
 If the Command Rate hook is installed, a BPL change asks whether to upgrade or disconnect it.
+
+#### BPL address (experimental)
+
+BPL code only runs at the address it was built for, and that depends on the board:
+
+| BPL runs at | Images |
+|---|---|
+| F000:0000 | 512 KB images |
+| F000:2000 | 256 KB ASUS A7N8X |
+| F000:3000 | 256 KB EPoX 8RDA+, BIOS 3305 and newer |
+| F000:4000 | older 256 KB EPoX 8RDA+, ECS N2U400-A, 256 KB MSI and Gigabyte |
+
+When the picked BPL is built for another address, *Selected* says so, and **Apply selected BPL** asks first and then changes
+the addresses in the code. So the 512 KB files in `Library\BPL` also work as a source for 256 KB images. To get the converted
+BPL as a file, apply it and use **Export current BPL...**.
+
+- **No converted BPL has been started on a board yet.** Have a way to recover the flash chip.
+- NVMM 4.xx BPLs can't be converted, nor can builds the tool doesn't know (NVDAMC 2.74 to 2.83). They are refused.
+- The size limit stays: 3.09 and newer files may be too large for a F000:4000 image.
 
 ### Option ROMs
 
@@ -262,12 +283,16 @@ Some 256 KB images use another layout, e.g. 8RDA4729 (detected the same way):
 | 3E000-3FFFF | boot block |
 
 - **BPL link address:** BPL code has absolute F000 addresses. The tool reads the address a BPL is built for (from its
-  first stackless call) and refuses a BPL built for another one: a 512 KB board's BPL (F000:0000) can't go into an image
-  whose BPL runs at F000:3000, and the reverse. Use a BPL from a BIOS with the same layout.
+  first stackless call) and converts a BPL built for another one: near addresses (return addresses, jump tables, `cs:`
+  operands, table pointers; 52 to 78 of them) and five copies of the data segment. Nothing outside the BPL is used. BIOSes that carry
+  the same build at two addresses (EPoX and ASUS 3.09, ASUS 3.04, Gigabyte 3.02) convert into each other byte for byte.
+  The number of addresses must be that of a known build, otherwise the file is refused.
 - **ROMSIP:** the set the BIOS uses is inside the decompressed system BIOS module. The tool decompresses
   it, swaps the tables, recompresses it and rebuilds the module chain.
 - **Modules:** modules before the first changed one are kept byte for byte; the rest are written back to
   back like cbrom does.
+- **Notes and warnings** (*Overview*): a gray note states a fact about the image that needs no attention, such as the BPL
+  right after the module space on 256 KB EPoX images. An orange warning is something to look at.
 - **Module type ids:** 5000h system BIOS, 40A4h ISA ROM, 4086h+ PCI ROMs, 4080h VGA, 407Fh XGROUP,
   400Eh YGROUP, 4029h GROUP0, 4003h ACPI, 4002h EPA, 4000h logo, 4012h OEM0.
 
@@ -276,14 +301,25 @@ Fitting in the image does not guarantee POST or correct memory initialization.
 
 On images with exactly 15 FF bytes followed by a single zero and otherwise erased space before
 the decompression block, the tool treats these 16 bytes as a suffix and moves them with the
-module chain. Other non-empty gap data still limits available space.
+module chain. A few leftover bytes of an earlier, longer last module (they repeat its last bytes, with
+only erased space after them) don't limit it either. Repacking clears them. Other non-empty gap data
+still limits available space.
 
-When normal relocation cannot fit, **Make room...** (*BIOS patches* page) can offer an experimental four-record range
-on layouts with an empty range descriptor and blank space immediately before the Phoenix header.
-This keeps the stock records in place. Add up to four settings on existing pages, or one
-submenu and three settings. The first setting replaces the temporary DUMMY line.
-The tool checks the image layout, but runtime use of that space and firmware handling of
-the extra range have not been verified on hardware.
+When normal relocation cannot fit, **Make room...** (*BIOS patches* page) can offer an experimental extra range
+on layouts with an empty range descriptor and blank space for at least three records:
+
+- immediately before the Phoenix header: four records;
+- in the largest empty area of the F000 segment, as on the EPoX 8RDA+/8RDA3+ boards: 9 records on the
+  8RDA3+ TaiPan BIOS, 5 to 8 on the official ones. The area starts with a small tag ("NFT5").
+
+This keeps the stock records in place. The records hold settings on existing pages, label lines, a submenu
+(one record) or the entry of a Setup extension. The first setting replaces the temporary DUMMY line.
+The hidden blank lines some BIOSes have can be used as well: the editor lists them as *Free slot*.
+They are already empty, so there is nothing to remove, and new settings use them first.
+A Setup extension gives the most settings: its items are kept in a module of their own. In F000 it needs
+its entry, its code and one record per two neighbouring CMOS bytes that have defaults.
+The tool checks the image layout and code that points into the area. On the EPoX images an emulated startup
+left the area alone. Runtime use of the space has not been verified on hardware.
 
 ## AMIBIOS 8
 
@@ -1042,6 +1078,13 @@ free bits of 40h-79h run out. New settings, sets and clash moves then also use *
   90h-93h after observed conflicts. Older patches keep their checksum span on reload. New patches also stop
   before recognized direct system BIOS accesses to ports 72h/73h. Indirect accesses and other modules may
   still use apparently free bytes. Treat these as candidates until tested on the board.
+- EPoX 8RDA+/8RDA3+ boards also load and save the bank themselves. The BIOS keeps the network MAC address at 90h-95h and
+  changes flags at C2h-C8h while it starts, so the range is **96h-BFh** (checksum C0h/C1h). Versions of the tool before
+  this rule used 94h-EDh there, where the BIOS's own changes can cause a CMOS checksum error; the card then asks you to
+  disable the bank and enable it again.
+  8RDA4729 and 8RDA3402 have only 64 and 80 free bytes at the end of the E000 half. The checksum code (44 bytes) goes there and
+  the tool's own data to E000:7FE0. The large empty area below E000:8000 can't hold code: the BIOS overwrites it while
+  it starts. 8RDA3609 has no room for the code.
 - Code and data ("$NFC") go into the FFh padding at the end of the E000 half of the system BIOS; *Disable upper CMOS...* puts every
   patched byte back. NF7 d20 has no such padding (not available). Emulated (load, save, checksum, F5, the ROM's and the
   hook's checksum check) on NF7 v27, X1 and AN7 19; not tested on a board.
@@ -1082,6 +1125,9 @@ Checked by simulation on images from the BIOS archive (make room, add a page wit
   6A61BD4E. *Make room...* is not available there.
 - **Abit AN7 (uGuru):** official 12, 16, 19 and the AN7 X1 mod work (host *SoftMenu Setup*, room for 62-79). Its setup
   engine uses a different layout word (6 page bits, 4 sort-key bits, 6 target bits), read from `awardext.rom`.
+- **EPoX 8RDA+/8RDA3+** (official 8RDA3402, 3609, 3827, 8RDA4729, and the 8RD33A17 and TaiPan mods): the main menu
+  items don't fit anywhere else, but an extra range of 5 to 9 records does (see *Make room...* above), and a Setup
+  extension builds, also on the 256 KB images. 8RDA3117 has normal room.
 - **No room** also: NF7-S2G 15 and MSI K7N2 (W6570) beta 72 (their tables are recognised).
 
 ### Row order
