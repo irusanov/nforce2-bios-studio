@@ -122,6 +122,15 @@ namespace NF2BiosTool.Core
 
         /// <summary>Offset of the first table: in the decompressed system BIOS (Award) or in the image (AMI).</summary>
         public abstract int RomsipTablesOffset { get; }
+
+        /// <summary>
+        /// First byte the image stores per ROMSIP table: 0, or 80h on the oldest boards. Those keep only the FID entries (80h-FFh); their
+        /// GetRomsipTables shows the shared bytes of the raw table in flash in front, and ReplaceRomsip leaves those alone.
+        /// </summary>
+        public virtual int RomsipFirstByte { get { return 0; } }
+
+        /// <summary>Bytes from one stored ROMSIP table to the next.</summary>
+        public int RomsipStride { get { return Romsip.TableSize - RomsipFirstByte; } }
         public abstract string RomsipLocation { get; }
         public abstract byte[][] GetRomsipTables();
         public abstract void ReplaceRomsip(byte[][] tables);

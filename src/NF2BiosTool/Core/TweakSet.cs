@@ -29,6 +29,12 @@ namespace NF2BiosTool.Core
         public bool? SubItem { get; set; }
         public bool ExtensionCurrent { get; set; }
         public bool? CurrentInline { get; set; } // null = no native display requested
+        /// <summary>Whether an extension page shows the running value; a set made for a regular page asks for it with CurrentInline.</summary>
+        internal bool ShowsCurrent
+        {
+            get { return ExtensionCurrent || CurrentInline.HasValue; }
+            set { ExtensionCurrent = value; if (!value) CurrentInline = null; }
+        }
         public List<RomsipProfiles.Profile> Profiles { get; } = new List<RomsipProfiles.Profile>();
         public List<bool> HiddenOptions { get; set; }
         public List<NftAction> Writes { get; } = new List<NftAction>();
@@ -200,6 +206,29 @@ namespace NF2BiosTool.Core
             var kept=ExtensionPages.Where(p=>p!=path).Select(Up).ToList();
             ExtensionPages.Clear();
             ExtensionPages.AddRange(kept);
+        }
+
+        /// <summary>The settings only the ROMSIP profile hook can apply: the profile selector, and those that write nothing but the ROMSIP table.</summary>
+        internal List<TweakSetting> NeedRomsipHook()
+        {
+            return Settings.Where(x => x.Profiles.Count > 0 || (x.Writes.Count > 0 && x.Writes.All(w => w.IsRomsip))).ToList();
+        }
+
+        /// <summary>Removes these settings, and the label lines that had only them below.</summary>
+        internal void RemoveWithLabels(IList<TweakSetting> selected)
+        {
+            var gone = new HashSet<TweakSetting>(selected);
+            foreach (var page in Settings.GroupBy(x => x.ExtensionPage))
+            {
+                var rows = page.ToList();
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (!rows[i].IsLabelLine) continue;
+                    var below = rows.Skip(i + 1).TakeWhile(x => !x.IsLabelLine).ToList();
+                    if (below.Count > 0 && below.All(gone.Contains)) gone.Add(rows[i]);
+                }
+            }
+            RemoveSettings(gone);
         }
 
         public void RemoveSettings(IEnumerable<TweakSetting> selected)
@@ -804,6 +833,10 @@ namespace NF2BiosTool.Core
             return LiveValues.SetLinks(sys, ref lang, ext, links);
         }
 
+        /// <summary>The BIOS or a patch uses the CMOS bit, so a setting with this mask can't have it.</summary>
+        private static bool IsReserved(CmosBitInfo bit, int b, int mask) =>
+            bit.BoardReserved || (bit.State == CmosBitState.Reserved && !(bit.MultiplierMark && MultiplierItem.HasMark(mask, 1 << b)));
+
         /// <summary>CMOS bits the set uses that the image already uses for something else (outside the page).</summary>
         public List<string> Conflicts(AwardSetup setup, Func<SetupItem, bool> own)
         {
@@ -813,7 +846,7 @@ namespace NF2BiosTool.Core
                 {
                     if ((s.Item.CmosMask & (1 << b)) == 0) continue;
                     var bit = setup.Bits[s.Item.CmosIndex, b];
-                    if (bit.BoardReserved || bit.State == CmosBitState.Reserved)
+                    if (IsReserved(bit, b, s.Item.CmosMask))
                         list.Add(string.Format("{0}: CMOS {1:X2}h bit {2} is reserved ({3})", s.Item.Name, s.Item.CmosIndex, b, bit.ReservedReason));
                     foreach (var it in bit.Items.Where(i => !own(i)))
                         list.Add(string.Format("{0}: CMOS {1:X2}h bit {2} is used by {3}", s.Item.Name, s.Item.CmosIndex, b, it.IsExtension ? "extension " + it.Name : it.Name));
@@ -863,7 +896,7 @@ namespace NF2BiosTool.Core
                 {
                     if ((mask & (1 << b)) == 0) continue;
                     var bit = setup.Bits[idx, b];
-                    if (bit.BoardReserved || bit.State == CmosBitState.Reserved || bit.Items.Any(i => !own(i))) return true;
+                    if (IsReserved(bit, b, mask) || bit.Items.Any(i => !own(i))) return true;
                 }
                 return (taken[idx] & mask) != 0;
             };
@@ -895,6 +928,10 @@ namespace NF2BiosTool.Core
                     int free = setup.MaskOf(i, CmosBitState.Free);
                     for (int b = 0; b < 8; b++)
                         if (!setup.Bits[i, b].BoardReserved && setup.Bits[i, b].Items.Count > 0 && setup.Bits[i, b].Items.All(own)) free |= 1 << b;
+                    // the multiplier item can stay on its mark
+                    if (i == s.Item.CmosIndex)
+                        for (int b = 0; b < 8; b++)
+                            if ((s.Item.CmosMask & (1 << b)) != 0 && setup.Bits[i, b].MultiplierMark && !clashes(i, s.Item.CmosMask)) free |= 1 << b;
                     free &= ~taken[i];
                     for (int shift = 0; shift + width <= 8; shift++)
                     {

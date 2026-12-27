@@ -176,9 +176,10 @@ namespace NF2BiosTool.Core
             var list = early.State == EarlyHook.HookState.Applied ? RomsipProfiles.EncodeOverrides(early.Fields) : null;
             byte[] sys = SystemModule.GetData();
             var info = RomsipProfiles.Detect(sys, image);
+            if (info.State == RomsipProfiles.HookState.Applied && info.Epox != null) return this;     // see PrepareRomsipEpox
             if (info.State != RomsipProfiles.HookState.Applied || info.Legacy)
             {
-                if (list != null) log?.Add(RomsipOverridesIdle);
+                if (list != null) log?.Add(info.State == RomsipProfiles.HookState.Unsupported && !info.InvalidHook ? RomsipOverridesImpossible + info.Reason + "." : RomsipOverridesIdle);
                 return this;
             }
             if (RomsipProfiles.SameOverrides(info, list)) return this;
@@ -196,6 +197,7 @@ namespace NF2BiosTool.Core
             return copy;
         }
 
+        internal const string RomsipOverridesImpossible = "Settings that change the ROMSIP table are in Setup but do nothing on this board: ";
         internal const string RomsipOverridesIdle = "Settings that change the ROMSIP table do nothing yet: they need the ROMSIP profile selector (ROMSIP tab, Profiles, Setup profiles).";
 
         /// <summary>

@@ -220,7 +220,7 @@ namespace NF2BiosTool.Core
                 si.Options.AddRange(t.Options);
                 si.Hidden.AddRange(t.Hidden);
                 if (it.Offset == st.ExtensionOffset)
-                    si.Extension = ReadExtension(sys, lang, F + st.RangeEnd + 12, si, page);
+                    si.Extension = ReadExtension(sys, lang, F + st.ExtensionStub, si, page);
                 s.Items.Add(si);
             }
             foreach (var it in s.Items.Where(i => i.OpensPage))

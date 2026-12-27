@@ -36,10 +36,12 @@ namespace NF2BiosTool.Core
         private readonly Dictionary<int, byte[]> modules = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, uint> addresses = new Dictionary<int, uint>();
         private readonly byte[] cmos = new byte[0x100];
+        internal byte[] Cmos { get { return cmos; } }
         private readonly int launch, loader, search, readCmos, writeCmos;
         private readonly Queue<ushort> keys = new Queue<ushort>();
         private byte[] before;
         private X86Cpu cpu;
+        private readonly bool chipset;
         private int polls, cursor, cmosIndex, cmosHighIndex, ticks;
         private byte port61, timer, guruCommand, guruChannel;
         private uint configAddress;
@@ -58,6 +60,8 @@ namespace NF2BiosTool.Core
 
         private AwardSetupScreen(AwardBios bios)
         {
+            bios = bios.WithRomsipEpox();
+            chipset = RomsipProfiles.FindEpox(bios.SystemModule?.GetData(), out _) != null;
             Func<ushort, byte[]> module = id => bios.Modules.FirstOrDefault(m => m.TypeId == id)?.GetData();
             system = bios.SystemModule?.GetData();
             ext = module(0x407F);
@@ -407,6 +411,10 @@ namespace NF2BiosTool.Core
                 case 0xE4: return 1;                       // uGuru: an answer is ready
                 case 0xE0: return Guru(guruCommand, guruChannel);
                 case 0xCF8: if (size == 32) return configAddress; break;
+                case 0xCFC:                                // EPoX: the ROMSIP check finds the slot with these, the same chipset as in AwardStartup
+                    if (chipset && configAddress == 0x800000F0) return 0;
+                    if (chipset && configAddress == 0x80000008) return size == 8 ? 0xA2u : size == 16 ? 0x00A2u : 0x060000A2u;
+                    break;
             }
             return size == 8 ? 0xFF : size == 16 ? 0xFFFF : 0xFFFFFFFF;
         }

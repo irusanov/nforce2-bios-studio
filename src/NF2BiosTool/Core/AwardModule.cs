@@ -196,6 +196,14 @@ namespace NF2BiosTool.Core
             return copy;
         }
 
+        /// <summary>This stored module without a hook that packing adds again: counts as unmodified.</summary>
+        internal AwardModule WithoutHook(byte[] data)
+        {
+            var copy = WithData(data, false);
+            copy.IsModified = false;
+            return copy;
+        }
+
         public void SetData(byte[] data)
         {
             if (IsEssential && (data == null || data.Length == 0))

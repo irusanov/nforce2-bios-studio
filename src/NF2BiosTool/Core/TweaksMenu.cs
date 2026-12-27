@@ -37,6 +37,10 @@ namespace NF2BiosTool.Core
         // $PIR at DEB0 ends at DF80. The following word is the routing
         // payload length used by the PCI BIOS. Never consume that word.
         private const int PackedStart = 0xDF82;
+        // An extension without a range of its own: the entry and its defaults are in hidden blank lines, and the Enter list
+        // and callback here, in the empty space in front of E000h.
+        private const int SlotList = 0xDF84;
+        internal const int SlotListEnd = 0xDFFE;
         private const int PackedEnd = PackedStart + 5 * RecordSize;
         // Only use the tail following a complete Award $PIR and its length word.
         // Some builds place the same table earlier, leaving a longer tail.
@@ -148,15 +152,16 @@ namespace NF2BiosTool.Core
             {
                 int off = W(lang, pos);
                 var record = lang.Skip(pos + 2).Take(RecordSize).ToArray();
-                if (originals.ContainsKey(off) || !slots.Any(i => i.Offset == off) || !Blank(record, sys, lang)) return;
+                if (originals.ContainsKey(off) || !slots.Any(i => i.Offset == off) && !SetupItem.IsExtensionDefaults(sys, F + off) || !Blank(record, sys, lang)) return;
                 originals.Add(off, record);
                 pos += RecordSize + 2;
             }
             foreach (var pair in originals)
             {
                 int off = pair.Key;
+                st.Blanks.Add(off, pair.Value);
                 if (sys.Skip(F + off).Take(RecordSize).SequenceEqual(pair.Value)) st.Available.Add(off);
-                else if (UpperCmos.IsReal(sys[F + off + 8]) && W(sys, F + off + 9) != 0)
+                else if (!SetupItem.IsExtensionDefaults(sys, F + off) && UpperCmos.IsReal(sys[F + off + 8]) && W(sys, F + off + 9) != 0)
                     st.Reused.Add(off, pair.Value);
             }
             if (!st.Relocated && (st.NoRoom || st.AreaStart > 0))
@@ -241,6 +246,10 @@ namespace NF2BiosTool.Core
             public int RangeStart { get; set; }
             public int RangeEnd { get; set; }
             public int ExtensionOffset { get; internal set; } = -1;
+            /// <summary>The installed extension's Enter list ($SpeCR). It follows the entry, or is at SlotList with the entry in a hidden slot.</summary>
+            internal int ExtensionList = -1;
+            internal int ExtensionStub { get { return ExtensionList + 12; } }
+            internal bool ExtensionInSlots { get { return Blanks.ContainsKey(ExtensionOffset); } }
             public int MainPage { get; set; }
             public bool Tabbed { get; set; }
             /// <summary>The main menu, which holds entries only. With tabs made from it (ClassicTabs) it is still there, but not shown.</summary>
@@ -259,6 +268,8 @@ namespace NF2BiosTool.Core
             internal readonly List<int> Candidates = new List<int>();
             internal readonly List<int> Available = new List<int>();
             internal readonly Dictionary<int, byte[]> Reused = new Dictionary<int, byte[]>();
+            /// <summary>Every enabled hidden slot with its original blank record.</summary>
+            internal readonly SortedDictionary<int, byte[]> Blanks = new SortedDictionary<int, byte[]>();
             public int FreeSettings => FreeRecords + Available.Count;
             /// <summary>Where the main range was before relocation (the old copy), when relocated.</summary>
             public int OldStart { get; set; } = -1;
@@ -460,7 +471,17 @@ namespace NF2BiosTool.Core
                 if (bs < 0 || st.FreeEnd - st.FreeStart < size + 4 * RecordSize)
                 {
                     int unused = entries.FirstOrDefault(p => W(sys, F + p) == W(sys, F + p + 2));
-                    if (unused != 0 && Encoding.ASCII.GetString(sys, F + 0xE000, 6) == "Phoeni" &&
+                    // 8RDA3I Pro and 8RDA6+ Pro: the space in front of E000h is twice as long as the fixed range there
+                    int gap = 0xE000;
+                    while (gap > 0 && sys[F + gap - 1] == 0) gap--;
+                    if (0xE000 - gap >= 2 * (0xE000 - ExtraStart) && !setup.Ranges.Any(r => r.Key < 0xE000 && r.Value > gap))
+                    {
+                        bs = gap;
+                        be = 0xE000;
+                        st.FreeStart = (bs + 2 + 1) & ~1;
+                    }
+                    else gap = -1;
+                    if (unused != 0 && gap < 0 && Encoding.ASCII.GetString(sys, F + 0xE000, 6) == "Phoeni" &&
                         IsZero(sys, F + ExtraStart - 6, F + 0xE000) &&
                         !setup.Ranges.Any(r => r.Key < 0xE000 && r.Value >= ExtraStart - 6))
                     {
@@ -573,7 +594,16 @@ namespace NF2BiosTool.Core
             {
                 st.Limit = st.RangeEnd;
                 st.ExtensionOffset = st.RangeEnd - RecordSize;
+                st.ExtensionList = st.RangeEnd;
                 st.Unsupported = "The Setup extension occupies the remaining item area. Select the extension in the Setup editor to edit its pages.";
+            }
+            entry = F + SlotList;
+            if (st.BlanksOnly && Encoding.ASCII.GetString(sys, entry, 6) == "$SpeCR" && W(sys, entry + 6) == 1 &&
+                st.Blanks.ContainsKey(W(sys, entry + 8)) && W(sys, entry + 10) == SlotList + 12 && StubUsesModule(sys, entry + 12))
+            {
+                st.ExtensionOffset = W(sys, entry + 8);
+                st.ExtensionList = SlotList;
+                st.Unsupported = "The Setup extension uses the hidden slots. Select the extension in the Setup editor to edit its pages.";
             }
             return st;
         }
@@ -662,7 +692,7 @@ namespace NF2BiosTool.Core
                 if (ListItemPointers(sys).Any(p => W(sys, F + p) >= start && W(sys, F + p) < st.CheckEnd))
                     throw new InvalidOperationException("A setup list references the proposed extra setup area.");
                 for (int p = start; p < st.CheckEnd; p++)
-                    if (CodeRefs(sys, awardext, p, setup).Count != 0 && (st.AreaStart == 0 || AreaRefs(sys, awardext, p, setup)))
+                    if (CodeRefs(sys, awardext, p, setup, true).Count != 0 && (st.AreaStart == 0 || AreaRefs(sys, awardext, p, setup)))
                         throw new InvalidOperationException("BIOS code references the proposed extra setup area.");
                 NameTexts(sys, awardext, st);
                 if (packExtra)
@@ -1713,6 +1743,9 @@ namespace NF2BiosTool.Core
                     if (skipFarReturns && d==sys && i>=2 && i+10<F && op==0x68 &&
                         d[i-2]==0x0E && W(d,i)==i+10 && d[i+2]==0x68 && d[i+5]==0xEA &&
                         W(d,i+6)==0x8000 && W(d,i+8)==0xE000) continue;
+                    // The same with push E000h and a register argument: push E000 / push return IP / push / push target / jmp far.
+                    if (skipFarReturns && d == sys && i >= 4 && i + 13 < F && op == 0x68 && W(d, i) == i + 13 && d[i - 4] == 0x68 &&
+                        W(d, i - 3) == 0xE000 && d[i + 2] == 0x68 && d[i + 5] == 0x68 && d[i + 8] == 0xEA) continue;
                     refs.Add(d == sys ? string.Format("{0}:{1:X4}", i >= F ? "F000" : "E000", (i - 1) & 0xFFFF) : string.Format("{0}+{1:X4}", where, i - 1));
                 }
             };
@@ -1761,6 +1794,10 @@ namespace NF2BiosTool.Core
                     // call rel16 / mov si,text: the "opcode" is the high byte of the distance
                     if (!compare && d[i - 3] == 0xE8 && (d[i] == 0xBE || d[i] == 0xBB || d[i] == 0xBF)) continue;
                     if (InText(d, i)) continue;
+                    // push cs / push return / push target / jmp far: the return address
+                    if (op == 0x68 && d[i - 2] == 0x0E && i + 10 < d.Length && offset == ((i + 10) & 0xFFFF) && d[i + 2] == 0x68 && d[i + 5] == 0xEA) continue;
+                    // mov cx,68xxh / call far F000:....
+                    if (op == 0x68 && d[i - 3] == 0xB9 && d[i] == 0x9A && i + 5 < d.Length && W(d, i + 3) == 0xF000) continue;
                     if (d == ext && offset + 16 <= d.Length && !IsZero(d, offset, offset + 16)) continue;
                     return true;
                 }
@@ -1859,7 +1896,7 @@ namespace NF2BiosTool.Core
             var pointers = new HashSet<int>(ListItemPointers(sys).Where(p => !own.Contains(p)).Select(p => W(sys, F + p)));
             for (int o = offset; o + RecordSize <= st.RangeEnd; o += RecordSize)
             {
-                var refs = CodeRefs(sys, ext, o, setup);
+                var refs = CodeRefs(sys, ext, o, setup, true);
                 if (refs.Count > 0 || pointers.Contains(o))
                 {
                     var it = setup.Items.FirstOrDefault(i => i.Offset == o);
@@ -1892,7 +1929,7 @@ namespace NF2BiosTool.Core
                     bios.SetEarlyWrites(early.Fields.Where(f => !owned.OwnsField(f.CmosIndex, f.CmosMask)).ToList());
                 if (detachCr) bios.SetCommandRateHook(false);
             }
-            int stub=F+initial.RangeEnd+12;
+            int stub=F+initial.ExtensionStub;
             if (StubUsesModule(sys,stub))
             {
                 DetachWrites();
@@ -1937,12 +1974,20 @@ namespace NF2BiosTool.Core
             public int Cmos, Mask, FailSafe, Optimized;
         }
 
-        /// <summary>The defaults stored just before the extension launcher (see SetupItem.IsExtensionDefaults), one entry per CMOS byte.</summary>
+        /// <summary>
+        /// The defaults stored before the extension launcher (see SetupItem.IsExtensionDefaults), one entry per CMOS byte. Up to four
+        /// other records can be in between when they are in hidden slots.
+        /// </summary>
         public static List<ExtensionDefault> ReadExtensionDefaults(byte[] sys, int launcher)
         {
             var list = new List<ExtensionDefault>();
-            for (int o = launcher - RecordSize; o >= 0 && SetupItem.IsExtensionDefaults(sys, F + o); o -= RecordSize)
+            for (int o = launcher - RecordSize, others = 0; o >= 0; o -= RecordSize)
             {
+                if (!SetupItem.IsExtensionDefaults(sys, F + o))
+                {
+                    if (++others > 4) break;
+                    continue;
+                }
                 int cmos = sys[F + o + 0x08], mask = W(sys, F + o + 0x09), safe = W(sys, F + o + 0x13), optimized = W(sys, F + o + 0x15);
                 if (mask > 0xFF) list.Insert(0, new ExtensionDefault { Cmos = cmos + 1, Mask = mask >> 8, FailSafe = safe >> 8, Optimized = optimized >> 8 });
                 list.Insert(0, new ExtensionDefault { Cmos = cmos, Mask = mask & 0xFF, FailSafe = safe & 0xFF, Optimized = optimized & 0xFF });
@@ -1978,17 +2023,19 @@ namespace NF2BiosTool.Core
         /// Award's default loader walks every record of the range (skipping only flags 8040h): optimized = +15h under
         /// +09h, fail-safe = +13h under +06h (+06h = +09h here), range-checked against +0Dh/+0Fh (0-FFFFh here).
         /// </summary>
-        internal static int SetExtensionDefaults(byte[] sys, byte[] lang, int launcher, IList<ExtensionDefault> fields)
+        internal static int SetExtensionDefaults(byte[] sys, byte[] lang, int launcher, IList<ExtensionDefault> fields, List<string> log = null)
         {
             var st = Detect(sys, lang);
             if (st.ExtensionOffset >= 0) throw new InvalidOperationException("Detach the extension before changing its defaults.");
-            if (!st.Relocated || launcher != st.RangeEnd - RecordSize)
+            bool slots = st.Blanks.ContainsKey(launcher);
+            if (!slots && (!st.Relocated || launcher != st.RangeEnd - RecordSize))
                 throw new InvalidOperationException("The extension launcher is not the last record of the item range.");
             fields = fields ?? new ExtensionDefault[0];
             foreach (var f in fields)
                 if (f.Mask <= 0 || f.Mask > 0xFF || f.Cmos < 0 || f.Cmos > 0xEF)
                     throw new ArgumentException(string.Format("Invalid defaults field {0:X2}h/{1:X2}h.", f.Cmos, f.Mask));
             fields = PairDefaults(fields);
+            if (slots) { SetSlotDefaults(sys, st, launcher, fields, log); return launcher; }
             int first = launcher;
             while (first - RecordSize >= st.RangeStart && SetupItem.IsExtensionDefaults(sys, F + first - RecordSize)) first -= RecordSize;
             int end = first + RecordSize * (fields.Count + 1);
@@ -2010,19 +2057,88 @@ namespace NF2BiosTool.Core
             int o = first;
             foreach (var f in fields)
             {
-                var r = MakeRecord(0, (byte)f.Cmos, f.Mask, f.Mask, 0, 0xFFFF, 0);
-                PutW(r, 0x00, 0x0008);
-                PutW(r, 0x11, pages[(o-first)/RecordSize]);
-                PutW(r, 0x13, f.FailSafe & f.Mask);
-                PutW(r, 0x15, f.Optimized & f.Mask);
-                Array.Copy(r, 0, sys, F + o, RecordSize);
-                if (!SetupItem.IsExtensionDefaults(sys, F + o)) throw new InvalidOperationException("Defaults record check failed.");
+                PutDefaults(sys, o, f, pages[(o-first)/RecordSize]);
                 o += RecordSize;
             }
             Array.Copy(rec, 0, sys, F + o, RecordSize);
             if (end != st.RangeEnd) SetEnd(sys, st, end);
             return o;
         }
+
+        private static void PutDefaults(byte[] sys, int offset, ExtensionDefault f, int page)
+        {
+            var r = MakeRecord(0, (byte)f.Cmos, f.Mask, f.Mask, 0, 0xFFFF, 0);
+            PutW(r, 0x00, 0x0008);
+            PutW(r, 0x11, page);
+            PutW(r, 0x13, f.FailSafe & f.Mask);
+            PutW(r, 0x15, f.Optimized & f.Mask);
+            Array.Copy(r, 0, sys, F + offset, RecordSize);
+            if (!SetupItem.IsExtensionDefaults(sys, F + offset)) throw new InvalidOperationException("Defaults record check failed.");
+        }
+
+        /// <summary>
+        /// The defaults of an extension in hidden slots: the free slots hold as many records as fit, those with the most CMOS bits
+        /// first. Load Defaults leaves the other settings as they are; log says which.
+        /// </summary>
+        private static void SetSlotDefaults(byte[] sys, State st, int launcher, IList<ExtensionDefault> fields, List<string> log)
+        {
+            foreach (var slot in st.Blanks.Where(x => x.Key != launcher && SetupItem.IsExtensionDefaults(sys, F + x.Key)))
+                Array.Copy(slot.Value, 0, sys, F + slot.Key, RecordSize);
+            var free = st.Blanks.Where(x => x.Key < launcher && sys.Skip(F + x.Key).Take(RecordSize).SequenceEqual(x.Value)).Select(x => x.Key).ToList();
+            Func<int, int> bits = m => Enumerable.Range(0, 16).Count(k => (m >> k & 1) != 0);
+            var kept = fields.OrderByDescending(f => bits(f.Mask)).Take(free.Count).OrderBy(f => f.Cmos).ToList();
+            free = free.Skip(free.Count - kept.Count).ToList();
+            var pages = DefaultPages(st, kept.Count, st.Format.Page(W(sys, F + launcher + 0x11)));
+            for (int i = 0; i < kept.Count; i++) PutDefaults(sys, free[i], kept[i], pages[i]);
+            var left = fields.Except(kept).ToList();
+            if (left.Count > 0 && log != null)
+                log.Add("Load Defaults leaves some settings of the extension as they are, because this BIOS has only " + kept.Count + " free slots for defaults. Their CMOS bytes: " +
+                    string.Join(", ", left.Select(f => f.Cmos.ToString("X2") + (f.Mask > 0xFF ? "h-" + (f.Cmos + 1).ToString("X2") : "") + "h")) +
+                    ". Check these settings in Setup after flashing and after a CMOS clear.");
+        }
+
+        /// <summary>
+        /// Whether an extension fits without a range of its own: one free hidden slot for its entry, and unused space in front of
+        /// E000h for its Enter list and callback. Returns the reason why not, or null.
+        /// </summary>
+        internal static string SlotExtensionBlocker(byte[] sys, byte[] lang, byte[] ext)
+        {
+            var st = Detect(sys, lang);
+            if ((st.BlanksOnly ? st.Available.Count : ReusableSlots(sys, lang, ext).Count) == 0) return "no hidden slot is free for its entry";
+            string next = Encoding.ASCII.GetString(sys, F + 0xE000, 6);
+            if (next != "Phoeni" && next != "Award " || !IsZero(sys, F + SlotList - 2, F + 0xE000) || st.Format.ClassicTabs != null)
+                return "the space in front of F000:E000 is in use";
+            var setup = AwardSetup.Parse(sys, lang);
+            for (int p = SlotList; p < SlotList + 12 + ModuleStubCode.Length + EntryMarkCodeLength; p++)
+                if (AreaRefs(sys, ext, p, setup)) return "BIOS code refers to the space in front of F000:E000";
+            return null;
+        }
+
+        /// <summary>Puts the entry of a new extension on a page, in the last free hidden slot. Returns the slot.</summary>
+        internal static int AddSlotEntry(byte[] sys, ref byte[] lang, byte[] ext, int hostPage, string label, out int list)
+        {
+            var st = Detect(sys, lang);
+            if (!st.BlanksOnly || st.ExtensionOffset >= 0 || st.Available.Count == 0) throw new InvalidOperationException("No hidden slot is free for the extension's entry.");
+            label = CheckLabel(label);
+            if (!st.Pages.Any(p => p.Id == hostPage)) throw new ArgumentException("Page " + hostPage + " has no items.");
+            CompactRows(sys, lang, hostPage);
+            var setup = AwardSetup.Parse(sys, lang);
+            int at = st.Available.Max();
+            if (CodeRefs(sys, ext, at, setup).Count != 0 || ListItemPointers(sys).Any(p => W(sys, F + p) == at))
+                throw new InvalidOperationException("Firmware references the blank setup record.");
+            int row = SubmenuRow(setup, hostPage), text;
+            lang = AddStrings(lang, new[] { label }, out text, st.StringGroup);
+            var rec = SubmenuTemplate(sys, setup, st);
+            if (st.IsMenu(hostPage)) Array.Clear(rec, 0x0B, 6);
+            PutW(rec, 0x02, (st.StringGroup << 8) | text);
+            PutW(rec, 0x11, st.Format.Make(hostPage, row, 0));
+            Array.Copy(rec, 0, sys, F + at, RecordSize);
+            list = SlotList;
+            return at;
+        }
+
+        /// <summary>Gives a slot its original blank record back.</summary>
+        private static void ClearSlot(byte[] sys, State st, int offset) { Array.Copy(st.Blanks[offset], 0, sys, F + offset, RecordSize); }
 
         /// <summary>Module type of the Setup extension's page data when it is kept out of _EN_CODE.BIN.</summary>
         public const ushort PageModuleId = 0x40B6;
@@ -2167,6 +2283,7 @@ namespace NF2BiosTool.Core
             internal int Start;        // where Data started
             public int Size => Records.Length + Hook.Length;
             internal int HostPage;     // the page the launcher is on
+            internal bool InSlots;     // Records were in hidden slots, Hook in front of E000h
             internal Dictionary<int, byte[]> Texts;   // label and help of Records: place in Records -> raw text
         }
 
@@ -2178,7 +2295,7 @@ namespace NF2BiosTool.Core
             try { st = Detect(sys, lang); }
             catch (Exception) { return list; }
             if (st.ExtensionOffset < 0) return list;
-            int stub = 0x10000 + st.RangeEnd + 12;
+            int stub = 0x10000 + st.ExtensionStub;
             if (stub + 39 > sys.Length || sys[stub + 25] != 0xBE) return list;
             lang = ExtensionBytes(sys, lang, stub);
             if (lang == null) return list;
@@ -2205,6 +2322,7 @@ namespace NF2BiosTool.Core
         {
             var st = Detect(sys, lang);
             if (st.ExtensionOffset < 0) return null;
+            if (st.ExtensionInSlots) return LiftSlotExtension(sys, lang, st);
             int launcher = st.ExtensionOffset, first = launcher;
             while (first - RecordSize >= st.RangeStart && SetupItem.IsExtensionDefaults(sys, F + first - RecordSize)) first -= RecordSize;
             int list = st.RangeEnd, stub = list + 12;
@@ -2251,6 +2369,44 @@ namespace NF2BiosTool.Core
             return t;
         }
 
+        private static ExtensionTail LiftSlotExtension(byte[] sys, byte[] lang, State st)
+        {
+            int launcher = st.ExtensionOffset, hook = 12 + StubLength(sys, F + st.ExtensionStub);
+            var at = st.Blanks.Keys.Where(o => o < launcher && SetupItem.IsExtensionDefaults(sys, F + o)).Concat(new[] { launcher }).ToList();
+            var tail = new ExtensionTail
+            {
+                Records = at.SelectMany(o => sys.Skip(F + o).Take(RecordSize)).ToArray(),
+                Hook = sys.Skip(F + st.ExtensionList).Take(hook).ToArray(),
+                HostPage = st.Format.Page(W(sys, F + launcher + 0x11)),
+                InSlots = true,
+                Texts = new Dictionary<int, byte[]>(),
+            };
+            foreach (int field in new[] { 0x02, 0x17 })
+            {
+                int word = W(sys, F + launcher + field);
+                byte[] text = TextOffset(lang, word) < 0 ? null : RawText(sys, lang, word);
+                if (text != null) tail.Texts[tail.Records.Length - RecordSize + field] = text;
+            }
+            foreach (int o in at) ClearSlot(sys, st, o);
+            Array.Clear(sys, F + st.ExtensionList, hook);
+            return tail;
+        }
+
+        private static void RestoreSlotExtension(byte[] sys, ref byte[] lang, ExtensionTail t, State st)
+        {
+            int count = t.Records.Length / RecordSize;
+            if (st.Available.Count < count)
+                throw new InvalidOperationException(string.Format("The Setup extension needs {0} of the hidden slots for its entry and defaults, but only {1} would stay free.", count, st.Available.Count));
+            if (!IsZero(sys, F + SlotList, F + SlotList + t.Hook.Length)) throw new InvalidOperationException("The space of the Setup extension's code is in use.");
+            var at = st.Available.OrderBy(o => o).Skip(st.Available.Count - count).ToList();
+            for (int i = 0; i < count; i++) Array.Copy(t.Records, i * RecordSize, sys, F + at[i], RecordSize);
+            Array.Copy(t.Hook, 0, sys, F + SlotList, t.Hook.Length);
+            PutW(sys, F + SlotList + 8, at[count - 1]);
+            int mark = SlotList + 12 + ModuleStubCode.Length;
+            if (IsEntryMarkCode(sys, F + mark)) SetEntryMark(sys, ref lang, at[count - 1], mark);
+            if (Detect(sys, lang).ExtensionOffset != at[count - 1]) throw new InvalidOperationException("The Setup extension could not be put back.");
+        }
+
         /// <summary>
         /// Puts a lifted extension back: its records after the range's current end, its hook after them, its page data at
         /// the end of _EN_CODE.BIN (every pointer in it moved along).
@@ -2260,9 +2416,9 @@ namespace NF2BiosTool.Core
             if (t == null) return;
             var st = Detect(sys, lang);
             if (st.ExtensionOffset >= 0) throw new InvalidOperationException("An extension is already installed.");
-            if (!st.Relocated) throw new InvalidOperationException("The item range is no longer relocated.");
+            if (!t.InSlots && !st.Relocated) throw new InvalidOperationException("The item range is no longer relocated.");
             int first = st.RangeEnd, list = first + t.Records.Length, end = list + t.Hook.Length;
-            if (end > Math.Min(st.Limit, 0xFF00) || !IsZero(sys, F + first, F + end))
+            if (!t.InSlots && (end > Math.Min(st.Limit, 0xFF00) || !IsZero(sys, F + first, F + end)))
                 throw new InvalidOperationException(string.Format("No room left in F000 for the Setup extension's entry and hook ({0} bytes after F000:{1:X4}).", t.Size, first));
             // The native edit may have consumed our previous unused page.
             int launcher = t.Records.Length - RecordSize;
@@ -2278,6 +2434,7 @@ namespace NF2BiosTool.Core
                 lang = AddEntries(lang, new[] { kv.Value.Concat(new byte[] { 0 }).ToArray() }, out index, st.StringGroup);
                 PutW(t.Records, kv.Key, (st.StringGroup << 8) | index);
             }
+            if (t.InSlots) { RestoreSlotExtension(sys, ref lang, t, st); return; }
             if (t.Data == null)
             {
                 Array.Copy(t.Records, 0, sys, F + first, t.Records.Length);
@@ -2333,6 +2490,13 @@ namespace NF2BiosTool.Core
             var l2 = lang;
             var t = LiftExtension(s2, ref l2);
             var lifted = Detect(s2, l2);
+            if (t.InSlots)
+            {
+                int free = Math.Max(0, lifted.Available.Count - t.Records.Length / RecordSize);
+                lifted.Available.Sort();
+                lifted.Available.RemoveRange(free, lifted.Available.Count - free);
+                return lifted;
+            }
             lifted.Limit = Math.Max(lifted.RangeEnd, lifted.Limit - t.Size);
             return lifted;
         }
@@ -2354,7 +2518,9 @@ namespace NF2BiosTool.Core
             var launch = SetupScreen.Load(sys,lang,ext).Items.Single(i=>i.Extension!=null);
             DetachExtension(bios,launch,sys,ref lang);
             int at = SetExtensionDefaults(sys,lang,launch.Offset,null);
-            RemoveItem(sys,lang,ext,at);
+            var st = Detect(sys, lang);
+            if (st.Blanks.ContainsKey(at)) ClearSlot(sys, st, at);
+            else RemoveItem(sys,lang,ext,at);
             EnsureNotEmpty(sys,ref lang,launch.Page);
             bios.SystemModule.SetData(sys);
             bios.Modules.Single(m=>m.TypeId==0x4029).SetData(lang);

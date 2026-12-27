@@ -57,7 +57,17 @@ namespace NF2BiosTool
         private readonly TextBox cmos = new TextBox { Width = 50, FontFamily = Theme.MonoFont, ToolTip = "CMOS index, hex" };
         private readonly TextBox mask = new TextBox { Width = 50, FontFamily = Theme.MonoFont, ToolTip = "Bits of that byte, hex, contiguous (e.g. 0F, 70)" };
         private readonly CheckBox keyIn = new CheckBox { Content = "Typed number, maximum (decimal)", VerticalAlignment = VerticalAlignment.Center };
-        private readonly CheckBox keyInHex = new CheckBox { Content = "Hex input and current value", Margin = new Thickness(12,0,0,0), VerticalAlignment = VerticalAlignment.Center };
+        private readonly CheckBox keyInHex = new CheckBox
+        {
+            Content = "Hex input", Margin = new Thickness(12,0,0,0), VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "The number is typed and shown in hex. A current value beside it is shown in hex too."
+        };
+        // Setup extension only: the running value beside the setting
+        private readonly CheckBox current = new CheckBox
+        {
+            Content = "Show the current value", Margin = new Thickness(12,0,0,0), VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Shows the value the board runs with beside the setting, read from its first register or from the ROMSIP table."
+        };
         private readonly TextBox keyInMax = new TextBox { Width = 60, Margin = new Thickness(6, 0, 0, 0), FontFamily = Theme.MonoFont };
         private readonly CheckBox early = new CheckBox { Content = "Write right after memory init (boot hook), not from the option ROM", Margin = new Thickness(0, 4, 0, 0) };
         private readonly CheckBox relative = new CheckBox { Content = "Relative: add value x multiplier to what the BIOS set", Margin = new Thickness(0, 4, 0, 0) };
@@ -188,6 +198,7 @@ namespace NF2BiosTool
             keyIn.Checked += (s,e) => keyInHex.IsEnabled = true;
             keyIn.Unchecked += (s,e) => keyInHex.IsEnabled = false;
             k.Children.Add(keyInHex);
+            k.Children.Add(current);
             bottom.Children.Add(k);
             bottom.Children.Add(hiddenHint);
             bottom.Children.Add(early);
@@ -244,6 +255,8 @@ namespace NF2BiosTool
             keyInMax.Text = d.KeyInMax ?? "";
             keyInHex.IsChecked = d.KeyInHex;
             keyInHex.IsEnabled = d.KeyIn;
+            current.IsChecked = d.ShowCurrent == true;
+            current.Visibility = d.ShowCurrent.HasValue ? Visibility.Visible : Visibility.Collapsed;
             early.IsChecked = d.Early;
             relative.IsChecked = d.Relative;
             hiddenHint.Visibility = d.HasHiddenOptions ? Visibility.Visible : Visibility.Collapsed;
@@ -267,7 +280,7 @@ namespace NF2BiosTool
         {
             var sb = new System.Text.StringBuilder();
             sb.Append(d.Name).Append('\u0001').Append((d.Help ?? "").Replace("\r\n", "\n")).Append('\u0001').Append(d.Cmos).Append('\u0001').Append(d.Mask)
-              .Append('\u0001').Append(d.KeyIn).Append(d.KeyInHex).Append(d.KeyInMax).Append(d.Early).Append(d.Relative);
+              .Append('\u0001').Append(d.KeyIn).Append(d.KeyInHex).Append(d.ShowCurrent).Append(d.KeyInMax).Append(d.Early).Append(d.Relative);
             foreach (var o in d.Options) sb.Append('\u0002').Append(o.Label).Append('\u0001').Append(o.Value);
             foreach (var w in d.Writes) sb.Append('\u0003').Append(w.Target).Append(w.Bus).Append(w.Device).Append(w.Function).Append(w.Register).Append(w.WriteMask).Append(w.Multiplier);
             return sb.ToString();
@@ -420,6 +433,7 @@ namespace NF2BiosTool
             {
                 Name = name.Text, Help = help.Text, Cmos = cmos.Text, Mask = mask.Text,
                 KeyIn = keyIn.IsChecked == true, KeyInHex = keyInHex.IsChecked == true, KeyInMax = keyInMax.Text,
+                ShowCurrent = current.Visibility == Visibility.Visible ? current.IsChecked == true : (bool?)null,
                 Options = options.Where(r => !string.IsNullOrWhiteSpace(r.Label) || !string.IsNullOrWhiteSpace(r.Value)).ToList(),
                 Writes = writes.ToList(),
                 Relative = relative.IsChecked == true, Early = early.IsChecked == true,

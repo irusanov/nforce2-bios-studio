@@ -22,7 +22,7 @@ namespace NF2BiosTool.Core
     /// "shl esi,10h", which Detect checks). The field list is kept after the code ("$NFE" data) so the tool can read
     /// it back. Like the Command Rate hook, the E000 stub is inside the modules checksum: save through AwardBios.Build.
     /// </summary>
-    public static class EarlyHook
+    public static partial class EarlyHook
     {
         public const int ImageSize = 0x80000;
         public const int MaxStub = 0x800;
@@ -76,8 +76,9 @@ namespace NF2BiosTool.Core
             public ushort Cs;
             /// <summary>The applied code is the shared copy in the top bank (both sites name it).</summary>
             public bool Shared;
-            /// <summary>The jump at the end of memory init (7 bytes), not the post-memory-init spot (6 bytes).</summary>
-            public bool AtEnd { get { return Original != null && Original.Length == ExitLength; } }
+            /// <summary>The end of memory init (7 bytes, 8 on 256 KB images), not the post-memory-init spot (6 bytes).</summary>
+            public bool AtEnd { get { return Original != null && Original.Length >= ExitLength; } }
+            internal bool Small { get { return Original != null && Original.Length == SmallLength; } }
         }
 
         public sealed class Info
@@ -115,10 +116,11 @@ namespace NF2BiosTool.Core
 
         public static Info Detect(byte[] img)
         {
+            if (IsSmall(img)) return DetectSmall(img);
             var info = new Info();
             if (img == null || img.Length != ImageSize)
             {
-                info.Reason = "needs a full 512 KB image";
+                info.Reason = "needs a 256 or 512 KB image";
                 return info;
             }
             var spots = HookSpots(img);
@@ -294,6 +296,12 @@ namespace NF2BiosTool.Core
         public static byte[] Strip(byte[] img)
         {
             var copy = (byte[])img.Clone();
+            if (IsSmall(img))
+            {
+                foreach (var site in ReadSmall(img) ?? new List<Site>())
+                    Buffer.BlockCopy(site.Original, 0, copy, site.Offset, site.Original.Length);
+                return copy;
+            }
             if (img == null || img.Length != ImageSize) return copy;
             var spots = HookSpots(img);
             foreach (var site in ReadEnd(img, spots) ?? ReadAll(img, spots).Values.ToList())
@@ -582,6 +590,7 @@ namespace NF2BiosTool.Core
             if (info.State != HookState.Ready) throw new InvalidOperationException("Early register writes: " + info.Reason);
 
             var list = fields.Select(f => { var c = f.Clone(); c.Early = true; return c; }).ToList();
+            if (IsSmall(img)) return ApplySmall(img, info.Ends, list, guardFirst, guardCheck);
             var sites = info.Sites.Select(x => new Site { Offset = x.Offset, Original = x.Original, Cs = x.Cs, Shared = true }).ToList();
             bool atEnd = info.Ends.Count > 0;
             if (atEnd) sites = info.Ends;
@@ -641,7 +650,7 @@ namespace NF2BiosTool.Core
             foreach (var s in info.Sites)
             {
                 byte fill = img[s.Stub - 1] == 0xFF ? (byte)0xFF : (byte)0x00;
-                if (s.Shared) fill = 0x00;
+                if (s.Shared && !s.Small) fill = 0x00;
                 if (cleared.Add(s.Stub))
                     for (int i = 0; i < s.Length; i++) img[s.Stub + i] = fill;
                 Buffer.BlockCopy(s.Original, 0, img, s.Offset, s.Original.Length);
@@ -1075,16 +1084,17 @@ namespace NF2BiosTool.Core
                 int blk = s.Offset & ~0xFFFF;
                 // Old layout: run the block as its own segment. Shared layout: the spot's real CS (SS = CS there)
                 ushort seg = s.Cs != 0 ? s.Cs : blk == 0x60000 ? (ushort)0xE000 : (ushort)0xF000;
-                int spotIp = s.Cs != 0 ? Phys(s.Offset) - (s.Cs << 4) : s.Offset & 0xFFFF;
+                int spotIp = s.Cs != 0 && !s.Small ? Phys(s.Offset) - (s.Cs << 4) : s.Offset & 0xFFFF;
                 byte[] o = s.Original;
                 int exit;
                 int expSi = -1;
-                if (s.AtEnd) exit = (spotIp + ExitLength + (short)(o[5] | o[6] << 8)) & 0xFFFF;
+                if (s.Small) exit = spotIp + SmallLength;
+                else if (s.AtEnd) exit = (spotIp + ExitLength + (short)(o[5] | o[6] << 8)) & 0xFFFF;
                 else if (o[0] == 0xBE) { exit = (spotIp + 6 + (short)(o[4] | o[5] << 8)) & 0xFFFF; expSi = o[1] | o[2] << 8; }
                 else exit = (spotIp + 3 + (short)(o[1] | o[2] << 8)) & 0xFFFF;
                 byte[] blockE = new byte[0x10000], blockF = new byte[0x10000];
-                Buffer.BlockCopy(img, 0x60000, blockE, 0, blockE.Length);
-                Buffer.BlockCopy(img, 0x70000, blockF, 0, blockF.Length);
+                Buffer.BlockCopy(img, img.Length - 0x20000, blockE, 0, blockE.Length);
+                Buffer.BlockCopy(img, img.Length - 0x10000, blockF, 0, blockF.Length);
                 byte[] block = s.Cs != 0 ? null : blk == 0x60000 ? blockE : blockF;
 
                 for (int t = 0; t < (savedCmos == null ? 1000 : 1); t++)
@@ -1117,12 +1127,13 @@ namespace NF2BiosTool.Core
                     else { cpu.Load(0xE000, 0, blockE); cpu.Load(0xF000, 0, blockF); }
                     cpu.S[X86Cpu.CS] = seg;
                     for (int r = 0; r < 8; r++) cpu.R[r] = NextU32(rnd);
-                    cpu.R[4] = (cpu.R[4] & 0xFFFF0000u) | 0x1234;
+                    cpu.R[4] = (cpu.R[4] & 0xFFFF0000u) | (s.Small ? (uint)spotIp : 0x1234);   // 256 KB: a return address in this copy
                     for (int r = 0; r < 6; r++) if (r != X86Cpu.CS) cpu.S[r] = (ushort)rnd.Next(0x10000);
                     if (s.Cs != 0) cpu.S[X86Cpu.SS] = seg;
                     uint[] before = (uint[])cpu.R.Clone();
                     ushort[] segs = (ushort[])cpu.S.Clone();
-                    if (s.AtEnd) segs[X86Cpu.DS] = segs[X86Cpu.GS];   // the site's own "mov ax,gs / mov ds,ax"
+                    if (s.Small) before[4] >>= 16;                                  // the site's own "shr esp,10h"
+                    else if (s.AtEnd) segs[X86Cpu.DS] = segs[X86Cpu.GS];   // the site's own "mov ax,gs / mov ds,ax"
                     cpu.Ip = (uint)spotIp;
 
                     string why = null;

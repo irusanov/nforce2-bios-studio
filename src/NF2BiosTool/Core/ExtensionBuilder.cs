@@ -102,8 +102,15 @@ namespace NF2BiosTool.Core
 
 
         // paletteAt: the BIOS's setup colour table (F000 offset, or -1); palette: its colours; valueRole: the value colour role.
-        // flashRead: the BIOS's flash read routine (F000 offset, or -1), needed for values shown from the ROMSIP table.
-        internal static byte[] Controls(TweakSet set, string title, int data, bool tabbed, int paletteAt, int valueRole, byte[] palette, int flashRead, out byte[] stub)
+        /// <summary>Whether the page shows a running value that comes from the ROMSIP table in the flash chip.</summary>
+        private static bool CurrentFromRomsip(TweakSetting x)
+        {
+            var live = x.ShowsCurrent ? LiveValues.ExtensionField(x) : null;
+            return live != null && NftAction.IsRomsipAddress(live.PciAddress);
+        }
+
+        // flashRead: the BIOS's flash read routine (null = not found), needed for values shown from the ROMSIP table.
+        internal static byte[] Controls(TweakSet set, string title, int data, bool tabbed, int paletteAt, int valueRole, byte[] palette, FlashReader flashRead, out byte[] stub)
         {
             if (tabbed) set.PrepareTabs();
             var pages = new List<string> { "" };
@@ -196,10 +203,8 @@ namespace NF2BiosTool.Core
                     throw new InvalidDataException("Use printable labels of up to 41 characters.");
                 var help = Encoding.UTF8.GetBytes(item.Help ?? "");
                 var lengths = SetupScreen.HelpLengths(help).ToArray();
-                var live = (setting.ExtensionCurrent || setting.CurrentInline.HasValue) ? LiveValues.ExtensionField(setting) : null;
+                var live = setting.ShowsCurrent ? LiveValues.ExtensionField(setting) : null;
                 if (setting.ExtensionCurrent && live == null) throw new InvalidDataException("No register field for " + item.Name);
-                if (live != null && NftAction.IsRomsipAddress(live.PciAddress) && flashRead <= 0)
-                    throw new InvalidDataException("The current value of " + item.Name + " is read from the ROMSIP table, but the flash read routine was not found in this BIOS. Turn its current value off.");
                 byte[] map = null;
                 byte format = live == null ? (byte)0 : LiveValues.CurrentFormat(setting, live, out map);
                 int mapAddress = 0;
@@ -340,7 +345,7 @@ namespace NF2BiosTool.Core
                 }
                 int palette0 = data + next;
                 if (paletteAt < 0) next += 8;
-                var body = ExtensionRenderer.Build(tabbed, paletteAt >= 0 ? 0xF000 : 0x2000, paletteAt >= 0 ? paletteAt : palette0, valueRole, Math.Max(0, flashRead));
+                var body = ExtensionRenderer.Build(tabbed, paletteAt >= 0 ? 0xF000 : 0x2000, paletteAt >= 0 ? paletteAt : palette0, valueRole, flashRead);
                 if (body.Length > TweaksMenu.ExtensionRendererLimit || data + next + body.Length > 65535)
                     throw new InvalidDataException("Insufficient space for the page data.");
                 body.CopyTo(buffer, next);
@@ -608,9 +613,16 @@ namespace NF2BiosTool.Core
                 if (!string.IsNullOrWhiteSpace(set.Name) && set.Name.Length <= 30 && set.Name.All(c => c >= 32 && c <= 126))
                     title = set.Name.Trim();
             }
-            if (!updating && (initial.Unsupported != null || initial.NoRoom))
-                throw new InvalidOperationException(initial.Unsupported ?? "No verified setup area available.");
-            if (!initial.Relocated) TweaksMenu.Relocate(sys, ext, initial.CanPackExtra && initial.ExtraRange);
+            // Without room for records of its own, the entry goes into a hidden blank line and the callback in front of E000h.
+            bool slots = updating ? initial.ExtensionInSlots : initial.NoRoom && !initial.Relocated;
+            if (!updating && initial.Unsupported != null && !slots) throw new InvalidOperationException(initial.Unsupported);
+            if (!updating && slots)
+            {
+                string why = set == null ? "it has no settings" : TweaksMenu.SlotExtensionBlocker(sys, lang, ext);
+                if (why != null) throw new InvalidOperationException((initial.Unsupported ?? "No verified setup area available.") + " The Setup extension can't use the hidden slots either: " + why + ".");
+                if (!initial.BlanksOnly) TweaksMenu.EnableBlankSlots(sys, ref lang, ext);
+            }
+            else if (!slots && !initial.Relocated) TweaksMenu.Relocate(sys, ext, initial.CanPackExtra && initial.ExtraRange);
             var st = TweaksMenu.Detect(sys, lang);
             if (host == -1)
             {
@@ -638,17 +650,21 @@ namespace NF2BiosTool.Core
                 }
             }
             int item = updating ? initial.ExtensionOffset : st.RangeEnd;
-            if (!updating) TweaksMenu.AddSubmenu(sys, ref lang, host, title);
+            int list = initial.ExtensionList;
+            if (!updating && slots) item = TweaksMenu.AddSlotEntry(sys, ref lang, ext, host, title, out list);
+            else if (!updating) TweaksMenu.AddSubmenu(sys, ref lang, host, title);
             else if (AwardSetup.Parse(sys, lang).Items.Single(i => i.Offset == item).Name.Trim() != title)
                 TweaksMenu.SetItemText(sys, ref lang, item, title, null, null);
             var layout = BitConverter.ToUInt16(sys, F + item + 17);
             Word(sys, F + item + 17, st.Format.Make(host, st.Format.Row(layout), 0));
             // Award's Load Defaults walks the range records: hidden records in front of the launcher carry the defaults.
-            item = TweaksMenu.SetExtensionDefaults(sys, lang, item, DefaultsOf(set));
-            int list = item + 25, callback = list + 12;
+            item = TweaksMenu.SetExtensionDefaults(sys, lang, item, DefaultsOf(set), output.Messages);
+            if (!slots) list = item + 25;
+            int callback = list + 12;
             // Page data in its own module (NF2PAGE.BIN, loaded into segment 2000h in place of _EN_CODE.BIN while the page is
             // open) when the BIOS's module loader is found; otherwise appended to _EN_CODE.BIN.
             bool pageModule = set != null && TweaksMenu.FindModuleLoader(ext, out _, out _, out _, out _);
+            if (slots && !pageModule) throw new InvalidOperationException("Award's module loader was not found in this BIOS, so the Setup extension can't use the hidden slots.");
             // The old layout (page data appended to _EN_CODE.BIN) is kept as a fallback but switched off until the module
             // layout is tested on hardware (Ivan, Dec 19 2026). Images built with it still open, update and convert.
             if (set != null && !pageModule && !TweaksMenu.LanguagePageFallback)
@@ -660,22 +676,32 @@ namespace NF2BiosTool.Core
             var code = Renderer(data);
             bool tabbed = set != null && set.UsesTabs(initial.Tabbed && initial.Format.ClassicTabs == null);
             output.Tabbed = tabbed;
-            if (set != null) screen = Controls(set, title, data, tabbed, paletteAt, valueRole, palette, RomsipProfiles.Detect(sys, image).ReadFn, out code);
+            var reader = FlashReader.Detect(sys, image);
+            if (set != null && reader == null)
+            {
+                // one message for the whole set
+                var names = set.Settings.Where(CurrentFromRomsip).Select(row => row.Item.Name).ToList();
+                if (names.Count > 0)
+                    throw new InvalidDataException("The current value of these settings is read from the ROMSIP table, but no known flash read routine was found in this BIOS:\n\n" +
+                        string.Join("\n", names) + "\n\nTurn their current value off: \"Current values...\" in the page's menu lists them all.");
+            }
+            if (set != null) screen = Controls(set, title, data, tabbed, paletteAt, valueRole, palette, reader, out code);
             if (data + screen.Length > 65535)
                 throw new InvalidOperationException(pageModule ? "The extension's page data exceeds 64 KB. Reduce the number or length of options."
                     : "The extension exceeds the language module capacity. Reduce the number or length of options.");
             if (pageModule) code = TweaksMenu.ModuleStub(ext, BitConverter.ToUInt16(code, 26), BitConverter.ToUInt16(code, 29));
-            int available = Math.Min(st.Limit, 0xff00) - item;
-            if (callback + code.Length - item > available && LiveValues.TrySplit(sys, ref lang, ext))
+            int begin = slots ? list : item;
+            int available = slots ? TweaksMenu.SlotListEnd - list : Math.Min(st.Limit, 0xff00) - item;
+            if (!slots && callback + code.Length - item > available && LiveValues.TrySplit(sys, ref lang, ext))
             {
                 st = TweaksMenu.Detect(sys, lang);
                 available = Math.Min(st.Limit, 0xff00) - item;
             }
-            if (callback + code.Length - item > available)
-                throw new InvalidOperationException(string.Format("The extension needs {0} bytes in F000. Only {1} verified bytes remain. Reduce native Current Values or free setup records and try again.", callback + code.Length - item, available));
+            if (callback + code.Length - begin > available)
+                throw new InvalidOperationException(string.Format("The extension needs {0} bytes in F000. Only {1} verified bytes remain. Reduce native Current Values or free setup records and try again.", callback + code.Length - begin, available));
             // The triangle in front of the entry, when there is room for it.
             var mark = pageModule ? TweaksMenu.EntryMarkCode(sys) : null;
-            if (mark != null && callback + code.Length + mark.Length - item > available) mark = null;
+            if (mark != null && callback + code.Length + mark.Length - begin > available) mark = null;
             TweaksMenu.SetEntryMark(sys, ref lang, item, mark != null ? callback + code.Length : 0);
             if (mark != null) code = code.Concat(mark).ToArray();
             if (sys.Skip(F + list).Take(12 + code.Length).Any(b => b != 0))

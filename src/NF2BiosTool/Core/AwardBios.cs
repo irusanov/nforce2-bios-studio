@@ -63,6 +63,12 @@ namespace NF2BiosTool.Core
         /// <summary>The F000 offset the BPL code is linked for (0 on 512 KB images, 3000h on some 256 KB ones), or -1.</summary>
         public int BplLinkBase { get; private set; } = -1;
 
+        /// <summary>
+        /// The F000 offset this image runs its BPL at, or -1. An NVMM BPL doesn't tell it (BplLinkBase is -1), but the BPL runs
+        /// from the flash itself, so the place of its area does: 70000h = F000:0000.
+        /// </summary>
+        public int BplAddress => BplLinkBase >= 0 ? BplLinkBase : BplStart >= 0 && bplWritable ? BplStart & 0xFFFF : -1;
+
         public int BplStart { get; private set; } = -1;
         public int BplLength { get; private set; }
 
@@ -71,6 +77,7 @@ namespace NF2BiosTool.Core
 
         public int RomsipOffset { get; private set; } = -1;      // inside the decompressed system BIOS
         private int romsipCount;
+        private bool romsipHalf;                                 // the tables are bytes 80h-FFh only (Romsip.FindHalfTables)
 
         public override BiosVendor Vendor { get { return BiosVendor.Award; } }
 
@@ -85,7 +92,7 @@ namespace NF2BiosTool.Core
                 // Late hook carriers are not in the flash; their settings count through LateChanged
                 var packed = PackedModules.ToList();
                 return bplModified || hookModified || packed.Count != originalModules.Count ||
-                    packed.Where((m, i) => m.IsModified || !ReferenceEquals(m, originalModules[i])).Any() || LateChanged;
+                    packed.Where((m, i) => m.IsModified || !IsOriginal(m, originalModules[i])).Any() || LateChanged;
             }
         }
 
@@ -96,7 +103,7 @@ namespace NF2BiosTool.Core
             get
             {
                 if (!CanSave) return 0;
-                int used = PackedModules.Sum(m => m.StoredLength + m.TrailerLength);
+                int used = PackedModules.Sum(m => m.StoredLength + m.TrailerLength) + RomsipEpoxSize();
                 return ModuleAreaLimit - ModuleAreaStart - used - moduleSuffixLength;
             }
         }
@@ -133,6 +140,7 @@ namespace NF2BiosTool.Core
         public static new AwardBios Load(byte[] data)
         {
             var bios = LoadRaw(data);
+            bios.TakeOutRomsipEpox();
             bios.LoadLateCarriers();
             return bios;
         }
@@ -296,6 +304,9 @@ namespace NF2BiosTool.Core
                 }
                 running += image[i];
             }
+            if (candidate < 0 && (candidate = ChecksumWithoutCopy(sig, limit)) >= 0)
+                Warnings.Add(string.Format("The copy of the modules checksum at {0:X}h is {1:X2}h, expected {2:X2}h. Save will repair it.",
+                    candidate + 1, image[candidate + 1], image[candidate]));
             if (candidate < 0)
             {
                 LayoutError = "No matching modules checksum and copy found. Saving is disabled.";
@@ -338,6 +349,18 @@ namespace NF2BiosTool.Core
             }
 
             BootBlockOffset = boot;
+        }
+
+        /// <summary>
+        /// Some modded 512 KB images (Hellfire, Merlin, Gigabyte F14/F17 betas) have the right modules checksum at 6FFFEh but no valid
+        /// copy behind it. Returns that offset, or -1 when the sum is wrong too, or when the boot block checks the second byte.
+        /// </summary>
+        private int ChecksumWithoutCopy(int sig, int limit)
+        {
+            const int at = 0x6FFFE;
+            if (image.Length != 0x80000 || at < sig + DecompSignature.Length || at + 1 >= limit || IsFiller(image, at - 14, 15) ||
+                IndexOf(image, DecompSumCode, sig) >= 0) return -1;
+            return Sum8(image, ModuleAreaStart, at) == image[at] ? at : -1;
         }
 
         /// <summary>
@@ -466,6 +489,7 @@ namespace NF2BiosTool.Core
         {
             RomsipOffset = -1;
             romsipCount = 0;
+            romsipHalf = false;
             var sys = SystemModule;
             if (sys == null) return;
 
@@ -483,6 +507,13 @@ namespace NF2BiosTool.Core
             {
                 RomsipOffset = at;
                 romsipCount = count;
+            }
+            else if (McpRomsipOffset >= 0 && (at = Romsip.FindHalfTables(data, out count)) >= 0)
+            {
+                RomsipOffset = at;
+                romsipCount = count;
+                romsipHalf = true;
+                Notes.Add(string.Format("This BIOS stores only bytes 80h-FFh of its {0} ROMSIP tables. Bytes 00h-7Fh are the same for all: they stay as in the raw table in flash, with the clock codes of the FSB setting.", count));
             }
             else
             {
@@ -503,8 +534,8 @@ namespace NF2BiosTool.Core
             get
             {
                 if (RomsipOffset < 0) return "not found";
-                return string.Format("{0} tables at {1} in the system BIOS module; {2} MCP strap tables at {3}",
-                    romsipCount, Hex(RomsipOffset), McpRomsipCount, Hex(McpRomsipOffset));
+                return string.Format("{0} {4}tables at {1} in the system BIOS module; {2} MCP strap tables at {3}",
+                    romsipCount, Hex(RomsipOffset), McpRomsipCount, Hex(McpRomsipOffset), romsipHalf ? "half " : "");
             }
         }
 
@@ -516,8 +547,17 @@ namespace NF2BiosTool.Core
         {
             if (RomsipOffset < 0) throw new InvalidOperationException("No ROMSIP tables in this image");
             byte[] data = SystemModule.GetData();
-            return ReadTables(data, RomsipOffset, romsipCount);
+            if (!romsipHalf) return ReadTables(data, RomsipOffset, romsipCount);
+            var tables = new byte[romsipCount][];
+            for (int i = 0; i < romsipCount; i++)
+            {
+                tables[i] = ReadTables(image, McpRomsipOffset, 1)[0];
+                Buffer.BlockCopy(data, RomsipOffset + i * RomsipStride, tables[i], RomsipFirstByte, RomsipStride);
+            }
+            return tables;
         }
+
+        public override int RomsipFirstByte { get { return romsipHalf ? Romsip.HalfSize : 0; } }
 
         public override byte[][] GetExtraRomsipTables()
         {
@@ -545,7 +585,7 @@ namespace NF2BiosTool.Core
             var sys = SystemModule;
             byte[] data = sys.GetData();
             for (int i = 0; i < tables.Length; i++)
-                Buffer.BlockCopy(tables[i], 0, data, RomsipOffset + i * Romsip.TableSize, Romsip.TableSize);
+                Buffer.BlockCopy(tables[i], RomsipFirstByte, data, RomsipOffset + i * RomsipStride, RomsipStride);
 
             RomsipProfiles.RefreshStockTables(data, RomsipProfilesInfo);
             sys.SetData(data);
@@ -573,6 +613,7 @@ namespace NF2BiosTool.Core
             if (BplStart < 0) throw new InvalidOperationException("No BPL found in this image");
             byte[] r = new byte[BplLength];
             Buffer.BlockCopy(image, BplStart, r, 0, BplLength);
+            ClearRomsipRecords(r);
             return r;
         }
 
@@ -649,14 +690,14 @@ namespace NF2BiosTool.Core
             if (NeedsBplConversion(bpl))
             {
                 string error;
-                byte[] converted = BplRelocate.Convert(bpl, BplLinkBase, out error);
+                byte[] converted = BplRelocate.Convert(bpl, BplAddress, out error);
                 if (converted == null)
                 {
-                    message = string.Format("This image runs its BPL at F000:{0:X4}, and the file can't be converted to that address: {1}. It would crash here.", BplLinkBase, error);
+                    message = string.Format("This image runs its BPL at F000:{0:X4}, and the file can't be converted to that address: {1}. It would crash here.", BplAddress, error);
                     return false;
                 }
                 conversion = string.Format("Built for F000:{0:X4}, will be converted to F000:{1:X4} (experimental). ",
-                    Bpl.LinkBase(bpl, 0, bpl.Length), BplLinkBase);
+                    Bpl.LinkBase(bpl, 0, bpl.Length), BplAddress);
                 bpl = converted;
             }
 
@@ -671,7 +712,7 @@ namespace NF2BiosTool.Core
         public bool NeedsBplConversion(byte[] bpl)
         {
             int fileBase = Bpl.LinkBase(bpl, 0, bpl.Length);
-            return BplLinkBase > 0 ? fileBase != BplLinkBase : BplLinkBase == 0 && fileBase > 0;
+            return BplAddress > 0 ? fileBase != BplAddress : fileBase > 0;
         }
 
         private bool ValidateBplFit(byte[] bpl, out string message, bool allowHookChange)
@@ -689,6 +730,12 @@ namespace NF2BiosTool.Core
                 return false;
             }
 
+            if (!LeavesRomsipRecords(bpl))
+            {
+                message = "The ROMSIP profiles lie in the free end of the BPL area, and this BPL needs that room. Remove the profiles first (ROMSIP tables, Profiles).";
+                return false;
+            }
+
             if (bpl.Length == BplLength)
             {
                 message = "Same size as the BPL area.";
@@ -701,7 +748,10 @@ namespace NF2BiosTool.Core
                 return true;
             }
 
-            for (int i = BplLength; i < bpl.Length; i++)
+            // The AA 55 marker belongs to the end of the area the file comes from (256 KB boards), not to the code
+            int end = bpl.Length;
+            if (end - 2 >= BplLength && bpl[end - 2] == 0xAA && bpl[end - 1] == 0x55) end -= 2;
+            for (int i = BplLength; i < end; i++)
             {
                 if (bpl[i] != 0x00 && bpl[i] != 0xFF)
                 {
@@ -749,9 +799,9 @@ namespace NF2BiosTool.Core
             {
                 string error;
                 int fileBase = Bpl.LinkBase(bpl, 0, bpl.Length);
-                bpl = BplRelocate.Convert(bpl, BplLinkBase, out error);
+                bpl = BplRelocate.Convert(bpl, BplAddress, out error);
                 if (bpl == null) throw new InvalidOperationException(error);
-                notes.Add(string.Format("Converted the BPL from F000:{0:X4} to F000:{1:X4}", fileBase, BplLinkBase));
+                notes.Add(string.Format("Converted the BPL from F000:{0:X4} to F000:{1:X4}", fileBase, BplAddress));
             }
             int len = Math.Min(bpl.Length, BplLength);
             if (bpl.Length > BplLength) notes.Add(string.Format("Truncated empty bytes past {0} bytes", BplLength));
@@ -776,6 +826,7 @@ namespace NF2BiosTool.Core
                 notes.Add("Warning: the original BPL area ended with AA 55, the new one does not");
             }
 
+            KeepRomsipRecords(region);
             Buffer.BlockCopy(region, 0, image, BplStart, BplLength);
             bplVersion = Bpl.FindVersion(image, BplStart, BplLength);
             bplModified = true;
@@ -803,7 +854,7 @@ namespace NF2BiosTool.Core
                 // so that Build keeps them and recomputes the checksum over them
                 foreach (var s in info.Sites)
                 {
-                    if (s.Offset < ChecksumOffset && (s.Offset < ModuleAreaLimit || s.Stub < ModuleAreaLimit || s.Stub + CommandRateHook.StubMax > ChecksumOffset))
+                    if (s.Offset < ChecksumOffset && (s.Offset < ModuleAreaLimit || s.Stub < ModuleAreaLimit || s.Stub < ChecksumOffset && s.Stub + CommandRateHook.StubMax > ChecksumOffset))
                     {
                         info.State = CommandRateHook.HookState.Unsupported;
                         info.Reason = string.Format("spot {0:X}h or its stub {1:X}h overlaps the module area or the checksum", s.Offset, s.Stub);
@@ -1581,6 +1632,8 @@ namespace NF2BiosTool.Core
             if (packed != this) return packed.BuildImage(log, saving);
             packed = PrepareRomsipOverrides(log);
             if (packed != this) return packed.BuildImage(log, saving);
+            packed = PrepareRomsipEpox(log);
+            if (packed != this) return packed.BuildImage(log, saving);
             if (lateCarriers.Count != 0) throw new InvalidOperationException("Late hook settings were not packed.");
             if (!CanSave) throw new InvalidOperationException(LayoutError ?? "This image layout is not supported for saving");
             if (Modules.Any(m => m.IsEssential && m.OriginalSize == 0))
@@ -1746,9 +1799,9 @@ namespace NF2BiosTool.Core
 
             if (check.ChecksumOffset != ChecksumOffset || check.DecompChecksumStart != DecompChecksumStart ||
                 output[ChecksumOffset + 1] != SecondChecksum(output))
-                throw new InvalidOperationException(string.Format("Verification failed: the modules checksum does not match (at {0:X}h, found {1:X}h) {2} {3:X} {4:X}", ChecksumOffset, check.ChecksumOffset, check.LayoutError, DecompChecksumStart, check.DecompChecksumStart));
+                throw new InvalidOperationException(string.Format("Verification failed: the modules checksum does not match (at {0:X}h, found {1:X}h)", ChecksumOffset, check.ChecksumOffset));
 
-            if (RomsipOffset >= 0 && (check.RomsipOffset != RomsipOffset || check.RomsipCount != RomsipCount))
+            if (RomsipOffset >= 0 && (check.RomsipOffset != RomsipOffset || check.RomsipCount != RomsipCount || check.RomsipFirstByte != RomsipFirstByte))
                 throw new InvalidOperationException("Verification failed: ROMSIP tables moved");
 
             if (BplStart >= 0 && check.BplVersion != BplVersion)

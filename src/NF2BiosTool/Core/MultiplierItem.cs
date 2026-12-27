@@ -141,6 +141,9 @@ namespace NF2BiosTool.Core
             return choice;
         }
 
+        /// <summary>True if an item with this mask is laid out like the tool's own and has the bit as its mark.</summary>
+        internal static bool HasMark(int mask, int bit) { return ValidMask(mask) && (mask & ~(mask >> 1)) == bit; }
+
         private static bool ValidMask(int mask) { return mask == 0x3F || mask == 0x7E || mask == 0xFC; }
 
         private static void SetChecksum(MultiplierSmi.SetupChoice choice, UpperCmos.Info upper)

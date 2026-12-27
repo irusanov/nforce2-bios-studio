@@ -200,6 +200,8 @@ namespace NF2BiosTool.Core
             if (usedUpper != null)
                 foreach (int u in usedUpper) if (u >= info.First && u < limit) limit = u;
             // keep code-only accesses outside the checksum's span as well
+            var written = SharedWrites(sys, info.First, limit);
+            if (written.Count > 0) LargestFreeRange(sys, written, ref info.First, ref limit);
             int code = LowestCodeUse(sys, info.First, limit);
             if (code >= 0) limit = code;
             info.Check = limit - 2;
@@ -237,7 +239,7 @@ namespace NF2BiosTool.Core
         /// </summary>
         private static int LowestCodeUse(byte[] sys, int from, int to)
         {
-            int lowest = -1;
+            int lowest = SharedWrites(sys, from, to).DefaultIfEmpty(-1).First();
             for (int p = 0; p + 5 < sys.Length; p++)
             {
                 if (sys[p] != 0xB0 || sys[p + 1] < from || sys[p + 1] >= to ||
@@ -252,6 +254,41 @@ namespace NF2BiosTool.Core
                     lowest = sys[p + 1];
             }
             return lowest;
+        }
+
+        /// <summary>
+        /// The upper-bank indexes in from..to-1 (ascending) that E000 code writes through a shared F000 routine: mov al,index /
+        /// [mov ah,value] / push cs / push return / push routine / jmp far E000:8000, with a routine that does out 72h / out 73h. DFI
+        /// (A5h) and Gigabyte (96h, C0h, C1h, DDh) store CPU data that way when setup saves, after the checksum was made.
+        /// </summary>
+        private static List<int> SharedWrites(byte[] sys, int from, int to)
+        {
+            var list = new SortedSet<int>();
+            for (int p = 0; p + 16 < sys.Length; p++)
+            {
+                if (sys[p] != 0xB0 || sys[p + 1] < from || sys[p + 1] >= to) continue;
+                int q = p + 2;
+                if (sys[q] == 0x8A && sys[q + 1] >= 0xE0 && sys[q + 1] <= 0xE7 || sys[q] == 0x32 && sys[q + 1] == 0xE4 || sys[q] == 0xB4) q += 2;
+                if (sys[q] != 0x0E || sys[q + 1] != 0x68 || sys[q + 4] != 0x68 || sys[q + 7] != 0xEA || W(sys, q + 8) != 0x8000 || W(sys, q + 10) != 0xE000) continue;
+                int routine = 0x10000 + W(sys, q + 5);
+                int select = Find(sys, routine, Math.Min(sys.Length, routine + 24), new int[] { 0xE6, 0x72 });
+                if (select >= 0 && Find(sys, select, Math.Min(sys.Length, routine + 24), new int[] { 0xE6, 0x73 }) >= 0) list.Add(sys[p + 1]);
+            }
+            return list.ToList();
+        }
+
+        /// <summary>Narrows first..limit-1 to the largest part between the written indexes, each part ending at the lowest other index the code uses.</summary>
+        private static void LargestFreeRange(byte[] sys, List<int> written, ref int first, ref int limit)
+        {
+            int bestFirst = first, bestLimit = first, start = first;
+            foreach (int end in written.Concat(new[] { limit }))
+            {
+                int code = LowestCodeUse(sys, start, end), stop = code >= 0 ? code : end;
+                if (stop - start > bestLimit - bestFirst) { bestFirst = start; bestLimit = stop; }
+                start = end + 1;
+            }
+            first = bestFirst;
+            limit = bestLimit;
         }
 
         private static bool ReadBlock(byte[] sys, Info info)

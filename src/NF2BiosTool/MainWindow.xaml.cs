@@ -995,13 +995,14 @@ namespace NF2BiosTool
             romsipEditor = new RomsipEditorView(new RomsipEditorActions
             {
                 ImageIdentity = () => romsipDocument,
+                FirstByte = () => bios != null ? bios.RomsipFirstByte : 0,
                 Current = () => bios != null && bios.RomsipCount > 0 ? bios.GetRomsipTables() : null,
                 Loaded = LoadedRomsip,
                 Roles = RomsipRoles,
                 ProfilesInfo = () => bios is AmiBios ? AmiProfilesInfo() : (bios as AwardBios)?.RomsipProfilesInfo,
                 ProfileFields = () => bios is AmiBios ? AmiProfileFields() : RomsipProfileFields(),
                 ApplyProfiles = (profiles, index, mask) => bios is AmiBios ? ApplyAmiProfiles(profiles, index) : ApplyRomsipProfiles(profiles, index, mask),
-                Where = k => bios != null ? Hex(bios.RomsipTablesOffset + k * Romsip.TableSize) : "",
+                Where = k => bios != null ? Hex(bios.RomsipTablesOffset + k * bios.RomsipStride) : "",
                 Apply = ApplyRomsip,
                 ExportCurrent = ExportRomsip,
                 ExportMcp = ExportMcpTables,
@@ -1023,7 +1024,7 @@ namespace NF2BiosTool
             if (award == null || award.RomsipCount <= 0 || award.SystemModule == null) return null;
             var lang = award.Modules.FirstOrDefault(m => m.Name.ToUpperInvariant().Contains("_EN_CODE"));
             var ext = award.Modules.FirstOrDefault(m => m.Name.ToLowerInvariant().Contains("awardext"));
-            return RomsipSelection.Detect(award.SystemModule.GetData(), ext?.GetData(), lang?.GetData(), award.RomsipTablesOffset, award.RomsipCount);
+            return RomsipSelection.Detect(award.SystemModule.GetData(), ext?.GetData(), lang?.GetData(), award.RomsipTablesOffset, award.RomsipCount, award.RomsipStride);
         }
 
         /// <summary>Setup items (native pages and the Setup extension) whose CMOS field can pick a ROMSIP profile.</summary>
@@ -1169,6 +1170,19 @@ namespace NF2BiosTool
             try
             {
                 Mouse.OverrideCursor = Cursors.Wait;
+                int first = bios.RomsipFirstByte;
+                if (first > 0)
+                {
+                    // Only the FID entries are stored: a set from another board gives those, not its shared bytes
+                    var stored = bios.GetRomsipTables();
+                    if (tables.Length == stored.Length && tables.All(t => t != null && t.Length == Romsip.TableSize))
+                    {
+                        var kept = stored.Select((t, i) => t.Take(first).Concat(tables[i].Skip(first)).ToArray()).ToArray();
+                        if (Romsip.CountDifferences(kept, tables) > 0)
+                            Log("ROMSIP: this BIOS stores only bytes 80h-FFh of its tables. The set's other bytes (00h-7Fh) are not used.");
+                        tables = kept;
+                    }
+                }
                 int changed = Romsip.CountDifferences(bios.GetRomsipTables(), tables);
                 Patch("ROMSIP tables", () => bios.ReplaceRomsip(tables));
 
@@ -1340,7 +1354,7 @@ namespace NF2BiosTool
             if (award.NeedsBplConversion(data) &&
                 !Confirm(string.Format("This BPL is built for F000:{0:X4}. It will be converted to F000:{1:X4}, the address this image runs its BPL at. " +
                     "This is experimental: no converted BPL has been started on a board yet. Have a way to recover the flash chip before you use the image. Continue?",
-                    Bpl.LinkBase(data, 0, data.Length), award.BplLinkBase), "Convert BPL address")) return false;
+                    Bpl.LinkBase(data, 0, data.Length), award.BplAddress), "Convert BPL address")) return false;
             if (award.NeedsHookChange(data))
             {
                 bool upgrade = CommandRateHook.SetsTwoT(data, 0, Math.Min(data.Length, award.BplLength));
@@ -3635,7 +3649,7 @@ namespace NF2BiosTool
                 TweaksRoomButton.IsEnabled = count > 0;
                 ShowRoomStatus(st);
                 RoomCard.State = st.Unsupported + (count > 0 ? " Make room can reuse " + count +
-                    " hidden blank records for settings on existing pages (experimental)." : "");
+                    " hidden blank records for settings on existing pages (experimental). A Setup extension can use them too and holds many more settings." : "");
                 return;
             }
             if (st.Unsupported != null)
@@ -3658,7 +3672,7 @@ namespace NF2BiosTool
             if (st.ExtensionOffset < 0 && setup != null && (st.Relocated || st.BlanksOnly)) RefreshCrHook(award, st, st.CommandRateChoices(setup));
             if (st.BlanksOnly)
             {
-                RoomCard.State = "Hidden slot reuse enabled. Room for " + st.FreeSettings + " more settings on existing pages." +
+                RoomCard.State = "Hidden slot reuse enabled. Room for " + st.FreeSettings + " more settings on existing pages" + (st.NoRoom && st.Available.Count > 0 ? ", or for a Setup extension with many more." : ".") +
                     (st.CanAddRange ? " Make room can add " + st.ExtraRecords + " more records, also for a page or an extension (experimental)." : "");
                 return;
             }
@@ -3866,8 +3880,9 @@ namespace NF2BiosTool
                 var cmos = AwardSetup.ParseCmos(sys, SafeData(LanguageModule(award)), TweaksMenu.PageModuleOf(award));
                 bool own = info.Setup.OwnItem;
                 var item = own ? MultiplierItem.Follow(cmos, info.Setup.Index, info.Setup.Mask | info.Setup.Mark) : null;
-                if (own && item == null && pendingExtension != null &&     // staged extension edits come into the image later
-                    pendingExtension.Settings.Any(x => !x.IsLabelLine && x.Item.Name.Trim() == MultiplierItem.Label)) return;
+                if (own && item == null && (liftedExtension ||     // it may be on the extension, which comes back after the edit
+                    (pendingExtension != null &&     // staged extension edits come into the image later
+                    pendingExtension.Settings.Any(x => !x.IsLabelLine && x.Item.Name.Trim() == MultiplierItem.Label)))) return;
                 var choice = !own ? MultiplierItem.Native(sys, SafeData(LanguageModule(award)), SafeData(ExtModule(award)), award.BootImage(), cmos, pendingExtension == null ? null : pendingExtension.Settings, info.Setup)
                     : item == null ? null : MultiplierItem.Choice(item.CmosIndex, item.CmosMask, cmos.Upper);
                 if (choice != null && choice.SameAs(info.Setup) && !MultiplierPinsMissing(award, info) && MultiplierPost.IsInstalled(sys, info.Port, choice.MarkIndex, choice.Mark)) return;
@@ -4940,7 +4955,7 @@ namespace NF2BiosTool
             {
                 if (slots == 0 || !Dialogs.Confirm(this, "Reuse blank records",
                     "Reuse " + slots + " hidden blank records for settings on existing pages? Their runtime purpose is unverified. " +
-                    "Original records are backed up in the language module. New pages cannot be added.", "Enable reuse", "Cancel")) return;
+                    "Original records are backed up in the language module. New pages cannot be added, but a Setup extension with pages of its own can: it needs one free slot.", "Enable reuse", "Cancel")) return;
                 reuseBlanks = true;
             }
             else if (st.CanPackExtra || slots > 0)
@@ -5361,6 +5376,8 @@ namespace NF2BiosTool
         {
             public string Name, Help, Cmos, Mask, KeyInMax;
             public bool KeyIn, KeyInHex, Relative, Early, HasHiddenOptions;
+            /// <summary>The running value beside the setting (Setup extension); null = the setting's kind of page has it elsewhere.</summary>
+            public bool? ShowCurrent;
             public List<TweakOptionRow> Options = new List<TweakOptionRow>();
             public List<TweakWriteRow> Writes = new List<TweakWriteRow>();
         }

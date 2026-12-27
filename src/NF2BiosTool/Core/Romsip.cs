@@ -53,6 +53,45 @@ namespace NF2BiosTool.Core
             return bestStart;
         }
 
+        /// <summary>
+        /// The tables of the oldest nForce2 BIOSes (NF7 1.x, NF7 d10, A7N8X 1002-1003, 8RDA+ 2C10-3129): bytes 80h-FFh only, back to back
+        /// without a signature. The code that copies one over the raw table names them:
+        ///   mov si,table (one per table) ... add di,70h / mov ecx,80h / rep movsb
+        /// Returns the first table's offset in the E000 half, or -1.
+        /// </summary>
+        public static int FindHalfTables(byte[] sys, out int count)
+        {
+            byte[] copy = { 0x83, 0xC7, 0x70, 0x66, 0xB9, HalfSize, 0x00, 0x00, 0x00, 0xF3, 0xA4 };
+            count = 0;
+            int found = -1;
+            for (int i = 0x40; sys != null && i + copy.Length <= Math.Min(sys.Length, 0x10000); i++)
+            {
+                int k = 0;
+                while (k < copy.Length && sys[i + k] == copy[k]) k++;
+                if (k < copy.Length) continue;
+                if (found >= 0) { count = 0; return -1; }
+                var tables = new SortedSet<int>();
+                for (int p = i - 0x30; p + 3 <= i; p++)
+                    if (sys[p] == 0xBE) tables.Add(sys[p + 1] | sys[p + 2] << 8);
+                // Every reference must be one of an unbroken row of 4 or 6 tables behind the code
+                int first = tables.Count > 0 ? tables.Min : 0;
+                if (tables.Count != 4 && tables.Count != 6 || first < i || tables.Max + HalfSize > 0x10000 ||
+                    tables.Max != first + (tables.Count - 1) * HalfSize) return -1;
+                foreach (int t in tables)
+                {
+                    if ((t - first) % HalfSize != 0) return -1;
+                    // the CPU's start bit is always 1, the last SIP byte uses two bits
+                    for (int row = t; row < t + HalfSize; row += 8)
+                        if ((sys[row] & 1) == 0 || sys[row + 4] > 3) return -1;
+                }
+                found = first;
+                count = tables.Count;
+            }
+            return found;
+        }
+
+        public const int HalfSize = 0x80;
+
         public static byte[][] Split(byte[] data)
         {
             if (data.Length == 0 || data.Length % TableSize != 0)
@@ -172,12 +211,17 @@ namespace NF2BiosTool.Core
         // Match the same run AwardBios.ParseRomsip will select after replacement.
         internal static bool MatchesSystemModule(byte[][] current, byte[] replacement)
         {
-            int count;
+            int count, first = 0;
             int start = FindTableRun(replacement, out count);
+            if (start < 0)
+            {
+                start = FindHalfTables(replacement, out count);
+                first = HalfSize;
+            }
             if (count != current.Length) return false;
             for (int t = 0; t < count; t++)
-                for (int i = 0; i < TableSize; i++)
-                    if (current[t][i] != replacement[start + t * TableSize + i]) return false;
+                for (int i = first; i < TableSize; i++)
+                    if (current[t][i] != replacement[start + t * (TableSize - first) + i - first]) return false;
             return true;
         }
 

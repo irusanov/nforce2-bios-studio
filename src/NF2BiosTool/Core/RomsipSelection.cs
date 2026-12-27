@@ -53,13 +53,13 @@ namespace NF2BiosTool.Core
         private const int CodeSeg = 0xE000;
 
         /// <summary>Reads the table roles. Never throws: an unknown layout gives Identified = false and positional pairs.</summary>
-        public static Result Detect(byte[] sys, byte[] ext, byte[] lang, int tablesOffset, int count)
+        public static Result Detect(byte[] sys, byte[] ext, byte[] lang, int tablesOffset, int count, int stride = Romsip.TableSize)
         {
             var r = new Result();
             for (int i = 0; i < count; i++) r.Roles.Add(new TableRole { Index = i, Used = true, Group = "G" + (i / 2 + 1), GroupIndex = i / 2, PairSecond = i % 2 == 1 });
             try
             {
-                DetectInto(r, sys, ext, lang, tablesOffset, count);
+                DetectInto(r, sys, ext, lang, tablesOffset, count, stride);
             }
             catch (Exception e)
             {
@@ -81,7 +81,7 @@ namespace NF2BiosTool.Core
             return r;
         }
 
-        private static void DetectInto(Result r, byte[] sys, byte[] ext, byte[] lang, int tablesOffset, int count)
+        private static void DetectInto(Result r, byte[] sys, byte[] ext, byte[] lang, int tablesOffset, int count, int stride)
         {
             if (sys == null || sys.Length < 0x20000 || tablesOffset < 0 || count <= 0) { r.Error = "no tables"; return; }
             int seg = tablesOffset < 0x10000 ? 0 : 0x10000;
@@ -91,7 +91,7 @@ namespace NF2BiosTool.Core
             var refs = new List<KeyValuePair<int, int>>();
             for (int k = 0; k < count; k++)
             {
-                int imm = (tablesOffset + k * 0x100) & 0xFFFF;
+                int imm = (tablesOffset + k * stride) & 0xFFFF;
                 for (int o = seg; o + 3 <= seg + 0x10000; o++)
                     if (sys[o] == 0xBE && sys[o + 1] == (byte)imm && sys[o + 2] == (byte)(imm >> 8)) refs.Add(new KeyValuePair<int, int>(o - seg, k));
             }
@@ -110,7 +110,7 @@ namespace NF2BiosTool.Core
             int first = cluster[0].Key, last = cluster[cluster.Count - 1].Key;
             int join = last + 3;   // every path continues after the last mov si
             var tableAt = new Dictionary<int, int>();
-            foreach (var kv in refs) tableAt[(tablesOffset + kv.Value * 0x100) & 0xFFFF] = kv.Value;
+            foreach (var kv in refs) tableAt[(tablesOffset + kv.Value * stride) & 0xFFFF] = kv.Value;
 
             // entry: first dispatcher return after "push 3000h / pop es" before the refs
             int entry = -1;

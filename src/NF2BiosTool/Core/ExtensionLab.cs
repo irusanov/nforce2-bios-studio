@@ -154,6 +154,14 @@ namespace NF2BiosTool.Core
             var u = new Machine(0x200000);
             u.Cpu.Mem[0x100000] = (byte)'A';   // A20 enabled
             u.Cpu.Flash = (byte[])flash.Clone();
+            // Early ASUS, Jetway and MSI Delta-ILSR code switches to protected mode for a moment to reach all memory through DS
+            u.Cpu.SegmentLimitSwitch = u.Cpu.DescriptorBases = true;
+            // Early EPoX code clears the screen or moves the cursor in between; that changes nothing here
+            u.Interrupt = n =>
+            {
+                int function = u.Reg(AX) >> 8;
+                Check(n == 0x10 && function <= 0x0F, string.Format("Unexpected interrupt {0:x} AX={1:x4}", n, u.Reg(AX)));
+            };
             u.Write(0xe0000, system);
             u.Write(0x10000, ext);
             var bank = staged.Take(128).Concat(new byte[128]).ToArray();
@@ -184,8 +192,9 @@ namespace NF2BiosTool.Core
                 Check(size == 8, string.Format("Unexpected CMOS IN {0:x}", port));
                 return cmos[index[(port - 0x70) / 2]];
             };
+            // ECS has no second system BIOS call after the save: it clears the screen and goes to the shared exit.
             // The second branch handles No. Both it and Escape return without saving.
-            int work = Locate(ext, @"\xe8..\x8b\x46\x30\x89\x46\x17\x80\x66\x14\x3d" + @".{18,30}\x75.\x9a..\x00\xe0\x68..\xe8..\x9a..\x00\xe0");
+            int work = Locate(ext, @"\xe8..\x8b\x46\x30\x89\x46\x17\x80\x66\x14\x3d" + @".{18,30}\x75.\x9a..\x00\xe0\x68..\xe8..(?:\x9a..\x00\xe0|\xe8..\xeb.\xc3)");
             int decision = work - 4;
             bool separate = !(ext[decision] == 0x75 && ext[decision + 2] == 0x72);
             if (separate)
@@ -196,7 +205,7 @@ namespace NF2BiosTool.Core
                 Check(callers.Count == 1, "No unique confirmation call to Save & Exit");
                 decision = callers[0];
             }
-            int gate = work + Locate(Slice(ext, work, 65), @"\x75.\x9a..\x00\xe0\x68..\xe8..\x9a..\x00\xe0");
+            int gate = work + Locate(Slice(ext, work, 65), @"\x75.\x9a..\x00\xe0\x68..\xe8..(?:\x9a..\x00\xe0|\xe8..\xeb.\xc3)");
             int guard = gate + (short)Word(ext, gate - 2);
             Check(ext[guard] == 0x80 && ext[guard + 1] == 0xbe && ext[guard + 4] == 0xaa && ext[guard + 5] == 0xc3, "Unknown POST Setup guard");
             u.Cpu.Wr8(0x1000 + (uint)Word(ext, guard + 2), 0xaa);
@@ -409,9 +418,9 @@ namespace NF2BiosTool.Core
                 u.Write(0xb8000, parentScreen);
 
                 // REPE CMPSB can skip literal matches. Compare actual firmware scans.
-                u.Cpu.Wr8(0xf0000 + (uint)launcher + 25, 0);
+                u.Cpu.Wr8(0xf0000 + (uint)callback - 12, 0);
                 var baseline = Scan();
-                u.Cpu.Wr8(0xf0000 + (uint)launcher + 25, (byte)'$');
+                u.Cpu.Wr8(0xf0000 + (uint)callback - 12, (byte)'$');
                 var pairs = Scan();
                 Check(pairs.Where(x => x.Item1 == launcher).Select(x => x.Item2).SequenceEqual(new[] { callback }), "Launcher not registered");
                 Check(baseline.SequenceEqual(pairs.Where(x => x.Item1 != launcher)), "Other actions changed");
@@ -553,15 +562,15 @@ namespace NF2BiosTool.Core
             }
 
             // The BIOS's flash read routine switches CPU modes, which the emulator doesn't: ESI = 16-byte aligned offset with
-            // the 64 KB bank in bits 0-3, ES:DI, ECX bytes. The real call gate around it does run.
+            // the 64 KB bank in bits 0-3, ES:DI, ECX bytes (EPoX: see FlashReader). The real call gate around it does run.
             void HookFlashRead()
             {
-                int read = RomsipProfiles.Detect(system, flash).ReadFn;
-                if (read <= 0) return;
-                u.Hooks[0xf0000 + (uint)read] = () =>
+                var read = FlashReader.Detect(system, flash);
+                if (read == null) return;
+                u.Hooks[0xf0000 + (uint)read.Address] = () =>
                 {
                     uint esi = u.Cpu.R[SI], count = u.Cpu.R[CX];
-                    Check((u.Cpu.Flags & X86Cpu.IF) == 0 && count == 16 && esi >> 16 != 0 && (esi & 15) == 7, "Unexpected flash read");
+                    Check((u.Cpu.Flags & X86Cpu.IF) == 0 && count == (read.Dwords ? 4 : 16) && esi >> 16 == 0xFFFF && (esi & 15) == (read.Banked ? 7 : 0), "Unexpected flash read");
                     u.Write(X86Cpu.Linear(u.Cpu.S[ES], u.Reg(DI)), Slice(flash, flash.Length - 0x10000 + (int)(esi & 0xFFF0), 16));
                     u.Cpu.Ip = u.Cpu.Pop(16);
                 };

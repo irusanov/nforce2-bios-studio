@@ -490,8 +490,10 @@ namespace NF2BiosTool
             int table = set.Settings.Count(x => x.Writes.Any(w => w.IsRomsip));
             if (table > 0)
             {
-                bool profiles = award.RomsipProfilesInfo.State == RomsipProfiles.HookState.Applied || set.Settings.Any(x => x.Profiles.Count > 0);
-                notes.Add(table + (profiles ? " setting(s) are patched into the selected ROMSIP table: Save and Exit programs the flash slot again and resets. If a value stops the board, clear CMOS to start on the fail-safe table, then change it and save. Keep a way to reflash for extreme values."
+                var romsip = award.RomsipProfilesInfo;
+                bool profiles = romsip.State == RomsipProfiles.HookState.Applied || set.Settings.Any(x => x.Profiles.Count > 0);
+                notes.Add(table + (!romsip.Supported ? " setting(s) are applied by the ROMSIP table and will do nothing on this board: " + romsip.Reason + ". You can leave them out when applying the page."
+                    : profiles ? " setting(s) are patched into the selected ROMSIP table: Save and Exit programs the flash slot again and resets. If a value stops the board, clear CMOS to start on the fail-safe table, then change it and save. Keep a way to reflash for extreme values."
                     : " setting(s) change the ROMSIP table and do nothing until the ROMSIP profile selector is installed (ROMSIP tab, Profiles, Setup profiles)."));
             }
             bool cr = set.Settings.Any(x => x.IsCommandRate);
@@ -653,6 +655,7 @@ namespace NF2BiosTool
                 MainWindow.TweakSettingData Read()
                 {
                     var data = ReadTweakSetting(-1);
+                    data.ShowCurrent = index >= 0 && set.Settings[index].ShowsCurrent;
                     if (index < 0) return data;
                     var x = set.Settings[index];
                     var def = x.Item;
@@ -682,13 +685,13 @@ namespace NF2BiosTool
                         // a copy: a setting the set refuses leaves the draft as it was, renamed parents included
                         var copy = TweakSet.FromXml(set.ToXml());
                         copy.Name=name.Text;
+                        // the dialog does not show these: status, defaults, hidden options, ROMSIP profiles, parent...
+                        if (index >= 0) parsed.KeepDetails(set.Settings[index]);
+                        parsed.ShowsCurrent=d.ShowCurrent == true && LiveValues.ExtensionField(parsed)!=null;
                         if (index < 0) copy.Settings.Add(parsed);
                         else
                         {
                             var old=set.Settings[index];
-                            // the dialog does not show these: status, defaults, hidden options, ROMSIP profiles, parent...
-                            parsed.KeepDetails(old);
-                            parsed.ExtensionCurrent=old.ExtensionCurrent && LiveValues.ExtensionField(parsed)!=null;
                             copy.Settings[index] = parsed;
                             // sub-items follow a renamed parent
                             foreach (var child in copy.Settings.Where(c=>c.DependsOn==old.Item.Name && (c.DependsOnPage ?? "")==old.ExtensionPage))
@@ -1009,12 +1012,38 @@ namespace NF2BiosTool
             footer.Children.Add(apply);
             bool busy = false;
             win.Closing += (s,e) => e.Cancel = busy;
+            // Boards without the ROMSIP profile hook: asked once for the whole set, and again only when more such settings were added.
+            int keptIdle = editing ? set.NeedRomsipHook().Count(x => x.Profiles.Count == 0) : 0;
+            bool LeaveOutRomsip()
+            {
+                var romsip = award.RomsipProfilesInfo;
+                if (romsip.State != RomsipProfiles.HookState.Unsupported || romsip.InvalidHook) return true;
+                var idle = set.NeedRomsipHook();
+                var selectors = idle.Where(x => x.Profiles.Count > 0).ToList();
+                if (selectors.Count == 0 && idle.Count <= keptIdle) return true;
+                var choices = new System.Collections.Generic.List<DialogChoice> {
+                    new DialogChoice("Leave them out",MessageBoxResult.Yes,ChoiceStyle.Primary) { IsDefault=true, Description="Remove them from the page and keep the other settings." }
+                };
+                if (idle.Count > selectors.Count)
+                    choices.Add(new DialogChoice("Keep them to show values",MessageBoxResult.No) { Description="They show the current value, but changing them does nothing. They take room in the BIOS." +
+                        (selectors.Count > 0 ? " The profile selector is left out." : "") });
+                choices.Add(DialogChoice.Cancel());
+                var answer = Dialogs.Ask(win,DialogKind.Question,"ROMSIP table settings",idle.Count + (idle.Count == 1 ? " setting of this page is" : " settings of this page are") +
+                    " applied by the ROMSIP table, which is not possible on this board: " + romsip.Reason + ".",string.Join("\n",idle.Select(x => x.Item.Name.Trim())),choices.ToArray());
+                if (answer != MessageBoxResult.Yes && answer != MessageBoxResult.No) return false;
+                set.RemoveWithLabels(answer == MessageBoxResult.Yes ? idle : selectors);
+                keptIdle = set.NeedRomsipHook().Count;
+                if (set.Settings.Any(x => !x.IsLabelLine)) { Refresh(0); return true; }
+                Refresh(-1);
+                throw new InvalidOperationException("No settings are left on the page.");
+            }
             apply.Click += async (sender,args) => {
                 try
                 {
                     set.Name = name.Text.Trim();
                     if (set.Name.Length == 0 || set.Name.Any(c => c<32 || c>126))
                         throw new ArgumentException("Enter a printable ASCII menu label.");
+                    if (!LeaveOutRomsip()) return;
                     ushort target=0;
                     if (!award.UsesLateHook && set.Settings.Any(x=>!x.Early && x.Writes.Count>0) && (!editing || award.ExtensionRom==null))
                     {
@@ -1100,12 +1129,12 @@ namespace NF2BiosTool
                             var picker=new CheckListDialog("Current values",
                                 "Show the running value beside each option, even on Auto. The BIOS decodes the first register field and shows a number when no unique label fits. For ROMSIP bits that no register reports, it shows the byte from the table the chipset loaded. The preview uses question marks. Experimental.",
                                 choices.Select(x=>LiveValues.ExtensionField(x).Description).ToList(),
-                                choices.Select(x=>x.ExtensionCurrent).ToList(),"Apply") { Owner=win };
+                                choices.Select(x=>x.ShowsCurrent).ToList(),"Apply") { Owner=win };
                             if (picker.ShowDialog()==true)
                                 for (int k=0;k<choices.Count;k++)
                                 {
-                                    changed|=choices[k].ExtensionCurrent!=picker.Checked[k];
-                                    choices[k].ExtensionCurrent=picker.Checked[k];
+                                    changed|=choices[k].ShowsCurrent!=picker.Checked[k];
+                                    choices[k].ShowsCurrent=picker.Checked[k];
                                 }
                         }
                         if (i>=0 && (command.StartsWith("Gap") || command.StartsWith("Indent")))

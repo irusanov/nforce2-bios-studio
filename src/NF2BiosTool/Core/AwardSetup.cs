@@ -253,6 +253,8 @@ namespace NF2BiosTool.Core
         public List<SetupItem> Items { get; } = new List<SetupItem>();
         public string ReservedReason { get; set; }
         public bool BoardReserved { get; internal set; }
+        /// <summary>Reserved only as the mark of the multiplier patch: the tool's own "CPU Multiplier" item may keep it as its top bit.</summary>
+        public bool MultiplierMark { get; internal set; }
     }
 
     /// <summary>Which setup item uses which CMOS bit; filled by the setup parser of each BIOS family.</summary>
@@ -465,7 +467,7 @@ namespace NF2BiosTool.Core
                 {
                     var launch = new ScreenItem();
                     launch.Extension = SetupScreen.ReadExtension(systemBios, language,
-                        F000 + state.RangeEnd + 12, launch, page ?? Array.Empty<byte>());
+                        F000 + state.ExtensionStub, launch, page ?? Array.Empty<byte>());
                     if (launch.Extension == null)
                         throw new FormatException("Cannot verify Setup extension CMOS assignments.");
                     string title = setup.Items.Single(x => x.Offset == state.ExtensionOffset).Name.Trim();
@@ -489,11 +491,13 @@ namespace NF2BiosTool.Core
         /// <summary>
         /// The range table is a list of (start, end) word pairs, each followed by a 0000h word,
         /// ending with FFFFh (NF7 v27: F000:2203). Every range must hold whole 25-byte records.
-        /// The candidate with the most records wins (the tail of the real table also matches).
+        /// Its own offset is the second word behind it. The candidate with that word wins (8RDA2C10 has bytes that look like a longer
+        /// table), then the one with the most records (the tail of the real table also matches).
         /// </summary>
         private void FindRanges(byte[] sb)
         {
             int best = -1, bestCount = 0;
+            bool bestNamed = false;
             List<KeyValuePair<int, int>> bestRanges = null;
 
             for (int o = 0; o + 8 <= 0x10000; o++)
@@ -501,9 +505,13 @@ namespace NF2BiosTool.Core
                 var ranges = TryRangeTable(sb, o);
                 if (ranges == null || ranges.Count < 2) continue;
                 int count = ranges.Sum(r => (r.Value - r.Key) / SetupItem.RecordSize);
-                if (count > bestCount)
+                int end = o;
+                while (Word(sb, F000 + end) != 0xFFFF) end += Word(sb, F000 + end) == 0 ? 2 : 4;
+                bool named = end + 6 <= 0x10000 && Word(sb, F000 + end + 4) == o;
+                if (named != bestNamed ? named : count > bestCount)
                 {
                     best = o;
+                    bestNamed = named;
                     bestCount = count;
                     bestRanges = ranges;
                 }
@@ -583,6 +591,7 @@ namespace NF2BiosTool.Core
                     {
                         Bits[markIndex, b].State = CmosBitState.Reserved;
                         Bits[markIndex, b].ReservedReason = "Multiplier patch: marks a running attempt at startup";
+                        Bits[markIndex, b].MultiplierMark = true;
                     }
             foreach (var h in HeldBits ?? new List<Tuple<int, int, string>>())
                 if (h.Item1 >= 0 && h.Item1 < MapSize)
@@ -591,6 +600,7 @@ namespace NF2BiosTool.Core
                         {
                             Bits[h.Item1, b].State = CmosBitState.Reserved;
                             Bits[h.Item1, b].ReservedReason = h.Item3;
+                            Bits[h.Item1, b].MultiplierMark = false;
                         }
 
             foreach (int block in IdeGeometryBlocks(system))

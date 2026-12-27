@@ -82,6 +82,9 @@ namespace NF2BiosTool.Core
             public List<Profile> Profiles = new List<Profile>();
             public byte[] OriginalCheck;
 
+            /// <summary>An EPoX BIOS (RomsipEpox.cs): the hook is made when the image is packed, the records here are all there is of it.</summary>
+            internal EpoxSite Epox;
+
             /// <summary>An AMI image: RomsipAmi stores the tables, a setting of the setup chooses one.</summary>
             public bool Ami;
             /// <summary>Characters of a label that fit.</summary>
@@ -102,10 +105,14 @@ namespace NF2BiosTool.Core
                 switch (State)
                 {
                     case HookState.Applied:
+                        if (Epox != null) return string.Format("{0} profile(s) on CMOS {1:X2}h mask {2:X2}h (0 = Auto); EPoX hook in awardext.rom, called from E000:{3:X4} and E000:{4:X4}; kept from the slot: {5}",
+                            Profiles.Count, CmosIndex, CmosMask, Epox.Copy, Epox.Check, KeptText);
                         if (Legacy) return "Older ROMSIP hook. Reapply or remove profiles before saving to prevent repeated flash updates.";
                         return string.Format("{0} profile(s) on CMOS {1:X2}h mask {2:X2}h (0 = Auto); copy hook{3} E000:{4}, check hook E000:{5:X4}; kept from the slot: {6}",
                             Profiles.Count, CmosIndex, CmosMask, Copies.Count > 1 ? "s" : "", Sites, CheckSite, KeptText);
                     case HookState.Ready:
+                        if (Epox != null) return string.Format("Ready: room for {0} profiles; EPoX hook in awardext.rom, called from E000:{1:X4} and E000:{2:X4}; kept from the slot: {3}",
+                            Capacity, Epox.Copy, Epox.Check, KeptText);
                         return string.Format("Ready: room for {0} profiles; copy E000:{1}, check E000:{2:X4}; kept from the slot: {3}",
                             Capacity, Sites, CheckSite, KeptText);
                     default:
@@ -148,6 +155,17 @@ namespace NF2BiosTool.Core
                 info.InvalidHook = true;
                 info.State = HookState.Unsupported;
                 info.Reason = "The ROMSIP profile hook and flash records do not match.";
+            }
+            if (info.State == HookState.Unsupported && !info.InvalidHook && info.Copies.Count == 0)
+            {
+                var reader = FlashReader.Find(sys);
+                if (reader != null && !reader.Common)
+                {
+                    string reason;
+                    var epox = FindEpox(sys, out reason);
+                    if (epox != null) return DetectEpox(sys, image, new Info { State = HookState.Unsupported }, epox);
+                    info.Reason = reason;
+                }
             }
             return info;
         }
@@ -212,6 +230,9 @@ namespace NF2BiosTool.Core
             int rf = Find(sys, info.CheckEntry, info.CheckSite, new[] { 0x66, 0xB9, 0x20, 0x00, 0x00, 0x00, 0x66, 0x33, 0xFF, 0x0E, 0x68, -1, -1, 0x68, -1, -1, 0xEA, 0x00, 0x80, 0x00, 0xE0 });
             if (rf < 0) { info.Reason = "the flash read call in the check was not found"; return info; }
             info.ReadFn = W(sys, rf + 14);
+            // the hook passes its counts in bytes
+            var reader = FlashReader.Find(sys);
+            if (reader != null && reader.Address == info.ReadFn && !reader.Common) { info.Reason = "the flash read routine takes other arguments than the hook code uses"; return info; }
 
             int e = MultiplierPost.PaddingEnd(sys);
             while (e > 0x8000 && sys[e - 1] == 0xFF) e--;
@@ -406,6 +427,8 @@ namespace NF2BiosTool.Core
                 if (pr.Table == null || pr.Table.Length != 0x100 || !Romsip.IsTableAt(pr.Table, 0))
                     throw new InvalidOperationException("Profile '" + pr.Label + "' is not a 256-byte ROMSIP table.");
 
+            if (Detect(sys, image).Epox != null) return ApplyEpox(sys, ext, image, profiles, cmosIndex, cmosMask, requiresSelector);
+
             byte[] sys0 = (byte[])sys.Clone(), img0 = (byte[])image.Clone();
             var log = new List<string>();
             try
@@ -471,6 +494,7 @@ namespace NF2BiosTool.Core
         {
             var info = Detect(sys, image);
             if (info.State != HookState.Applied) throw new InvalidOperationException("No ROMSIP profiles are installed.");
+            if (info.Epox != null) return RemoveEpox(image);
             Buffer.BlockCopy(info.OriginalCheck, 0, sys, info.CheckSite, 3);
             foreach (var cp in info.Copies) Buffer.BlockCopy(cp.Original, 0, sys, cp.Site, 7);
             for (int i = 0; i < info.BlockLength; i++) sys[info.Block + i] = 0xFF;
@@ -527,12 +551,13 @@ namespace NF2BiosTool.Core
 
         internal static void RefreshStockTables(byte[] sys, Info info)
         {
-            if (info.State == HookState.Applied && info.Format >= 3)
+            if (info.State == HookState.Applied && info.Epox == null && info.Format >= 3)
                 WriteU16(sys, info.Block + DCustom, (ushort)CustomProfiles(sys, info, info.Profiles));
         }
 
         internal static bool SameHook(byte[] current, Info old, byte[] proposed, Info next)
         {
+            if (old.Epox != null || next.Epox != null) return old.Epox != null && next.Epox != null;    // made anew when packed
             // Detect has independently verified both blocks. Only the derived
             // stock membership mask may change when the source library changes.
             if (old.Block != next.Block || old.BlockLength != next.BlockLength || old.Format != next.Format)
@@ -787,6 +812,7 @@ namespace NF2BiosTool.Core
         {
             var info = Detect(sys, image);
             if (info.State != HookState.Applied) return "no profiles installed";
+            if (info.Epox != null) return VerifyEpox(sys, ext, image, log);
             if (info.Legacy) return "Reapply the profiles to upgrade the Auto check.";
             var lang = (byte[])null;
             var setup = AwardSetup.Parse(sys, lang);
@@ -1131,6 +1157,7 @@ namespace NF2BiosTool.Core
             private int l = -1, h = -1;
             private uint pciAddr;
             public bool Strap;
+            public int Revision = 0xC1;
             public Bus(byte[] lo, byte[] hi) { this.lo = lo; this.hi = hi; }
 
             public uint PortIn(ushort port, int size)
@@ -1156,7 +1183,7 @@ namespace NF2BiosTool.Core
                 int reg = (int)(addr & 0xFC);
                 int devfn = (int)((addr >> 8) & 0xFF);
                 if (devfn != 0) return 0;
-                if (reg == 0x08) return 0x060000C1;
+                if (reg == 0x08) return 0x06000000u | (uint)Revision;
                 if (reg == 0xF0) return Strap ? 0x0Fu : 0u;
                 return 0;
             }

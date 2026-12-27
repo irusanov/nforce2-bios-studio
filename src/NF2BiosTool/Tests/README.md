@@ -14,6 +14,7 @@ csc /nologo /langversion:7.3 /r:System.Xml.Linq.dll /define:SUBITEM_GATE_TEST /o
 The sub-item gate test emulates the option ROM's gate routine (with and without the upper CMOS bank) and the early hook's gate checks against the reference model, reads the gates back, and checks that NF7 v27's stock parent/child links become gates and that saving gates a table ROM field. To also check an extension page, build Tests\SubItemGates.nf2tweaks with the extension lab (`"%TEMP%\AwardPageLab.exe" --validate NF7D_27.BIN Tests\SubItemGates.nf2tweaks auto gates.bin`, built below; the image starts at the file's second byte) and pass gates.bin as the third argument.
 
 Optionally append the path to W6570NMS.B72 as the third argument to exercise Award NVMM swaps, isolated module padding and the experimental four-record setup range.
+With the BPL folder it also puts a BPL built for a 256 KB board over an NVMM one and moves "CPU Multiplier" to a Setup extension.
 Append the pre-modded A7N8X-E_ED55_A6.BIN as the fourth argument to check tab navigation, option indentation and preservation of the tab layout after editing. Both additional images are read only.
 With NF7D_27.BIN and the BPL folder it also runs the setup program of that image (Core/AwardSetupScreen.cs): it opens the main pages, changes a value, opens a Setup extension, saves with F10 and starts again. Then it runs the startup of the image (Core/AwardStartup.cs) to the search for a system, into setup with DEL, and to the message about a wrong processor speed.
 With an AMIBIOS 8 image as the only argument it runs the setup program of that image instead: it opens every page the menus lead to and checks the drawn screens. It also adds settings with register writes to a new page, saves one with F10 in that setup program, and takes them out again. Settings that change the ROMSIP tables run against a model of the flash chip: a good write, failed writes, another kind of chip, nothing to change.
@@ -22,7 +23,12 @@ It also shows current values on a page, with made-up registers and the ROMSIP ta
 
 `ImageRegression.exe epox "..\..\Library\BPL" <images>` checks EPoX 8RDA+/8RDA3+ images only: it adds the extra setup range in the empty F000 area, fills every record and free slot, rebuilds, looks for all labels in the board's own Setup, and builds a Setup extension, where possible also with upper CMOS. It also checks that the upper CMOS range leaves the bytes alone that these BIOSes use themselves.
 
+`ImageRegression.exe epoxromsip "..\..\Library\BPL" <images>` checks only the ROMSIP profile hook of EPoX images (`Core/RomsipEpox.cs`; the `epox` run includes it).
+`RomsipEpox.asm` (assembled by `GenerateRomsipEpox.py`) is that code.
+
 `ImageRegression.exe bpl "..\..\Library\BPL" <images>` checks the BPL address conversion only. Pass at least two images with the same BPL build at different addresses, such as 8RD33A17.BIN and 8rda4729.bin (3.09 at F000:0000 and F000:3000): they must convert into each other byte for byte. It also puts every BPL of the folder into each 256 KB image and reopens it.
+
+`ImageRegression.exe boards "..\..\Library\BPL" <images>` checks what differs between boards, on any Award images: saving with a wrong copy of the modules checksum, half ROMSIP tables, the upper CMOS bytes the BIOS itself writes, the early register writes and the Command Rate hook on 256 KB images, and a Setup extension with one setting. Parts an image doesn't have are skipped and named.
 
 The first suite creates synthetic Award images. The second checks LH5 decoding, module export names and a synthetic AMI chain before testing the supplied NF7 image, including POST text and BIOS ID round trips. Pass the bundled Library\BPL folder as the second argument to also test the CPC files and the setup editing workflow. Those checks use the adjacent ROM and Tweaks folders to prepare a copy of the stock image and test hook ownership, partial merges, defaults and visibility after rebuilding. Run ImageRegression.exe without arguments to run only its synthetic checks. Neither suite flashes firmware.
 

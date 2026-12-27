@@ -17,6 +17,8 @@ namespace NF2BiosTool
     public sealed class RomsipEditorActions
     {
         public Func<object> ImageIdentity { get; set; }
+        /// <summary>First byte the image stores per table (80h on the oldest boards, else 0): the ones before it can't be edited.</summary>
+        public Func<int> FirstByte { get; set; }
         /// <summary>The image's tables now (null: none).</summary>
         public Func<byte[][]> Current { get; set; }
         /// <summary>The tables as the file was opened.</summary>
@@ -411,6 +413,17 @@ namespace NF2BiosTool
             }
         }
 
+        /// <summary>The bytes before this one can't be edited: the signature, or 00h-7Fh when the BIOS stores only the FID entries.</summary>
+        private int Locked { get { return Math.Max(4, actions.FirstByte?.Invoke() ?? 0); } }
+
+        private string LockedNote
+        {
+            get
+            {
+                return Locked > 4 ? "This BIOS stores only bytes 80h-FFh of its tables, 00h-7Fh can't be edited." : "The signature (00h-03h) can't be edited.";
+            }
+        }
+
         /// <summary>RWEverything-style bit editor for one byte, or for the 8-byte FID entry (with the S2K fields tinted and decoded).</summary>
         private void EditBits(int at, bool entry)
         {
@@ -420,7 +433,7 @@ namespace NF2BiosTool
             int start = entry ? at & ~7 : at, count = entry ? 8 : 1;
             var bytes = work[table].Skip(start).Take(count).ToArray();
             var labels = Enumerable.Range(start, count).Select(k => k.ToString("X2") + "h").ToArray();
-            var locked = Enumerable.Range(start, count).Select(k => k < 4).ToArray();
+            var locked = Enumerable.Range(start, count).Select(k => k < Locked).ToArray();
             var fields = new List<BitEditDialog.Field>();
             string title, note = null;
             if (entry)
@@ -494,7 +507,7 @@ namespace NF2BiosTool
         private void FillRange()
         {
             if (work == null || focused < 0) { status.Text = "Click a byte first."; return; }
-            if (SelStart < 4) { status.Text = "The selection includes the signature (00h-03h), which is read-only."; return; }
+            if (SelStart < Locked) { status.Text = "The selection includes read-only bytes. " + LockedNote; return; }
             var s = actions.Prompt?.Invoke("Fill selection", string.Format("Hex byte to write into {0:X2}h-{1:X2}h:", SelStart, SelEnd), work[table][focused].ToString("X2"));
             if (s == null) return;
             string error;
@@ -623,10 +636,10 @@ namespace NF2BiosTool
             t.Text = v.ToString("X2");
             // "image before edits": the edited bytes keep their amber background here too
             // "image before edits": the edited bytes keep their amber look here too
-            b.Background = differs ? Bg(diff) : inRange ? RangeBack : InCursorEntry(i) ? EntryBack : i < 4 ? LockedBack : CellBack;
+            b.Background = differs ? Bg(diff) : inRange ? RangeBack : InCursorEntry(i) ? EntryBack : i < Locked ? LockedBack : CellBack;
             b.BorderBrush = sel ? FocusBorder : differs ? Edge(diff) : CellBorder;
             b.BorderThickness = new Thickness(sel ? 2 : 1);
-            t.Foreground = differs ? Ink(diff) : i < 4 ? LockedText : Normal;
+            t.Foreground = differs ? Ink(diff) : i < Locked ? LockedText : Normal;
             t.FontWeight = differs ? FontWeights.Bold : FontWeights.Normal;
             b.ToolTip = differs ? string.Format("{0:X2}h: here {1:X2}h, working copy {2:X2}h", i, v, w) : Romsip.DescribeByte(i, v);
         }
@@ -771,7 +784,7 @@ namespace NF2BiosTool
             for (int k = 0; k < bytes.Count; k++)
             {
                 int at = start + k;
-                if (at < 4 && bytes[k] != work[table][at]) { status.Text = "Nothing pasted: it would change the signature (00h–03h)."; return; }
+                if (at < Locked && bytes[k] != work[table][at]) { status.Text = "Nothing pasted: it would change read-only bytes. " + LockedNote; return; }
                 next[table][at] = bytes[k];
             }
             int changed = Romsip.CountDifferences(new[] { work[table] }, new[] { next[table] });
@@ -795,8 +808,8 @@ namespace NF2BiosTool
         private void TypeDigit(char ch)
         {
             if (work == null || !Uri.IsHexDigit(ch)) return;
-            if (focused < 0) Select(4);
-            if (focused < 4) { status.Text = "The four signature bytes are read-only."; return; }
+            if (focused < 0) Select(Locked);
+            if (focused < Locked) { status.Text = LockedNote; return; }
             if (SelStart != SelEnd) Select(focused);
             typed += char.ToUpperInvariant(ch);
             if (typed.Length < 2) { Paint(focused); return; }
@@ -827,10 +840,10 @@ namespace NF2BiosTool
             bool inRange = SelStart != SelEnd && i >= SelStart && i <= SelEnd;
             t.Text = sel && typed.Length > 0 ? typed + "_" : v.ToString("X2");
             string diff = edited ? Edited : setDiff ? SetDiff : fileDiff ? FileDiff : null;   // edited > set > file
-            b.Background = diff != null ? Bg(diff) : inRange ? RangeBack : InCursorEntry(i) ? EntryBack : i < 4 ? LockedBack : CellBack;
+            b.Background = diff != null ? Bg(diff) : inRange ? RangeBack : InCursorEntry(i) ? EntryBack : i < Locked ? LockedBack : CellBack;
             b.BorderBrush = sel ? FocusBorder : diff != null ? Edge(diff) : CellBorder;
             b.BorderThickness = new Thickness(sel ? 2 : 1);
-            t.Foreground = diff != null ? Ink(diff) : i < 4 ? LockedText : Normal;
+            t.Foreground = diff != null ? Ink(diff) : i < Locked ? LockedText : Normal;
             t.FontWeight = diff != null ? FontWeights.Bold : FontWeights.Normal;
             if (edited || fileDiff || setDiff)
             {
@@ -984,7 +997,7 @@ namespace NF2BiosTool
             for (int k = 0; k < bytes.Length && start + k < Romsip.TableSize; k++)
             {
                 int at = start + k;
-                if (at < 4) continue;
+                if (at < Locked) continue;
                 if (next[target][at] != bytes[k]) n++;
                 next[target][at] = bytes[k];
             }

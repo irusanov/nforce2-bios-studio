@@ -122,7 +122,7 @@ namespace NF2BiosTool
             row.Status = Status(x.Status == TweaksMenu.ItemStatus.Hidden, !x.IsLabelLine && x.Status == TweaksMenu.ItemStatus.ShowOnly);
             row.Marks = Marks(x.SubItem == true, x.BlankLineAbove == true,
                 x.IsLabelLine ? 0 : set.Settings.Count(c => c != x && c.DependsOn == def.Name && (c.DependsOnPage ?? "") == x.ExtensionPage),
-                x.ExtensionCurrent, def.KeyInMax > 0 || x.HiddenOptions == null ? 0 : x.HiddenOptions.Count(h => h));
+                x.ShowsCurrent, def.KeyInMax > 0 || x.HiddenOptions == null ? 0 : x.HiddenOptions.Count(h => h));
             row.Gap = x.BlankLineAbove == true;
             row.DependsOn = DependsText(set, x);
             if (x.IsLabelLine) { row.Type = LabelLine; return row; }

@@ -75,9 +75,10 @@ namespace NF2BiosTool.Core
         public static Info Detect(byte[] img)
         {
             var info = new Info();
-            if (img == null || img.Length != ImageSize)
+            bool small = EarlyHook.IsSmall(img);
+            if (img == null || img.Length != ImageSize && !small)
             {
-                info.Reason = "needs a full 512 KB image";
+                info.Reason = "needs a 256 or 512 KB image";
                 return info;
             }
 
@@ -91,11 +92,23 @@ namespace NF2BiosTool.Core
             }
 
             int applied = 0;
+            int[] room = small ? SmallStubs(img, new[] { StubMax, StubMax }) : null;
             foreach (int s in spots)
             {
                 int blk = s & ~0xFFFF;
-                int stub;
-                if (s + 6 > img.Length || !StubAt.TryGetValue(blk, out stub))
+                int stub = -1;
+                if (small && s + 6 <= img.Length && blk == 0x30000)
+                {
+                    // 256 KB: both copies run in F000, and the stubs are wherever there was unused space
+                    if (img[s] == 0xE9) stub = blk | ((s + 3 + (short)ReadU16(img, s + 1)) & 0xFFFF);
+                    else if (room != null) stub = room[spots.IndexOf(s)];
+                    else
+                    {
+                        info.Reason = "no free space for the code next to the boot block";
+                        return info;
+                    }
+                }
+                else if (s + 6 > img.Length || !StubAt.TryGetValue(blk, out stub))
                 {
                     info.Reason = string.Format("spot {0:X}h is not in the E000 or F000 block", s);
                     return info;
@@ -106,7 +119,7 @@ namespace NF2BiosTool.Core
                 {
                     site.ReturnSi = ReadU16(img, s + 1);
                     site.Next = blk | ((s + 6 + (short)ReadU16(img, s + 4)) & 0xFFFF);
-                    if (!IsBlank(img, stub, StubMax))
+                    if (!small && !IsBlank(img, stub, StubMax))
                     {
                         info.Reason = string.Format("the stub area at {0:X}h is not empty", stub);
                         return info;
@@ -133,7 +146,7 @@ namespace NF2BiosTool.Core
 
             if (applied == 0)
             {
-                var consts = FindBases(img, 0x70000, img.Length - 0x70000);
+                var consts = FindBases(img, img.Length - 0x10000, 0x10000);
                 info.TwoTFirst = IsTwoT(img, consts);
                 if (consts.Count == 1) info.CrConstant = consts[0];
                 else info.Warning = "Cannot identify a unique Command Rate base.";
@@ -153,6 +166,20 @@ namespace NF2BiosTool.Core
                 info.Reason = "only one spot is hooked, or the two stubs differ";
             }
             return info;
+        }
+
+        /// <summary>
+        /// Places for the two stubs of a 256 KB image: the smallest unused part that holds both, so that the early register writes
+        /// keep the largest. One unused byte stays between and behind them (Remove looks at it). Null = no room.
+        /// </summary>
+        private static int[] SmallStubs(byte[] img, int[] lengths)
+        {
+            foreach (var part in EarlyHook.SmallRoom(img).OrderBy(r => r.Value))
+            {
+                int second = (part.Key + part.Value - lengths[1] - 1) & ~15, first = (second - lengths[0] - 1) & ~15;
+                if (first >= part.Key) return new[] { first, second };
+            }
+            return null;
         }
 
         private static List<int> FindBases(byte[] data, int start, int length)
@@ -192,7 +219,7 @@ namespace NF2BiosTool.Core
                     (img[end]==0xE9 || (img[end]==0xEA && img[end+5]==0x90) || (img[end]==0xBE && img[end+3]==0xE9 &&
                      ReadU16(img,end+1)==((ReadU16(img,end+7)-6)&0xffff))))
                     start=end;
-                spots.Add(start);
+                spots.Add(AfterBars(img, start, ReadU16(img, i + 9)));
             }
             // A short jump in the retry loop brings the JNC target one byte earlier.
             byte[] compact = { 0x8C, 0xC8, 0x8E, 0xD0, 0x73, 0x0F, 0xB3, 0x01, 0xBC };
@@ -204,7 +231,7 @@ namespace NF2BiosTool.Core
                     ReadU16(img, i + 15) != 0xC933 || ReadU16(img, i + 17) != 0xFEE2 ||
                     ReadU16(img, i + 19) != 0xF1EB) continue;
                 if (img[s] == 0xBE && ReadU16(img, s + 1) != ((ReadU16(img, i + 9) + 14) & 0xFFFF)) continue;
-                spots.Add(s);
+                spots.Add(AfterBars(img, s, ReadU16(img, i + 9)));
             }
             // Longer stackless retry path. JNC +1Dh lands directly on the
             // same six-byte mov si,return / jmp near sequence (or its hook).
@@ -223,10 +250,20 @@ namespace NF2BiosTool.Core
             return spots;
         }
 
-        private static bool BarWrite(byte[] image,int offset,byte register,byte value)
+        // MSI K7N2 Delta: the three PCI BAR writes are followed by the one "mov si,return / jmp near" (or a hook's jump)
+        private static int AfterBars(byte[] img, int start, int sp)
+        {
+            int end = start + 75;
+            if (end + 6 > img.Length || !BarWrite(img, start, 0x10, 0x51) || !BarWrite(img, start + 25, 0x50, 0x50) || !BarWrite(img, start + 50, 0x54, 0x50, 0x40)) return start;
+            bool stock = img[end] == 0xBE && img[end + 3] == 0xE9 && ReadU16(img, end + 1) == ((sp + 89) & 0xFFFF);
+            bool hooked = img[end] == 0xE9 && img[end + 3] == 0x90 && img[end + 4] == 0x90 && img[end + 5] == 0x90 || img[end] == 0xEA && img[end + 5] == 0x90;
+            return stock || hooked ? end : start;
+        }
+
+        private static bool BarWrite(byte[] image,int offset,byte register,byte value,byte low=0)
         {
             byte[] pattern = { 0x66,0xB8,0,0,0,0x80,0xB8,register,9,0xBA,0xF8,0x0C,0x66,
-                0xEF,0x66,0xB8,0,value,0,0,0x80,0xC2,4,0x66,0xEF };
+                0xEF,0x66,0xB8,low,value,0,0,0x80,0xC2,4,0x66,0xEF };
             return image.Skip(offset).Take(pattern.Length).SequenceEqual(pattern);
         }
 
@@ -385,9 +422,18 @@ namespace NF2BiosTool.Core
                 s.Conditions = conditions;
                 s.UpperFirst = first;
                 s.UpperCheck = check;
+            }
+            if (EarlyHook.IsSmall(img))
+            {
+                int[] at = SmallStubs(img, info.Sites.Select(s => SiteCode(s).Length).ToArray());
+                if (at == null) throw new InvalidOperationException("Insufficient blank space for the Command Rate parent checks.");
+                for (int i = 0; i < at.Length; i++) info.Sites[i].Stub = at[i];
+            }
+            foreach (var s in info.Sites)
+            {
                 byte[] stub = SiteCode(s);
                 if (conditions.Gates.Count > 7 || stub.Length > GatedMax ||
-                    (s.Stub < 0x70000 && s.Stub + stub.Length >= limit) || !IsBlank(img, s.Stub, stub.Length + 1))
+                    (s.Stub < limit && s.Stub + stub.Length >= limit) || !IsBlank(img, s.Stub, stub.Length + 1))
                     throw new InvalidOperationException("Insufficient blank space for the Command Rate parent checks.");
             }
             foreach (var s in info.Sites)

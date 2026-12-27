@@ -177,6 +177,10 @@ A set with another number of tables than the BIOS goes in through *Map set to ta
 table, or fill them *By role*, *By position*, with *Repeat set* or *One table or pair for all*. Then *Stage as edits* or
 *Apply to image*.
 
+The oldest BIOSes (NF7 v1.x and v2.0 d10, A7N8X and A7N8X Deluxe 1002 and 1003, 8RDA+ 2C10 to 3129) store only bytes 80h-FFh of
+each table, 128 bytes back to back; bytes 00h-7Fh are the same for all tables and come from the raw table in flash. The editor shows them
+in full and locks 00h-7Fh. A set applied there writes only its bytes 80h-FFh, and the log says so. ROMSIP profiles are not available on these images.
+
 Edits stay in the editor until *Apply to image*, also when you go to another page. Applying checks the table signatures first,
 then rebuilds the system module (Award) or the boot block (AMI). Changes made elsewhere in the tool keep the edits unless the
 image's tables changed.
@@ -218,7 +222,8 @@ BPL code only runs at the address it was built for, and that depends on the boar
 
 When the picked BPL is built for another address, *Selected* says so, and **Apply selected BPL** asks first and then changes
 the addresses in the code. So the 512 KB files in `Library\BPL` also work as a source for 256 KB images. To get the converted
-BPL as a file, apply it and use **Export current BPL...**.
+BPL as a file, apply it and use **Export current BPL...**. It works the other way round too: a BPL exported from a 256 KB image can go
+into a 512 KB one, also when that one holds an NVMM BPL now.
 
 - **No converted BPL has been started on a board yet.** Have a way to recover the flash chip.
 - NVMM 4.xx BPLs can't be converted, nor can builds the tool doesn't know (NVDAMC 2.74 to 2.83). They are refused.
@@ -289,6 +294,8 @@ Some 256 KB images use another layout, e.g. 8RDA4729 (detected the same way):
   The number of addresses must be that of a known build, otherwise the file is refused.
 - **ROMSIP:** the set the BIOS uses is inside the decompressed system BIOS module. The tool decompresses
   it, swaps the tables, recompresses it and rebuilds the module chain.
+- **Wrong checksum copy:** some modded 512 KB images (Hellfire, Merlin, Gigabyte F14/F17 betas) have the right sum at 6FFFEh but another
+  byte at 6FFFFh. *Overview* warns, and Save As puts the copy right. When the sum itself is wrong, saving stays disabled.
 - **Modules:** modules before the first changed one are kept byte for byte; the rest are written back to
   back like cbrom does.
 - **Notes and warnings** (*Overview*): a gray note states a fact about the image that needs no attention, such as the BPL
@@ -308,7 +315,7 @@ still limits available space.
 When normal relocation cannot fit, **Make room...** (*BIOS patches* page) can offer an experimental extra range
 on layouts with an empty range descriptor and blank space for at least three records:
 
-- immediately before the Phoenix header: four records;
+- immediately before the Phoenix header: four records (nine on 8RDA3I Pro and 8RDA6+ Pro, which have more space there);
 - in the largest empty area of the F000 segment, as on the EPoX 8RDA+/8RDA3+ boards: 9 records on the
   8RDA3+ TaiPan BIOS, 5 to 8 on the official ones. The area starts with a small tag ("NFT5").
 
@@ -627,9 +634,24 @@ bits 1:0). Its current value can be shown too.
   a setting gives every row the same one.
 - **Current values:** no documented register reports these bits. On a Setup extension page (not on a native page) the value in
   parentheses is read from the ROMSIP table in flash instead: the slot and multiplier row that D0F0 F0h says the chipset loaded
-  at reset, fail-safe slots included. It is the value in the table, not a register reading.
+  at reset, fail-safe slots included. It is the value in the table, not a register reading. The page calls the BIOS's own flash
+  read routine for it (`Core/FlashReader.cs`). EPoX passes it other arguments than the other boards: a count in dwords, and on
+  256 KB images no bank number. When no known routine is found, the build names all affected settings in one message.
+- **EPoX 8RDA+ and 8RDA3+:** the selector and the table settings work too, with code of their own (`Core/RomsipEpox.cs`). These
+  BIOSes keep the request for the update in CMOS C8h and have no free room in E000, so about 1 KB of code goes to the end of
+  `awardext.rom` when the image is saved. The *Modules* page shows the module without it. Supported are 8RDA+ BIOS 3609, 3827 and
+  4729 and the 8RDA3+ BIOSes with the same code. Older ones are refused with a message, and *Validate and apply* then asks once
+  whether to leave these settings out of the page or keep them to show values. Differences to other boards:
+  - The profiles always need a Setup item.
+  - On 256 KB images the tables lie in the free end of the BPL area, at most 13. Replacing the BPL keeps them. A BPL that needs that
+    room is refused until the profiles are removed.
+  - 256 KB images have little module space left (about 900 bytes on 4729 with the ROMSIP rows set). The whole
+    `EXT_Chipset_Settings` set does not fit there because of its early register writes.
+  - Checked in the emulator only, not on a board. The BIOS rewrites its flash after each such change, so keep a programmer or a spare chip.
+    *Run real setup* shows the request, but its flash chip is read-only.
 
-The code is `Core/RomsipOverrides.cs` and `Tests/RomsipOverride.asm` (assembled by `Tests/GenerateRomsipOverride.py`). Each save
+The code is `Core/RomsipOverrides.cs` and `Tests/RomsipOverride.asm` (assembled by `Tests/GenerateRomsipOverride.py`),
+for EPoX `Tests/RomsipEpox.asm` (`Tests/GenerateRomsipEpox.py`). Each save
 that changes it runs Award's own check and update code in the emulator with random settings. WRDATA and the ROMSIP row
 settings work on an AN7; other boards are not tested.
 
@@ -639,8 +661,8 @@ Enter 01–FF in hex. 00 means Auto and leaves the byte unchanged, so you cannot
 Enable upper CMOS for the new assignments (A4h–ADh). Check for conflicts before combining sets, especially
 with per-DIMM drive settings. An unstable override can prevent POST.
 
-For other key-in settings, select **Hex input and current value** to use hexadecimal on native and extension
-pages. Enter the maximum in decimal (255 for FF). Existing decimal settings keep their input format.
+For other key-in settings, select **Hex input** to use hexadecimal on native and extension
+pages. A current value is then shown in hex too. Enter the maximum in decimal (255 for FF). Existing decimal settings keep their input format.
 
 `nForce2 chipset tweaks (experimental).nf2tweaks`: Nforce2TWKR's chipset items the stock setup lacks, set by the option
 ROM: STPGNT Disconnect (D0F0 6Ch bit 31, Enabled also clears bit 28 and Disabled sets it, as the tweaker does; it
@@ -753,6 +775,9 @@ NF7 v27/v20, X1 and AN7 19 (AN7 has fewer free records: about 10 lines with the 
 per line through the emulator with the BIOS print routines stubbed, every printed value right, images rebuilt and
 verified. Not tested on a board; a wrong line could show garbage or hang setup (power off, nothing is saved).
 
+On a Setup extension page the value always stands beside the setting. Switch it per setting with **Show the current value** in the
+setting's own window, or for the whole page with *Current values...*.
+
 **When a native page runs out of records.** Studio can move the shared Current Values dispatcher
 and its four-byte entries to zero padding after a recognized PCI routing table and length word.
 It leaves the table, item offsets and dependency lists in place. The gap must pass size, boundary
@@ -791,7 +816,7 @@ the hook switches to 1T unless the setting asks for 2T.
 
 Without the hook the BPL decides: CPC on is 1T, CPC off is 2T.
 
-The hook patches both post-memory-init boot paths of the 512 KB image (NF7 v2.0: file 6D6CDh in the E000 block, 75A47h in the F000
+The hook patches both post-memory-init boot paths of the image (512 KB, NF7 v2.0: file 6D6CDh in the E000 block, 75A47h in the F000
 block, found by pattern; DFI LanParty N24LDC31 does its 1T step at the same spots). Each `mov si,ret / jmp next` becomes `jmp stub`.
 The stub (6FE00h in FFh padding, 7DE00h in the zero padding below the boot block) reads the setting's CMOS bit through ports
 72h/73h. When it is clear, it clears D0F1 84h bit 29 and lowers five timing fields in 98h and tDOE in 94h by one, each only when it is
@@ -807,6 +832,9 @@ its parent. The boot block itself is not touched.
   recognized; remove them before changing the BPL.
 - Refused when the spots or stub areas look different, e.g. DFI BIOSes that already have their own code there. Applies to
   NF7 v2.0 d14-d27 and mods, AN7 and NF7-S2G.
+- **256 KB images:** both copies of memory init run in the F000 block. The two stubs go into unused space behind the first copy (38000h-393FFh) or
+  in the boot block (3C000h-3DFFFh), not at fixed addresses. The first copy is inside the modules checksum, so Save As recomputes that too.
+  Checked in the emulator on 256 KB EPoX, ASUS, ECS, MSI and Gigabyte images. Not available on Gigabyte 7N400-L1 (no space) and Jetway N2PAP (other code).
 - Not tested on a board.
 
 ### CPU clock control (CLK_CTL)
@@ -1039,7 +1067,12 @@ sets and option ROMs load as Late.
 - Early code: one shared copy in the top flash bank's zero padding (7C000h-7DE00h), entered from each spot by a far jump
   (`EA`), field list after it ("$NFF"). Straight-line code without a stack, EAX/EDX/ESI only. Room: about 60-70 one-write settings (7.5 KB). Found on Abit NF7 v1/v2/S2G/X1/X2 and AN7, ASUS A7N8X
   Deluxe/-E, Epox 8RDA3+ TaiPan, Gigabyte 7N400 Pro2, MSI K7N2 Delta2 and DFI LanParty B (LDC31 layout). Not available:
-  256 KB images (A7N8X-X, 8RDA+) and DFI 619 (its own Command Rate code sits on the spot).
+  DFI 619 (its own Command Rate code sits on the spot).
+- Early code on 256 KB images (8RDA+, A7N8X, A7N8X-X, N2U400-A, K7N2 Delta-L): both copies of memory init run in the F000 block and end with
+  `mov ax,cs / mov ss,ax / shr esp,10h / clc / ret`. The first three instructions become a jump to one shared copy of the code in unused space of
+  that block (38000h-393FFh or 3C000h-3DFFFh; 3A000h-3BFFFh stays free, the BIOS keeps ESCD and DMI data there). SP tells which copy to go back to.
+  There is less room than on 512 KB images: 14 to more than 30 one-write settings. Gigabyte 7N400-L1 has space for one or two on F7
+  and none on F8. Jetway N2PAP has other code and is refused.
 - Late code uses the trailing FF padding in the upper half of the E000 segment, after the last
   occupied byte and with margins at both ends. The final POST task is a near pointer. Its replacement
   saves registers and flags, performs the writes and jumps to the original task. The six bytes preceding
@@ -1085,6 +1118,10 @@ free bits of 40h-79h run out. New settings, sets and clash moves then also use *
   8RDA4729 and 8RDA3402 have only 64 and 80 free bytes at the end of the E000 half. The checksum code (44 bytes) goes there and
   the tool's own data to E000:7FE0. The large empty area below E000:8000 can't hold code: the BIOS overwrites it while
   it starts. 8RDA3609 has no room for the code.
+- DFI and Gigabyte boards save bytes of their own there through a shared routine in the F000 block, so the range leaves them out: **A6h-EDh** on DFI
+  LANParty, **97h-BDh** (checksum BEh/BFh) on Gigabyte 7N400 Pro and 7NNXP, **94h-DAh** on 7N400 Pro2 and **C2h-EDh** on 7N400-L1. Versions of the tool
+  before this rule offered these bytes too, which gives a CMOS checksum error after *Save & Exit*; on such an image the card asks you to
+  disable the bank and enable it again.
 - Code and data ("$NFC") go into the FFh padding at the end of the E000 half of the system BIOS; *Disable upper CMOS...* puts every
   patched byte back. NF7 d20 has no such padding (not available). Emulated (load, save, checksum, F5, the ROM's and the
   hook's checksum check) on NF7 v27, X1 and AN7 19; not tested on a board.
@@ -1121,8 +1158,10 @@ Checked by simulation on images from the BIOS archive (make room, add a page wit
 - **DFI LanParty NF2 B:** 6/19 and the 619XT mod work (host *Genie BIOS Setting*, room for 16).
 - **ASUS A7N8X-E Deluxe** (1013 based mods): the tables are found and it builds, but the menus are tabbed and have no
   titles to show, and the board has its own ISA ROM (a memory tweak ROM using CMOS 75h/76h). Not recommended yet.
-- **No room** (the F000 segment has no free area big enough): NF7 v2.0 11, 12, 14, 16; DFI LanParty B27, C31 and
-  6A61BD4E. *Make room...* is not available there.
+- **Hidden slots only** (the F000 segment has no free area big enough): NF7 v2.0 11, 12, 14, 16; DFI LanParty and Infinity
+  B27, C10, C18, C31, 121, 131, OW1218, OW131 and 6A61BD4E. *Make room...* gives 3 (DFI) or 4 (NF7) settings on existing pages. A Setup
+  extension works too, see [Setup extension](#setup-extension).
+- **EPoX 8RDA3I Pro and 8RDA6+ Pro:** an extra range of nine records. **MSI K7N2 Delta2** B40: four records. **8RDA2C10:** room for 113 settings.
 - **Abit AN7 (uGuru):** official 12, 16, 19 and the AN7 X1 mod work (host *SoftMenu Setup*, room for 62-79). Its setup
   engine uses a different layout word (6 page bits, 4 sort-key bits, 6 target bits), read from `awardext.rom`.
 - **EPoX 8RDA+/8RDA3+** (official 8RDA3402, 3609, 3827, 8RDA4729, and the 8RD33A17 and TaiPan mods): the main menu
@@ -1266,6 +1305,12 @@ After that the extension's pages are in the Setup editor's tree and work like BI
 difference is that changes wait: a bar above the items says they are not in the image yet, with *Validate and apply* (F10) to
 build them all at once and *Discard* to drop them. *Manage set...* opens the window of step 2 again, *Export whole extension...*
 saves the extension as a set, and *Remove extension page...* on its menu entry removes it.
+
+BIOSes with room for hidden slots only (see [Which BIOSes work](#which-bioses-work)) take an extension as well (experimental). Its menu entry goes into the last
+free hidden slot, and its code into the empty space in front of F000:E000. The other free slots hold its default values, for two neighbouring CMOS bytes each,
+so 4 bytes on DFI and up to 6 on NF7. *Load Defaults* does not touch the settings that don't fit: the report of *Validate and apply* names
+their CMOS bytes. Check those settings in Setup after flashing and after every CMOS clear. The more slots you use for settings on BIOS pages, the
+fewer defaults fit. An entry needs one slot, so leave at least one free. NF7 14 and 16 have no upper CMOS, so a large set may need more CMOS bits than are free.
 
 *Move to extension...* on selected settings of a BIOS page moves them into the extension, or into a new one, and frees their
 records.

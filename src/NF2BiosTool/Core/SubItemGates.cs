@@ -138,7 +138,7 @@ namespace NF2BiosTool.Core
             try { st = TweaksMenu.Detect(sys, lang); }
             catch (Exception) { return; }
             if (st.ExtensionOffset < 0) return;
-            int stub = F + st.RangeEnd + 12;
+            int stub = F + st.ExtensionStub;
             if (stub + 39 > sys.Length || sys[stub + 25] != 0xBE) return;
             lang = TweaksMenu.ExtensionBytes(sys, lang, stub);
             if (lang == null) return;

@@ -12,8 +12,8 @@ namespace NF2BiosTool.Core
     internal static partial class ExtensionRenderer
     {
         /// <summary>The renderer for one page: palette at segment:offset (BIOS F000 table, or a copy in the page data).
-        /// flashRead = the BIOS's flash read routine in F000, for values shown from the ROMSIP table (0 when none are).</summary>
-        internal static byte[] Build(bool tabbed, int segment, int offset, int valueRole, int flashRead)
+        /// flashRead = the BIOS's flash read routine, for values shown from the ROMSIP table (null when there is none).</summary>
+        internal static byte[] Build(bool tabbed, int segment, int offset, int valueRole, FlashReader flashRead)
         {
             if (valueRole != 0 && valueRole != 1) throw new ArgumentException("Value colour role must be 0 or 1.");
             var code = (byte[])(tabbed ? TabbedCode : ClassicCode).Clone();
@@ -21,9 +21,21 @@ namespace NF2BiosTool.Core
             byte[] index = tabbed ? TabbedColorIndex : ClassicColorIndex;
             Put(code, tabbed ? TabbedSegmentAt : ClassicSegmentAt, segment);
             for (int i = 0; i < at.Length; i++) Put(code, at[i], offset + (index[i] == 8 ? valueRole : index[i]));
-            Put(code, tabbed ? TabbedFlashReadAt : ClassicFlashReadAt, flashRead);
+            int read = tabbed ? TabbedFlashReadAt : ClassicFlashReadAt;
+            Put(code, read, flashRead == null ? 0 : flashRead.Address);
+            if (flashRead != null && !flashRead.Common)
+            {
+                // "or esi,FFFF0007h" and "mov ecx,16" in flashread, in front of the call
+                int source = read - 30, count = read - 20;
+                if (BitConverter.ToUInt32(code, source) != 0xFFFF0007 || BitConverter.ToInt32(code, count) != FlashReadSize)
+                    throw new InvalidOperationException("The extension's flash read code is not in the expected form.");
+                BitConverter.GetBytes(flashRead.Source(0)).CopyTo(code, source);
+                Put(code, count, flashRead.Count(FlashReadSize));
+            }
             return code;
         }
+
+        private const int FlashReadSize = 16;
 
         private static void Put(byte[] b, int at, int v)
         {

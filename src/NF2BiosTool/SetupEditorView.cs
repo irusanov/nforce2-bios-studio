@@ -144,7 +144,7 @@ namespace NF2BiosTool
             // left: page tree
             var left = new DockPanel();
             var pagesLabel = new TextBlock { Text = "Pages", Margin = new Thickness(0, 0, 0, 4) };
-            Style(pagesLabel, "Caption");
+            ApplyStyle(pagesLabel, "Caption");
             pagesLabel.Margin = new Thickness(0, 2, 0, 6);
             DockPanel.SetDock(pagesLabel, Dock.Top);
             left.Children.Add(pagesLabel);
@@ -205,7 +205,7 @@ namespace NF2BiosTool
             var applyPending = new Button { Content = "Validate and apply", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(10, 2, 10, 2),
                 ToolTip = "Build the extension page with all changes below and test it in the emulator, once (F10)" };
             var discardPending = new Button { Content = "Discard", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(10, 2, 10, 2) };
-            Style(applyPending, "PrimaryButton");
+            ApplyStyle(applyPending, "PrimaryButton");
             applyPending.Click += (s, e) => ApplyStaged();
             discardPending.Click += (s, e) =>
             {
@@ -222,7 +222,7 @@ namespace NF2BiosTool
             DockPanel.SetDock(pendingBar, Dock.Top);
             mid.Children.Add(pendingBar);
             var hint = new TextBlock { Text = "Ctrl/Shift+click selects several items; right-click for the actions that fit them. Keys as in the setup screen: F2 texts, F3 move to page, F4 defaults, F8 options shown, F9 status/type, Ins blank line, Ctrl+Ins label line, Ctrl+- sub-item, Ctrl+D depends on, Ctrl+Up/Down reorder, Del hide, Shift+Del remove, Enter or double-click opens the setup screen.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
-            Style(hint, "Hint");
+            ApplyStyle(hint, "Hint");
             helpKeys=hint;
             hostKeys=hint.Text;
             DockPanel.SetDock(hint, Dock.Bottom);
@@ -256,7 +256,7 @@ namespace NF2BiosTool
             ShowPanel();
         }
 
-        private void Style(FrameworkElement e, string key)
+        private void ApplyStyle(FrameworkElement e, string key)
         {
             var st = TryFindResource(key) as Style ?? Application.Current?.TryFindResource(key) as Style;
             if (st != null && st.TargetType.IsAssignableFrom(e.GetType())) e.Style = st;
@@ -741,14 +741,14 @@ namespace NF2BiosTool
         private TextBlock Text(string s, string style)
         {
             var t = new TextBlock { Text = s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) };
-            Style(t, style);
+            ApplyStyle(t, style);
             return t;
         }
 
         private TextBlock Caption(string s)
         {
             var t = new TextBlock { Text = s, Margin = new Thickness(0, 10, 0, 2) };
-            Style(t, "Caption");
+            ApplyStyle(t, "Caption");
             return t;
         }
 
@@ -762,7 +762,7 @@ namespace NF2BiosTool
         private Button Btn(string text, Func<bool> act, bool primary)
         {
             var b = new Button { Content = text, Margin = new Thickness(0, 6, 6, 0), HorizontalAlignment = HorizontalAlignment.Left };
-            if (primary) Style(b, "PrimaryButton");
+            if (primary) ApplyStyle(b, "PrimaryButton");
             b.Click += (s, e) => act();
             return b;
         }
@@ -1073,7 +1073,7 @@ namespace NF2BiosTool
             }
             if (model.Items.Any(i => i.Extension != null)) return;
             if (actions.SlotsOnly?.Invoke() == true)
-                toolbar.Children.Add(ToolbarNote(Text("Hidden slots can hold settings on existing pages only." +
+                toolbar.Children.Add(ToolbarNote(Text("Hidden slots can hold settings on existing pages, or a Setup extension (Page menu) with more." +
                     (actions.CanAddRange?.Invoke() == true ? " Make room (Page menu) adds more records." : ""), "Hint")));
             else if (actions.HasRoom != null && !actions.HasRoom())
                 toolbar.Children.Add(ToolbarNote(Text("Make room first (Page menu or BIOS patches tab) to add settings, label lines and pages.", "Hint")));
