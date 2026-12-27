@@ -15,6 +15,7 @@ The sub-item gate test emulates the option ROM's gate routine (with and without 
 
 Optionally append the path to W6570NMS.B72 as the third argument to exercise Award NVMM swaps, isolated module padding and the experimental four-record setup range.
 Append the pre-modded A7N8X-E_ED55_A6.BIN as the fourth argument to check tab navigation, option indentation and preservation of the tab layout after editing. Both additional images are read only.
+With NF7D_27.BIN and the BPL folder it also runs the setup program of that image (Core/AwardSetupScreen.cs): it opens the main pages, changes a value, opens a Setup extension, saves with F10 and starts again. Then it runs the startup of the image (Core/AwardStartup.cs) to the search for a system, into setup with DEL, and to the message about a wrong processor speed.
 With an AMIBIOS 8 image as the only argument it runs the setup program of that image instead: it opens every page the menus lead to and checks the drawn screens. It also adds settings with register writes to a new page, saves one with F10 in that setup program, and takes them out again. Settings that change the ROMSIP tables run against a model of the flash chip: a good write, failed writes, another kind of chip, nothing to change.
 `RomsipAmi.asm` (assembled by `GenerateRomsipAmi.py`) is that code.
 It also shows current values on a page, with made-up registers and the ROMSIP tables of the image, and compares them with the drawn screen. `AmiCurrentValues.asm` (assembled by `GenerateAmiCurrentValues.py`) is the code for them.

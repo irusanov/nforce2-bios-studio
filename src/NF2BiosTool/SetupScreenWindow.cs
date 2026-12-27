@@ -128,6 +128,8 @@ namespace NF2BiosTool
         public Func<IList<int>, Window, bool> DependsOnMany { get; set; }
         /// <summary>Moves several items (the marked ones) to one page or hides them.</summary>
         public Func<IList<int>, Window, bool> MoveMany { get; set; }
+        /// <summary>Opens the window that runs the image's own setup program.</summary>
+        public Action RunSetup { get; set; }
     }
 
     /// <summary>
@@ -257,6 +259,13 @@ namespace NF2BiosTool
             left.Children.Add(pageRow);
             left.Children.Add(editor);
             left.Children.Add(reload);
+            if (this.actions.RunSetup != null)
+            {
+                var real = CommandUi.Button("Run real setup", this.actions.RunSetup, "\uE768", false,
+                    "Run the setup program of the image itself, on this computer. This window draws the pages from the item records; the real program shows them as the board does.");
+                real.Margin = new Thickness(8, 0, 0, 0);
+                left.Children.Add(real);
+            }
             header.Children.Add(left);
 
             var root = new DockPanel { Margin = new Thickness(10) };

@@ -31,7 +31,8 @@ MMTool, AMIBCP and a hex editor:
 - **Setup editor** (Award): every setup page and item in one tree. Edit labels, help, options, defaults and status, move,
   hide and link items. On nForce2 Award 6.00PG BIOSes also add pages and settings of your own: label, help text, options,
   the CMOS bits they are saved in, and the chipset registers the BIOS programs for each choice. Settings can be saved as
-  sets and put on another BIOS in one step. A preview window draws the setup screens as the BIOS does.
+  sets and put on another BIOS in one step. A preview window draws the setup screens as the BIOS does, and *Run real setup* runs the board's
+  own setup program on this computer.
 - **Setup extension**: one menu entry that opens settings pages drawn by the tool's own code, classic or tabbed, for more
   settings than the BIOS's own setup tables have room for.
 - **BIOS patches** (Award; room, CPU multiplier and CLK_CTL also on AMI): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, splash screen, setup with tabs, Plop USB
@@ -1280,6 +1281,39 @@ NF7 v27, X1, AN7 19, DFI C31 and a test image with added settings: over 2000 ran
 no byte but row keys changed, images rebuilt and verified. It is built from the item records, so order, help and options are the
 BIOS's own; lines the BIOS draws by code (date, time, CPU name, memory size, hardware monitor values) are approximated, and
 items the BIOS hides at run time (by CPU or board state) are shown.
+
+### Real setup
+*Run real setup* at the top of the setup screen window (Award) starts the setup program of the open image itself: awardext.rom with the
+system BIOS, the texts and the page modules run on the tool's x86 emulator, on the computer you edit on. No nForce2 board is needed. The
+setup screen above is drawn by the tool and is the place to edit; this window shows what the board's code makes of the image, with your new
+settings, moved pages, patches, tabs and the Setup extension in it. For AMI images *Setup preview...* always works this way.
+
+- **Use:** the BIOS's own keys, or click a line and double-click to open it. *Full screen* (F11) leaves only the BIOS screen. The window
+  keeps the image as it was when you opened it: after another edit, open it again. Changes to a Setup extension that are not applied yet are
+  not in it, and the window says so.
+- **Values:** setup starts with the optimized defaults of the image, stored in an emulated CMOS by the BIOS's own routine. F10 saves there
+  and restarts the board, as below, with the saved values; when setup opens again, the window lists the CMOS bytes that changed, checksums
+  included. *Restart setup* opens it at once, with the values saved here or the optimized or fail-safe defaults. Neither the image nor the
+  CMOS of your computer changes.
+- **Startup:** *Start up*, and F10 in setup, run what the board does before setup: the full-screen logo or the POST screen with the small
+  Award logo, the drives, the summary with the PCI list, and an option ROM in the image. It is the BIOS's own code, so its keys work: DEL
+  enters setup, TAB switches from the logo to the POST screen, F1 goes on after a message. It takes about as long as on a board, without
+  the wait for real drives. While the board has no picture yet, the tool shows its own. The end is *DISK BOOT FAILURE*, because the drives
+  are empty; any key then opens setup.
+- **After F10, ABIT boards** restart once more by themselves, and then compare the processor with the speed in SoftMenu. The default there is
+  not the made-up processor, so NF7 images say *CPU is unworkable or has been changed*. Choose 3200+ as *CPU Operating Speed* and the message
+  goes away, or press F1.
+- **What is not real:** there is no board behind it. The code sees a made-up one: Athlon XP 3200+, 512 MB, an empty floppy drive, an 80 GB disk
+  and a CD-ROM, the nForce2's own devices, 35 degrees and nominal voltages. Lines the BIOS sets from what it finds (on the AN7 the CPU speed,
+  multiplier and voltage lines) can differ from your board. The memory setup at the very beginning (the boot block) is not run. The emulator
+  shows screens and what the menus do, not whether a register write works or the board boots with the image.
+- **Known gaps in the startup:** the summary says *Unknown Flash Type*. ASUS A7N8X-E images stop at *Case Open Warning* until F1. A step of the
+  startup that needs a missing chip is left out; hold the mouse over the line under the screen to see which. If the startup code isn't
+  recognized or stops, setup opens without it, and then has no processor speed and memory size.
+- **Checked** on 18 images: NF7, AN7, DFI LANParty, EPoX 8RDA (256 KB) and ASUS A7N8X-E with its tabs, stock and modified. On the pages of the
+  boards without tabs the values match the drawn setup screen, except for the processor lines above, the
+  memory size, greyed memory timings (the BIOS fills them in) and lines setup hides on its own. A BIOS
+  whose setup code is built differently is refused with a message.
 
 ### Moving, hiding and defaults
 *Move to page...* (F3 in the Setup editor and the setup screen, *Move / hide...* on the *CMOS bit map* page) moves any item to another page, or hides it. *Defaults...* (F4)

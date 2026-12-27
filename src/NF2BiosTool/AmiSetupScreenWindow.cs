@@ -157,14 +157,14 @@ namespace NF2BiosTool
             if (key == Key.F2) { e.Handled = true; EditLineAndClose(); return; }
             // the page list and the buttons keep their keys
             if (e.OriginalSource is ComboBox || e.OriginalSource is ComboBoxItem || e.OriginalSource is Button || e.OriginalSource is MenuItem) return;
-            ushort code = Map(key);
+            ushort code = key == Key.F3 ? (ushort)0 : Map(key); // F3 changes the colours, which tell where the selected line is
             if (code == 0 || (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0 && key != Key.F10) return;
             e.Handled = true;
             Run(() => { if (screen.Ended || screen.Error != null) screen.Start(); else screen.Press(code); });
         }
 
         /// <summary>The scan code and character INT 16h gives for a key, 0 for a key setup has no use for.</summary>
-        private static ushort Map(Key key)
+        internal static ushort Map(Key key)
         {
             bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
             switch (key)
@@ -185,7 +185,6 @@ namespace NF2BiosTool
                 case Key.Add: case Key.OemPlus: return 0x4E2B;
                 case Key.Subtract: case Key.OemMinus: return 0x4A2D;
             }
-            if (key == Key.F3) return 0; // changes the colours, which tell where the selected line is
             if (key >= Key.F1 && key <= Key.F10) return (ushort)(0x3B00 + (key - Key.F1 << 8));
             char c = key >= Key.D0 && key <= Key.D9 ? (char)('0' + (key - Key.D0)) : key >= Key.NumPad0 && key <= Key.NumPad9 ? (char)('0' + (key - Key.NumPad0)) :
                 key >= Key.A && key <= Key.Z ? (char)('a' + (key - Key.A)) : '\0';

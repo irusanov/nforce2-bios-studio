@@ -271,6 +271,7 @@ static class ImageRegression
             TestEarlyOrder(b);
             TestExtensionLabel(b);
             TestCompactedOptions(b);
+            TestAwardScreen(b);
             TestClassicTabsExtension(b, "NF7");
             TestSplash(b, Path.Combine(args[1], "..", "..", "src", "NF2BiosTool", "Assets", "splash-generic.bmp"), true);
             TestNftWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
@@ -3429,6 +3430,85 @@ static class ImageRegression
             Check(log.Contains(TweakSet.NoReadout + "Table."), "Extension set on a BIOS page: table setting without a readout");
             Check(LiveValues.Detect(sys, lang, ext).Lines.Count == 1, "Extension set on a BIOS page: register readout is there");
         }
+    }
+
+    /// <summary>Runs the setup program of the NF7 image: stock pages, the page of a Setup extension, saving and starting again.</summary>
+    static void TestAwardScreen(byte[] image)
+    {
+        var before = TweaksMenu.PageModuleSource;
+        try
+        {
+            var field = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = "Setting", Help = "", CmosIndex = 0x4F, CmosMask = 1 } };
+            field.Item.Options.AddRange(new[] { "First", "Second" });
+            var bios = AwardBios.Load(ExtensionLab.Validate(image, new TweakSet { Name = "Extension", Settings = { field } }, 1, AwardBios.TableRomTemplate, 0).Image);
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            var screen = AwardSetupScreen.Load(bios);
+            Func<int, string> row = r => { var s = screen.Draw(); return string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => s.Ch[r, c])); };
+            Func<string, int> find = t => Enumerable.Range(0, SetupText.Rows).Where(r => row(r).Contains(t)).DefaultIfEmpty(-1).First();
+            Action<string> open = t => { int r = find(t); if (r < 0) throw new Exception("not on the screen: " + t); screen.Select(r, row(r).IndexOf(t)); screen.Press(AwardSetupScreen.KeyEnter); };
+            Func<int, byte> saved = i => screen.SavedChanges.Where(c => c.Item1 == i).Select(c => c.Item3).DefaultIfEmpty((byte)0xEE).Single();
+            const ushort escape = 0x011B, f10 = 0x4400, yes = 0x1579;
+
+            foreach (string page in new[] { "Standard CMOS Features", "Advanced BIOS Features", "Advanced Chipset Features", "Integrated Peripherals", "Power Management Setup", "PC Health Status" })
+            {
+                open(page);
+                Check(screen.Error == null && !screen.Ended && row(1).Trim() == page, "Award setup screen " + page);
+                screen.Press(escape);
+            }
+            open("Advanced BIOS Features");
+            open("Boot Up NumLock");
+            Check(find("..... [") > 0, "Award setup opens an option list");
+            screen.Select(find("Off "), 30);
+            screen.Press(AwardSetupScreen.KeyEnter);
+            Check(row(find("Boot Up NumLock")).Contains(" Off "), "Award setup changes a value");
+            screen.Press(escape);
+            open("SoftMenu III Setup");
+            open("Extension");
+            Check(find("First") > 0 && find("Second") < 0, "Award setup runs the Setup extension");
+            screen.Press(0x4E2B);
+            Check(screen.Error == null && find("Second") > 0, "The Setup extension changes a value");
+            screen.Press(escape);
+            screen.Press(escape);
+            screen.Press(f10);
+            Check(!screen.Ended && screen.SavedChanges.Count == 0, "Award setup asks before saving");
+            screen.Press(yes);
+            screen.Press(AwardSetupScreen.KeyEnter);
+            Check(screen.Ended && screen.Error == null && (saved(0x4F) & 1) == 1, "Award setup saves to CMOS and restarts");
+            screen.Start();
+            Check(!screen.Ended && screen.SavedChanges.Count == 0, "Award setup starts again");
+            open("Advanced BIOS Features");
+            Check(row(find("Boot Up NumLock")).Contains(" Off "), "Award setup reads the saved values");
+            screen.Restart(true);
+            open("Advanced BIOS Features");
+            Check(row(find("Boot Up NumLock")).Contains(" On "), "Award setup starts with the defaults");
+            screen.Restart(true);
+            open("SoftMenu III Setup");
+            Check(find("2200MHz") > 0, "Award setup shows the processor POST measured");
+
+            Func<AwardStartup, string> shown = s => new string(s.Draw().Cells.Select(c => AwardSetupScreen.ToChar((byte)c)).ToArray());
+            var startup = screen.Startup();
+            startup.Run(false);
+            Check(startup.Status == AwardStartup.State.NoSystem && startup.Failures.Count == 0, "The startup runs to its end: " + string.Join(", ", startup.Failures));
+            Check(shown(startup).Contains("PCI device listing") && shown(startup).Contains("DISK BOOT FAILURE"), "The startup shows the summary");
+            startup = screen.Startup();
+            startup.Press(0x53);
+            startup.Run(false);
+            Check(startup.Status == AwardStartup.State.Setup && startup.Variables != null, "DEL enters setup");
+
+            // a saved speed that is not the processor's: the board restarts itself once, then the BIOS complains and waits
+            screen.Restart(true);
+            screen.Press(f10);
+            screen.Press(yes);
+            screen.Press(AwardSetupScreen.KeyEnter);
+            startup = screen.Startup();
+            startup.Run(false);
+            Check(startup.Status == AwardStartup.State.Running && startup.Waiting && startup.Failures.Count == 0 && shown(startup).Contains("Press F1 to continue"), "The startup waits for a key after a wrong setting");
+            Check(shown(startup).Contains("BIOS STUDIO 80GB") && shown(startup).Contains("AMD Athlon(tm) XP 3200+"), "The POST screen shows processor and drives");
+            startup.Press(0x3B);
+            startup.Run(false);
+            Check(startup.Status == AwardStartup.State.NoSystem, "F1 goes on with the startup");
+        }
+        finally { TweaksMenu.PageModuleSource = before; }
     }
 
     /// <summary>Removing setup items compacts the texts while the extension is off: its menu label has to survive that.</summary>

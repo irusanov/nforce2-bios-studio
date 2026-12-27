@@ -4,9 +4,15 @@ using System.Collections.Generic;
 namespace NF2BiosTool.Core
 {
     /// <summary>Raised when the emulated program cannot continue (bad opcode, divide error, ...).</summary>
-    public sealed class EmuFault : Exception
+    public class EmuFault : Exception
     {
         public EmuFault(string message) : base(message) { }
+    }
+
+    /// <summary>A jump to itself: the program waits for something that never comes here, such as a reset.</summary>
+    public sealed class EndlessLoop : EmuFault
+    {
+        public EndlessLoop(string message) : base(message) { }
     }
 
     /// <summary>What the CPU needs from the machine around it.</summary>
@@ -37,6 +43,9 @@ namespace NF2BiosTool.Core
         /// <summary>Optional flash image mapped just below 4 GB (reached with 32-bit addressing).</summary>
         public byte[] Flash;
 
+        /// <summary>Gets the writes to the flash (offset, value) as a chip does, which takes commands. Without it a write just stores the byte.</summary>
+        public Action<uint, byte> FlashCommand;
+
         /// <summary>Model-specific registers (RDMSR/WRMSR); missing ones read 0.</summary>
         public readonly Dictionary<uint, ulong> Msr = new Dictionary<uint, ulong>();
 
@@ -62,6 +71,59 @@ namespace NF2BiosTool.Core
         /// </summary>
         public bool SegmentLimitSwitch;
         private uint control0;
+        private readonly uint[] control = new uint[5];
+
+        /// <summary>
+        /// With SegmentLimitSwitch: a segment register loaded in protected mode takes its base from the GDT and keeps it in real mode until
+        /// it is loaded again ("big real mode"), and SMSW works. Without it a selector counts as a real-mode segment.
+        /// </summary>
+        public bool DescriptorBases;
+        private uint gdt;
+        private readonly bool[] based = new bool[6];
+        private readonly uint[] bases = new uint[6];
+
+        private uint Base(int seg) { return based[seg] ? bases[seg] : (uint)S[seg] << 4; }
+
+        /// <summary>After every load of a segment register by an instruction.</summary>
+        private void Loaded(int seg)
+        {
+            if (!DescriptorBases) return;
+            based[seg] = (control0 & 1) != 0;
+            if (!based[seg]) return;
+            uint d = gdt + (uint)(S[seg] & ~7);
+            bases[seg] = (uint)(Rd8(d + 2) | Rd8(d + 3) << 8 | Rd8(d + 4) << 16 | Rd8(d + 7) << 24);
+        }
+
+        public bool ProtectedMode { get { return (control0 & 1) != 0; } }
+
+        /// <summary>Real-mode segments again in every register, as after a jump out of a program that was stopped halfway.</summary>
+        public void LeaveProtectedMode()
+        {
+            control0 &= ~1u;
+            Array.Clear(based, 0, based.Length);
+        }
+
+        /// <summary>What CPUID gives for a function (EAX, EBX, ECX, EDX), null = an Intel processor without functions.</summary>
+        public Func<uint, uint[]> Identity;
+        /// <summary>What RDTSC gives, null = the instruction count.</summary>
+        public Func<ulong> TimeStamp;
+        /// <summary>Memory past the array reads 0 and ignores writes, instead of a fault. BIOS code waits for some bits of USB controllers to become 0.</summary>
+        public bool OpenBus;
+
+        /// <summary>
+        /// With OpenBus: the size of the RAM, when it is more than the array. The rest takes space only where a program stores something
+        /// in it, so that BIOS code can find and test a normal amount of memory.
+        /// </summary>
+        public uint Ram;
+        private readonly Dictionary<uint, byte[]> pages = new Dictionary<uint, byte[]>();
+
+        /// <summary>
+        /// An FPU for the few things a BIOS does with it: the test whether there is one, and 64-bit integers added, multiplied and divided.
+        /// Other FPU instructions do nothing.
+        /// </summary>
+        public bool Coprocessor;
+        private readonly double[] fpu = new double[8];
+        private int fpuTop;
 
         /// <summary>CS:IP the machine treats as "the caller got control back".</summary>
         public int ExitSegment = -1, ExitOffset = -1;
@@ -106,18 +168,36 @@ namespace NF2BiosTool.Core
         public byte Rd8(uint lin)
         {
             if (Flash != null && lin >= (uint)-Flash.Length) return Flash[lin - (uint)-Flash.Length];
+            if (OpenBus && lin >= (uint)Mem.Length)
+            {
+                byte[] page;
+                return lin < Ram && pages.TryGetValue(lin >> 16, out page) ? page[lin & 0xFFFF] : (byte)0;
+            }
             return Mem[Wrap(lin)];
         }
 
         public void Wr8(uint lin, byte v)
         {
-            if (Flash != null && lin >= (uint)-Flash.Length) { Flash[lin - (uint)-Flash.Length] = v; return; }
+            if (Flash != null && lin >= (uint)-Flash.Length)
+            {
+                uint at = lin - (uint)-Flash.Length;
+                if (FlashCommand != null) FlashCommand(at, v); else Flash[at] = v;
+                return;
+            }
+            if (OpenBus && lin >= (uint)Mem.Length)
+            {
+                byte[] page;
+                if (lin >= Ram || !pages.TryGetValue(lin >> 16, out page) && v == 0) return;
+                if (page == null) page = pages[lin >> 16] = new byte[0x10000];
+                page[lin & 0xFFFF] = v;
+                return;
+            }
             Mem[Wrap(lin)] = v;
         }
 
         public uint ReadMem(int seg, uint off, int size)
         {
-            uint lin = ((uint)S[seg] << 4) + off;
+            uint lin = Base(seg) + off;
             switch (size)
             {
                 case 8: return Rd8(lin);
@@ -128,7 +208,7 @@ namespace NF2BiosTool.Core
 
         public void WriteMem(int seg, uint off, int size, uint v)
         {
-            uint lin = ((uint)S[seg] << 4) + off;
+            uint lin = Base(seg) + off;
             Wr8(lin, (byte)v);
             if (size >= 16) Wr8(lin + 1, (byte)(v >> 8));
             if (size >= 32) { Wr8(lin + 2, (byte)(v >> 16)); Wr8(lin + 3, (byte)(v >> 24)); }
@@ -201,7 +281,7 @@ namespace NF2BiosTool.Core
 
         private byte Fetch8()
         {
-            byte b = Rd8(((uint)S[CS] << 4) + (Ip & 0xFFFF));
+            byte b = Rd8(Base(CS) + (Ip & 0xFFFF));
             Ip = (Ip + 1) & 0xFFFF;
             return b;
         }
@@ -494,7 +574,7 @@ namespace NF2BiosTool.Core
             Push(Ip, width);
             SetFlag(IF, false);
             SetFlag(TF, false);
-            S[CS] = (ushort)vSeg;
+            S[CS] = (ushort)vSeg; Loaded(CS);
             Ip = vOff;
         }
 
@@ -573,15 +653,15 @@ namespace NF2BiosTool.Core
             return offset;
         }
 
-        private void Jump(uint rel, int size)
+        private void Jump(uint rel, int size, bool counted = false)
         {
             uint target;
             if (size == 8) target = Ip + SignExt8(rel);
             else if (size == 16) target = Ip + (uint)(short)rel;
             else target = Ip + rel;
             target = size == 32 ? CodeOffset(target) : target & 0xFFFF;
-            if (target == startIp && (Flags & IF) == 0)
-                throw new EmuFault(string.Format("Endless loop (jump to itself) at {0:X4}:{1:X4}", S[CS], startIp));
+            if (target == startIp && !counted && (Flags & IF) == 0)
+                throw new EndlessLoop(string.Format("Endless loop (jump to itself) at {0:X4}:{1:X4}", S[CS], startIp));
             Ip = target;
         }
 
@@ -629,9 +709,9 @@ namespace NF2BiosTool.Core
                 case 0x0E: Push(S[CS], Osz); return;
                 case 0x16: Push(S[SS], Osz); return;
                 case 0x1E: Push(S[DS], Osz); return;
-                case 0x07: S[ES] = (ushort)Pop(Osz); return;
-                case 0x17: S[SS] = (ushort)Pop(Osz); return;
-                case 0x1F: S[DS] = (ushort)Pop(Osz); return;
+                case 0x07: S[ES] = (ushort)Pop(Osz); Loaded(ES); return;
+                case 0x17: S[SS] = (ushort)Pop(Osz); Loaded(SS); return;
+                case 0x1F: S[DS] = (ushort)Pop(Osz); Loaded(DS); return;
                 case 0x0F: ExecuteTwoByte(); return;
 
                 case 0x27: // daa
@@ -763,6 +843,7 @@ namespace NF2BiosTool.Core
                     DecodeModrm(ad32);
                     if (mReg > 5 || mReg == CS) throw Unsupported(op, "Bad segment register in opcode");
                     S[mReg] = (ushort)ReadRM(16);
+                    Loaded(mReg);
                     return;
                 case 0x8F:
                     {
@@ -793,7 +874,7 @@ namespace NF2BiosTool.Core
                         ushort seg = (ushort)Fetch16();
                         Push(S[CS], Osz);
                         Push(Ip, Osz);
-                        S[CS] = seg;
+                        S[CS] = seg; Loaded(CS);
                         Ip = CodeOffset(off);
                         return;
                     }
@@ -857,6 +938,7 @@ namespace NF2BiosTool.Core
                         ushort seg = (ushort)ReadMem(mSeg, mOff + (uint)Osz / 8, 16);
                         SetReg(mReg, Osz, off);
                         S[op == 0xC4 ? ES : DS] = seg;
+                        Loaded(op == 0xC4 ? ES : DS);
                         return;
                     }
                 case 0xC6: case 0xC7:
@@ -884,20 +966,20 @@ namespace NF2BiosTool.Core
                     {
                         uint n = Fetch16();
                         Ip = CodeOffset(Pop(Osz));
-                        S[CS] = (ushort)Pop(Osz);
+                        S[CS] = (ushort)Pop(Osz); Loaded(CS);
                         R[4] = (R[4] & 0xFFFF0000) | (ushort)(R[4] + n);
                         return;
                     }
                 case 0xCB:
                     Ip = CodeOffset(Pop(Osz));
-                    S[CS] = (ushort)Pop(Osz);
+                    S[CS] = (ushort)Pop(Osz); Loaded(CS);
                     return;
                 case 0xCC: SoftInterrupt(3, Osz); return;
                 case 0xCD: { byte v = Fetch8(); SoftInterrupt(v, Osz); return; }
                 case 0xCE: if ((Flags & OF) != 0) SoftInterrupt(4, Osz); return;
                 case 0xCF:
                     Ip = CodeOffset(Pop(Osz));
-                    S[CS] = (ushort)Pop(Osz);
+                    S[CS] = (ushort)Pop(Osz); Loaded(CS);
                     Flags = (op32 ? Pop(32) : (Flags & ~0xFFFFu) | Pop(16)) | 2;
                     return;
                 case 0xD4:
@@ -924,7 +1006,10 @@ namespace NF2BiosTool.Core
                         return;
                     }
                 case 0xD8: case 0xD9: case 0xDA: case 0xDB: case 0xDC: case 0xDD: case 0xDE: case 0xDF:
-                    throw Unsupported(op, "FPU instruction (not emulated):");
+                    if (!Coprocessor) throw Unsupported(op, "FPU instruction (not emulated):");
+                    DecodeModrm(ad32);
+                    Fpu(op);
+                    return;
                 case 0xE0: case 0xE1: case 0xE2:
                     {
                         byte rel = Fetch8();
@@ -934,7 +1019,7 @@ namespace NF2BiosTool.Core
                         bool go = nz;
                         if (op == 0xE0) go = nz && (Flags & ZF) == 0;
                         else if (op == 0xE1) go = nz && (Flags & ZF) != 0;
-                        if (go) Jump(rel, 8);
+                        if (go) Jump(rel, 8, true);
                         return;
                     }
                 case 0xE3:
@@ -959,7 +1044,7 @@ namespace NF2BiosTool.Core
                     {
                         uint off = op32 ? Fetch32() : Fetch16();
                         ushort seg = (ushort)Fetch16();
-                        S[CS] = seg;
+                        S[CS] = seg; Loaded(CS);
                         Ip = CodeOffset(off);
                         return;
                     }
@@ -1097,7 +1182,7 @@ namespace NF2BiosTool.Core
                         ushort seg = (ushort)ReadMem(mSeg, mOff + (uint)Osz / 8, 16);
                         Push(S[CS], Osz);
                         Push(Ip, Osz);
-                        S[CS] = seg;
+                        S[CS] = seg; Loaded(CS);
                         Ip = CodeOffset(off);
                         return;
                     }
@@ -1107,7 +1192,7 @@ namespace NF2BiosTool.Core
                         if (mMod == 3) throw Unsupported(op, "Far jump with register operand:");
                         uint off = ReadMem(mSeg, mOff, Osz);
                         ushort seg = (ushort)ReadMem(mSeg, mOff + (uint)Osz / 8, 16);
-                        S[CS] = seg;
+                        S[CS] = seg; Loaded(CS);
                         Ip = CodeOffset(off);
                         return;
                     }
@@ -1142,8 +1227,54 @@ namespace NF2BiosTool.Core
             return CountReg == 0 || Count >= InstructionLimit;
         }
 
+        private void Fpu(byte op)
+        {
+            if (mMod != 3)
+            {
+                if (op == 0xDD && mReg == 7) WriteMem(mSeg, mOff, 16, 0);               // fnstsw
+                else if (op == 0xD9 && mReg == 7) WriteMem(mSeg, mOff, 16, 0x37F);      // fnstcw
+                else if (op == 0xDB && mReg == 0) fpu[fpuTop = fpuTop - 1 & 7] = (int)ReadMem(mSeg, mOff, 32);                     // fild
+                else if (op == 0xDF && mReg == 5) fpu[fpuTop = fpuTop - 1 & 7] = (long)(ReadMem(mSeg, mOff, 32) | (ulong)ReadMem(mSeg, mOff + 4, 32) << 32);
+                else if (op == 0xDB && mReg == 3 || op == 0xDF && mReg == 7)                                                       // fistp
+                {
+                    long value = (long)Math.Round(fpu[fpuTop], MidpointRounding.ToEven);
+                    fpuTop = fpuTop + 1 & 7;
+                    WriteMem(mSeg, mOff, 32, (uint)value);
+                    if (op == 0xDF) WriteMem(mSeg, mOff + 4, 32, (uint)(value >> 32));
+                }
+            }
+            else if (op == 0xDF && mReg == 4) AX = 0;                                   // fnstsw ax
+            else if (op == 0xDB && mReg == 4 && mRm == 3) fpuTop = 0;                   // fninit
+            else if (op == 0xDE && mReg != 2 && mReg != 3)                              // faddp, fmulp, fsubrp, fsubp, fdivrp, fdivp
+            {
+                double top = fpu[fpuTop], other = fpu[fpuTop + mRm & 7];
+                fpu[fpuTop + mRm & 7] = mReg == 0 ? other + top : mReg == 1 ? other * top : mReg == 4 ? top - other : mReg == 5 ? other - top :
+                    mReg == 6 ? top / other : other / top;
+                fpuTop = fpuTop + 1 & 7;
+            }
+        }
+
+        /// <summary>REP STOSD with zeros over RAM that is not in the array, as a BIOS clears it: hundreds of MB, so not one by one.</summary>
+        private void ClearRam()
+        {
+            uint from = Base(ES) + R[7];
+            ulong end = from + (ulong)R[1] * 4;
+            if (R[0] != 0 || end <= (uint)Mem.Length || end > Ram || (Flags & DF) != 0) return;
+            if (from < (uint)Mem.Length) Array.Clear(Mem, (int)from, Mem.Length - (int)from);
+            for (uint at = Math.Max(from, (uint)Mem.Length); at < end; at = (at | 0xFFFF) + 1)
+            {
+                byte[] page;
+                int first = (int)(at & 0xFFFF), last = (int)Math.Min(0x10000, end - (at & 0xFFFF0000));
+                if (first == 0 && last == 0x10000) pages.Remove(at >> 16);
+                else if (pages.TryGetValue(at >> 16, out page)) Array.Clear(page, first, last - first);
+            }
+            R[7] += R[1] * 4;
+            R[1] = 0;
+        }
+
         private void StringOp(byte op)
         {
+            if (op == 0xAB && repMode != 0 && op32 && ad32 && Ram != 0) ClearRam();
             int sz = (op & 1) == 0 ? 8 : Osz;
             int step = sz / 8 * ((Flags & DF) != 0 ? -1 : 1);
             int src = segOverride >= 0 ? segOverride : DS;
@@ -1252,7 +1383,9 @@ namespace NF2BiosTool.Core
                 case 0x01:
                     if (!SegmentLimitSwitch) goto case 0x00;
                     DecodeModrm(ad32);
+                    if (DescriptorBases && mReg == 4) { if (mMod == 3) SetReg(mRm, Osz, control0 & Mask(Osz)); else WriteMem(mSeg, mOff, 16, control0); return; } // smsw
                     if (mMod == 3 || mReg == 1 || mReg > 3) goto case 0x00;
+                    if (DescriptorBases && mReg == 2) gdt = ReadMem(mSeg, mOff + 2, 32) & (op32 ? 0xFFFFFFFF : 0xFFFFFF);
                     return;                           // lgdt / lidt, sgdt stores nothing
                 case 0x00:
                     throw new EmuFault(string.Format("Descriptor table / protected mode instruction (0F {0:X2}) at {1:X4}:{2:X4} is not emulated", op, S[CS], startIp));
@@ -1264,10 +1397,12 @@ namespace NF2BiosTool.Core
                     {
                         DecodeModrm(false);
                         if (mReg == 0) { if (op == 0x20) R[mRm] = control0; else control0 = R[mRm]; return; }
+                        if (Coprocessor && mReg <= 4) { if (op == 0x20) R[mRm] = control[mReg]; else control[mReg] = R[mRm]; return; } // cache and paging setup
                     }
                     throw new EmuFault(string.Format("Control register access (MOV CRn) at {0:X4}:{1:X4} is not emulated", S[CS], startIp));
                 case 0x31:
-                    R[0] = (uint)Count; R[2] = 0;
+                    ulong stamp = TimeStamp == null ? (uint)Count : TimeStamp();
+                    R[0] = (uint)stamp; R[2] = (uint)(stamp >> 32);
                     return;
                 case 0x30:                            // wrmsr: kept, unknown MSRs read back what was written
                     Msr[R[1]] = (ulong)R[2] << 32 | R[0];
@@ -1280,12 +1415,18 @@ namespace NF2BiosTool.Core
                     }
                     return;
                 case 0xA2:
+                    if (Identity != null)
+                    {
+                        uint[] id = Identity(R[0]);
+                        R[0] = id[0]; R[3] = id[1]; R[1] = id[2]; R[2] = id[3];
+                        return;
+                    }
                     R[0] = 0; R[3] = 0x756E6547; R[2] = 0x49656E69; R[1] = 0x6C65746E; // "GenuineIntel"
                     return;
                 case 0xA0: Push(S[FS], Osz); return;
-                case 0xA1: S[FS] = (ushort)Pop(Osz); return;
+                case 0xA1: S[FS] = (ushort)Pop(Osz); Loaded(FS); return;
                 case 0xA8: Push(S[GS], Osz); return;
-                case 0xA9: S[GS] = (ushort)Pop(Osz); return;
+                case 0xA9: S[GS] = (ushort)Pop(Osz); Loaded(GS); return;
                 case 0xA3: case 0xAB: case 0xB3: case 0xBB:
                     {
                         DecodeModrm(ad32);
@@ -1354,6 +1495,7 @@ namespace NF2BiosTool.Core
                         ushort seg = (ushort)ReadMem(mSeg, mOff + (uint)sz / 8, 16);
                         SetReg(mReg, sz, off);
                         S[op == 0xB2 ? SS : op == 0xB4 ? FS : GS] = seg;
+                        Loaded(op == 0xB2 ? SS : op == 0xB4 ? FS : GS);
                         return;
                     }
                 case 0xBC: case 0xBD:

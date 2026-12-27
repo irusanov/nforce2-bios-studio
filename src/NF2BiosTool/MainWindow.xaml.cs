@@ -2879,7 +2879,24 @@ namespace NF2BiosTool
                 MoveMany = MoveSetupItems,
                 DependsOn = EditDependsOn,
                 DependsOnMany = EditDependsOnMany,
+                RunSetup = RunRealSetup,
             });
+        }
+
+        /// <summary>Runs the setup program of the open Award image, as the image is now, in a window of its own.</summary>
+        private void RunRealSetup()
+        {
+            var a = bios as AwardBios;
+            if (a == null) return;
+            try
+            {
+                var screen = BusyWindow.Run("Run real setup", "Starting the setup program of the image...", () => AwardSetupScreen.Load(a));
+                new AwardSetupScreenWindow(screen, Path.GetFileName(biosPath ?? "BIOS"), pendingExtension != null) { Owner = this }.Show();
+            }
+            catch (Exception ex)
+            {
+                ShowError("Run real setup", ex);
+            }
         }
 
         /// <summary>Opens the setup screen window, on a page with a record selected when given.</summary>
