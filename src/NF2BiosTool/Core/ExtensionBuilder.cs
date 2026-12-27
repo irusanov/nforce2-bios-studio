@@ -673,6 +673,11 @@ namespace NF2BiosTool.Core
             }
             if (callback + code.Length - item > available)
                 throw new InvalidOperationException(string.Format("The extension needs {0} bytes in F000. Only {1} verified bytes remain. Reduce native Current Values or free setup records and try again.", callback + code.Length - item, available));
+            // The triangle in front of the entry, when there is room for it.
+            var mark = pageModule ? TweaksMenu.EntryMarkCode(sys) : null;
+            if (mark != null && callback + code.Length + mark.Length - item > available) mark = null;
+            TweaksMenu.SetEntryMark(sys, ref lang, item, mark != null ? callback + code.Length : 0);
+            if (mark != null) code = code.Concat(mark).ToArray();
             if (sys.Skip(F + list).Take(12 + code.Length).Any(b => b != 0))
                 throw new InvalidOperationException("The extension callback would overwrite existing F000 data.");
             Encoding.ASCII.GetBytes("$SpeCR").CopyTo(sys, F + list);

@@ -1789,7 +1789,7 @@ namespace NF2BiosTool.Core
                 if (page == null || !string.Equals(page.Name.TrimEnd('\0'), PageModuleName, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Cannot verify ownership of the extension page module.");
                 bios.RemoveOwnedModule(page);
-                Array.Clear(sys,stub-12,12+ModuleStubCode.Length);
+                Array.Clear(sys,stub-12,12+StubLength(sys,stub));
                 return detachCr;
             }
             int start=BitConverter.ToUInt16(sys,stub+26)-4000;
@@ -1942,8 +1942,66 @@ namespace NF2BiosTool.Core
             stub + ModuleStubCode.Length <= sys.Length && sys[stub + 17] == 0xE8 && sys[stub + 25] == 0xBE &&
             StubExit(sys, stub + 43);
 
-        /// <summary>Length of the callback stub at sys[stub] (39 bytes with the data in _EN_CODE.BIN, 80 with a page module).</summary>
-        internal static int StubLength(byte[] sys, int stub) => StubUsesModule(sys, stub) ? ModuleStubCode.Length : 39;
+        /// <summary>Length of the callback stub at sys[stub] (39 bytes with the data in _EN_CODE.BIN, 80 with a page module, and the entry mark's code if it is there).</summary>
+        internal static int StubLength(byte[] sys, int stub) => !StubUsesModule(sys, stub) ? 39 :
+            ModuleStubCode.Length + (IsEntryMarkCode(sys, stub + ModuleStubCode.Length) ? EntryMarkCodeLength : 0);
+
+        // The triangle in front of the extension's entry. Award draws it only for an entry that opens a page of its own, and
+        // Enter on such an entry opens that page instead of calling the extension. So the entry's label draws it: control
+        // codes 13h (columns back), 10h (call a routine in F000) and 0Ch (columns forward). The routine follows the stub:
+        // nop / mov al,10h / push print / ret. The label calls it one byte later when its address would hold a zero byte,
+        // which would end the text for everything that reads it.
+        private const int EntryMarkCodeLength = 7;
+
+        private static bool IsEntryMarkCode(byte[] sys, int p) =>
+            p + EntryMarkCodeLength <= sys.Length && sys[p] == 0x90 && sys[p + 1] == 0xB0 && sys[p + 2] == 0x10 && sys[p + 3] == 0x68 && sys[p + 6] == 0xC3;
+
+        /// <summary>The routine that draws the triangle, or null when this BIOS's text routine does not know the control codes.</summary>
+        internal static byte[] EntryMarkCode(byte[] sys)
+        {
+            // cmp al,15h / jbe +5 / call print / jmp / xor bh,bh / shl al,1 / mov bl,al / call cs:[bx+table]
+            for (int p = F; p + 22 <= sys.Length; p++)
+            {
+                if (sys[p] != 0x3C || sys[p + 1] != 0x15 || sys[p + 2] != 0x76 || sys[p + 3] != 5 || sys[p + 4] != 0xE8 || sys[p + 7] != 0xEB ||
+                    sys[p + 9] != 0x32 || sys[p + 10] != 0xFF || sys[p + 11] != 0xD0 || sys[p + 12] != 0xE0 || sys[p + 13] != 0x8A || sys[p + 14] != 0xD8 ||
+                    sys[p + 15] != 0x2E || sys[p + 16] != 0xFF || sys[p + 17] != 0x97) continue;
+                int print = (p - F + 7 + W(sys, p + 5)) & 0xFFFF, table = F + W(sys, p + 18);
+                Func<int, byte[], bool> code = (n, bytes) => table + 2 * n + 2 <= sys.Length &&
+                    sys.Skip(F + W(sys, table + 2 * n)).Take(bytes.Length).SequenceEqual(bytes);
+                if (code(0x0C, new byte[] { 0xAC, 0x00, 0x86 }) && code(0x13, new byte[] { 0xAC, 0x28, 0x86 }) &&
+                    code(0x10, new byte[] { 0xAD, 0x1E, 0x56, 0xFF, 0xD0, 0x5E, 0x1F, 0xC3 }))
+                    return new byte[] { 0x90, 0xB0, 0x10, 0x68, (byte)print, (byte)(print >> 8), 0xC3 };
+            }
+            return null;
+        }
+
+        private static byte[] EntryMark(int code)
+        {
+            if ((code & 0xFF) == 0) code++;
+            return new byte[] { 0x13, 2, 0x10, (byte)code, (byte)(code >> 8), 0x0C, 1 };
+        }
+
+        /// <summary>Length of the control codes that draw the triangle at the start of the extension entry's label, 0 for other texts.</summary>
+        internal static int EntryMarkLength(byte[] d, int o) =>
+            o >= 0 && o + 7 <= d.Length && d[o] == 0x13 && d[o + 1] == 2 && d[o + 2] == 0x10 && d[o + 5] == 0x0C && d[o + 6] == 1 ? 7 : 0;
+
+        /// <summary>Puts the triangle into the label of the extension's entry (code = its routine in F000), or takes it out (code 0).</summary>
+        internal static void SetEntryMark(byte[] sys, ref byte[] lang, int launcher, int code)
+        {
+            int word = W(sys, F + launcher + 0x02);
+            byte[] text = RawText(sys, lang, word) ?? new byte[0];
+            int had = EntryMarkLength(text, 0);
+            if (code == 0 && had == 0) return;
+            byte[] entry = (code == 0 ? new byte[0] : EntryMark(code)).Concat(text.Skip(had)).ToArray();
+            if (entry.SequenceEqual(text)) return;
+            int at = TextOffset(lang, word);
+            if (entry.Length == text.Length && at >= 0)
+            {
+                lang = (byte[])lang.Clone();
+                entry.CopyTo(lang, at);
+            }
+            else PutText(sys, ref lang, F + launcher + 0x02, entry.Concat(new byte[] { 0 }).ToArray(), LastGroup(lang));
+        }
 
         /// <summary>The bytes the stub's table and body pointers refer to: _EN_CODE.BIN, or the page module.</summary>
         internal static byte[] ExtensionBytes(byte[] sys, byte[] lang, int stub, byte[] page = null) =>
@@ -2113,6 +2171,8 @@ namespace NF2BiosTool.Core
                 PutW(sys, F + list + 8, list - RecordSize);
                 PutW(sys, F + list + 10, list + 12);
                 SetEnd(sys, st, list);
+                int mark = list + 12 + ModuleStubCode.Length;
+                if (IsEntryMarkCode(sys, F + mark)) SetEntryMark(sys, ref lang, list - RecordSize, mark);
                 if (Detect(sys, lang).ExtensionOffset != list - RecordSize) throw new InvalidOperationException("The Setup extension could not be put back.");
                 return;
             }
@@ -2645,6 +2705,7 @@ namespace NF2BiosTool.Core
                 src = sys;
                 o = F + word;
             }
+            o += EntryMarkLength(src, o);
             int e = o;
             while (e < src.Length && src[e] != 0) e++;
             return Latin(src, o, e - o);
@@ -2696,6 +2757,8 @@ namespace NF2BiosTool.Core
             public bool HasOptions { get { return Options.Count > 0; } }
             /// <summary>Leading bytes kept on a new name (Award's C4h bullet of a sub-item).</summary>
             internal byte[] Prefix { get; set; } = new byte[0];
+            /// <summary>Control codes in front of the name that draw the triangle of the Setup extension's entry.</summary>
+            internal byte[] Mark { get; set; } = new byte[0];
             /// <summary>Width the name was padded to with spaces.</summary>
             internal int NameWidth { get; set; }
         }
@@ -2776,12 +2839,13 @@ namespace NF2BiosTool.Core
 
             bool system = LayoutFormat.Current.TextsInSystemBios(sys, offset);
             byte[] raw = RawText(sys, lang, W(sys, p + 0x02), system) ?? new byte[0];
-            t.NameIsCode = raw.Any(b => b < 0x20);
-            int k = 0;
+            int mark = EntryMarkLength(raw, 0), k = mark;
+            t.NameIsCode = raw.Skip(k).Any(b => b < 0x20);
             while (k < raw.Length && (raw[k] == 0xC4 || raw[k] == (byte)' ' || raw[k] == (byte)'-')) k++;
-            if (k == raw.Length) k = 0;
-            t.Prefix = raw.Take(k).ToArray();
-            t.NameWidth = raw.Length;
+            if (k == raw.Length) k = mark;
+            t.Prefix = raw.Skip(mark).Take(k - mark).ToArray();
+            t.Mark = raw.Take(mark).ToArray();
+            t.NameWidth = raw.Length - mark;
             t.Name = t.NameIsCode ? CodeLabel(Clean(Latin(raw, 0, raw.Length)), sys[p + 0x08], W(sys, p + 0x09)) : Latin(raw, k, raw.Length - k).TrimEnd();
 
             int help = W(sys, p + 0x17);
@@ -2833,6 +2897,7 @@ namespace NF2BiosTool.Core
                     var bytes = new List<byte>(old.Prefix);
                     bytes.AddRange(Encoding.ASCII.GetBytes(name));
                     while (bytes.Count < old.NameWidth) bytes.Add((byte)' ');
+                    bytes.InsertRange(0, old.Mark);
                     bytes.Add(0);
                     PutText(sys, ref lang, p + 0x02, bytes.ToArray(), group);
                     log.Add(string.Format("label '{0}' -> '{1}'", old.Name, name));
@@ -2910,6 +2975,7 @@ namespace NF2BiosTool.Core
             if (bytes.Count > 28) throw new ArgumentException(string.Format("'{0}' is too long for the mark ({1} characters with it, 28 at most). Shorten the label first.", name, bytes.Count));
             // keep the old padded width (the engine clears the label field with it)
             while (bytes.Count < old.NameWidth) bytes.Add((byte)' ');
+            bytes.InsertRange(0, old.Mark);
             bytes.Add(0);
             PutText(sys, ref lang, F + offset + 0x02, bytes.ToArray(), LastGroup(lang));
             log.Add(string.Format("'{0}' {1} a sub-item", name, on ? "marked as" : "no longer"));

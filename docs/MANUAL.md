@@ -1213,6 +1213,8 @@ subpages and, in the tabbed layout, tabs.
    setup tabs (ASUS), always have at least one tab, called *Main* until you rename it. Going back from one tab to *Classic Award*
    takes that tab away and keeps its settings. *Remove* on a [Press Enter] page asks whether its settings move up a level or go too.
 3. *Validate and apply* builds the pages, tests them in the emulator and puts them into the image after you confirm.
+   The entry gets the same triangle in front of it as Award's own [Press Enter] entries. An extension made before this needs
+   *Manage set...* > *Validate and apply* once. The triangle takes 7 bytes in F000 and is left out when they are not there.
 
 After that the extension's pages are in the Setup editor's tree and work like BIOS pages, with the same commands and keys. The
 difference is that changes wait: a bar above the items says they are not in the image yet, with *Validate and apply* (F10) to

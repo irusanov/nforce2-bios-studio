@@ -271,6 +271,7 @@ static class ImageRegression
             TestEarlyOrder(b);
             TestExtensionLabel(b);
             TestCompactedOptions(b);
+            TestRomsipHookRoom(b);
             TestAwardScreen(b);
             TestClassicTabsExtension(b, "NF7");
             TestSplash(b, Path.Combine(args[1], "..", "..", "src", "NF2BiosTool", "Assets", "splash-generic.bmp"), true);
@@ -389,6 +390,26 @@ static class ImageRegression
         image.ReplaceRomsip(work);
         var saved = AwardBios.Load(image.Build(null));
         Check(Romsip.Join(saved.GetRomsipTables()).SequenceEqual(Romsip.Join(work)), board + " ROMSIP copy survives rebuild");
+    }
+
+    /// <summary>The ROMSIP profile hook gets smaller and larger again (an extension taken out, put back) with other code right after it.</summary>
+    static void TestRomsipHookRoom(byte[] original)
+    {
+        var bios = AwardBios.Load(original);
+        byte[] sys = bios.SystemModule.GetData(), ext = bios.Modules.Single(m => m.TypeId == 0x407F).GetData(), image = (byte[])original.Clone();
+        var list = new byte[] { 16, 0x4F, 1, 0, 0, 0x14, 0, 0, 0xFF, 0, 0, 0, 1, 0, 0, 0, 0 };
+        var profile = new RomsipProfiles.Profile { Label = "One", Table = bios.GetRomsipTables()[0] };
+        RomsipProfiles.Apply(sys, ext, image, new[] { profile }, 0x4E, 1, false, list);
+        var info = RomsipProfiles.Detect(sys, image);
+        int after = (info.Block + info.BlockLength + 0x1F) & ~15;
+        for (int i = after; i < 0xFFE0; i++) sys[i] = 0xCC;
+        byte[] sys0 = (byte[])sys.Clone(), image0 = (byte[])image.Clone();
+        RomsipProfiles.SetOverrides(sys, ext, image, null);
+        var plain = RomsipProfiles.Detect(sys, image);
+        Check(plain.State == RomsipProfiles.HookState.Applied && plain.Overrides == null && plain.Block == info.Block && plain.BlockLength < info.BlockLength &&
+            sys.Skip(after).SequenceEqual(sys0.Skip(after)), "The ROMSIP hook shrinks in place when other code follows it");
+        RomsipProfiles.SetOverrides(sys, ext, image, list);
+        Check(sys.SequenceEqual(sys0) && image.SequenceEqual(image0), "The ROMSIP hook grows back into the same room");
     }
 
     static void TestPageAllocation(byte[] original, string board, int host)
@@ -3463,6 +3484,7 @@ static class ImageRegression
             Check(row(find("Boot Up NumLock")).Contains(" Off "), "Award setup changes a value");
             screen.Press(escape);
             open("SoftMenu III Setup");
+            Check(row(find("Extension")).Contains("► Extension "), "Award setup draws the triangle of the Setup extension's entry");
             open("Extension");
             Check(find("First") > 0 && find("Second") < 0, "Award setup runs the Setup extension");
             screen.Press(0x4E2B);
@@ -3548,6 +3570,23 @@ static class ImageRegression
                     var items = AwardSetup.Parse(sys, lang).Items;
                     Check(gone.Count == 5 && freed > 0 && items.Single(i => i.Offset == launcher).Name == Label && items.Any(i => i.Name == "Custom page"),
                         "Extension label after removing stock items" + (reuse ? ", its text number taken by another text" : ""));
+
+                    // the entry moved up: its label has to call the triangle's routine at the new place
+                    var moved = AwardBios.Load(bios.Build(null));
+                    moved.ReplaceModule(moved.SystemModule, sys, null);
+                    moved.ReplaceModule(moved.Modules.Single(m => m.TypeId == 0x4029), lang, null);
+                    moved = AwardBios.Load(moved.Build(null));
+                    var screen = AwardSetupScreen.Load(moved);
+                    Func<string, Tuple<int, string>> line = t => { var s = screen.Draw(); return Enumerable.Range(0, SetupText.Rows).Select(r => Tuple.Create(r, string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => s.Ch[r, c])))).First(l => l.Item2.Contains(t)); };
+                    screen.Select(line("SoftMenu III Setup").Item1, line("SoftMenu III Setup").Item2.IndexOf("SoftMenu"));
+                    screen.Press(AwardSetupScreen.KeyEnter);
+                    Check(screen.Error == null && line(Label).Item2.Contains("► " + Label), "Extension triangle after its entry moved" + (reuse ? " again" : ""));
+
+                    TweaksMenu.SetItemText(sys, ref lang, launcher, "Renamed", null, null);
+                    TweaksMenu.SetSubItem(sys, ref lang, launcher, true);
+                    TweaksMenu.SetSubItem(sys, ref lang, launcher, false);
+                    var text = TweaksMenu.RawTextOf(sys, lang, sys[0x10000 + launcher + 2] | sys[0x10000 + launcher + 3] << 8);
+                    Check(TweaksMenu.EntryMarkLength(text, 0) == 7 && TweaksMenu.ReadItemText(sys, lang, launcher).Name.Trim() == "Renamed", "A new name keeps the extension's triangle");
                 }
             }
         }

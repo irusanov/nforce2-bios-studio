@@ -137,9 +137,12 @@ namespace NF2BiosTool.Core
             return -1;
         }
 
-        public static Info Detect(byte[] sys, byte[] image)
+        public static Info Detect(byte[] sys, byte[] image) { return Detect(sys, image, -1, 0); }
+
+        /// <summary>hole, holeLength: where a hook was that has just been taken out. Other code can sit after it, so its room is not at the end.</summary>
+        private static Info Detect(byte[] sys, byte[] image, int hole, int holeLength)
         {
-            var info = DetectCore(sys, image);
+            var info = DetectCore(sys, image, hole, holeLength);
             if (info.State != HookState.Applied && FindBlock(sys) >= 0)
             {
                 info.InvalidHook = true;
@@ -149,7 +152,7 @@ namespace NF2BiosTool.Core
             return info;
         }
 
-        private static Info DetectCore(byte[] sys, byte[] image)
+        private static Info DetectCore(byte[] sys, byte[] image, int hole, int holeLength)
         {
             var info = new Info { State = HookState.Unsupported };
             if (sys == null || sys.Length < 0x20000) { info.Reason = "needs the 128 KB system BIOS"; return info; }
@@ -214,6 +217,13 @@ namespace NF2BiosTool.Core
             while (e > 0x8000 && sys[e - 1] == 0xFF) e--;
             info.PadStart = (e + 0x10 + 15) & ~15;
             info.PadEnd = 0x10000 - 0x10;
+            if (hole >= 0)
+            {
+                int end = hole;
+                while (end < info.PadEnd && sys[end] == 0xFF) end++;
+                if (end < info.PadEnd) end = Math.Max(hole + holeLength, end - 0x10);
+                if (end - hole > info.PadEnd - info.PadStart) { info.PadStart = hole; info.PadEnd = end; }
+            }
 
             if (primary.Patched)
             {
@@ -401,7 +411,7 @@ namespace NF2BiosTool.Core
             try
             {
                 var info = Detect(sys, image);
-                if (info.State == HookState.Applied) { log.AddRange(Remove(sys, image)); info = Detect(sys, image); }
+                if (info.State == HookState.Applied) { log.AddRange(Remove(sys, image)); info = Detect(sys, image, info.Block, info.BlockLength); }
                 if (info.State != HookState.Ready) throw new InvalidOperationException("ROMSIP profiles: " + info.Reason);
                 if (profiles.Count > info.Capacity) throw new InvalidOperationException(string.Format(
                     "ROMSIP profiles: room for {0} in the top flash bank, {1} given.", info.Capacity, profiles.Count));

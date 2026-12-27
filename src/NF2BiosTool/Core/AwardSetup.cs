@@ -804,6 +804,7 @@ namespace NF2BiosTool.Core
             private static string ReadString(byte[] d, int o)
             {
                 if (o < 0 || o >= d.Length) return null;
+                o += TweaksMenu.EntryMarkLength(d, o);
                 var s = new StringBuilder();
                 bool space = false;
                 for (int i = o; i < d.Length && d[i] != 0 && s.Length < 60; i++)
