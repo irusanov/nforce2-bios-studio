@@ -916,10 +916,20 @@ namespace NF2BiosTool
         }
 
         /// <summary>Ivan: every table of a set or the image at once, take a whole table or a selection from there.</summary>
+        internal const string ReadingProfiles = "Reading the Setup items that can pick a profile...";
+
         /// <summary>Whole tables picked in BIOS Setup (Core/RomsipProfiles): from the image, a library set or a file.</summary>
         private void EditProfiles()
         {
-            var info = actions.ProfilesInfo?.Invoke();
+            RomsipProfiles.Info info = null;
+            List<RomsipProfileField> fields = null;
+            BusyWindow.Run("Setup ROMSIP profiles", ReadingProfiles, () =>
+            {
+                info = actions.ProfilesInfo?.Invoke();
+                if (info == null) return;
+                fields = actions.ProfileFields?.Invoke();
+                Roles();   // the dialog names the tables by when the BIOS uses them
+            });
             if (info == null) { Dialogs.Warning(Window.GetWindow(this), "Setup ROMSIP profiles", "Open a BIOS first."); return; }
             var sources = new List<RomsipProfilesDialog.Source>();
             if (current != null) sources.Add(new RomsipProfilesDialog.Source { Name = "Image: this BIOS's tables", Tables = () => Clone(current), Role = RoleText });
@@ -934,7 +944,7 @@ namespace NF2BiosTool
                 var src = new RomsipProfilesDialog.Source { Name = string.Format("Set: {0} ({1} tables)", item.Name, item.Tables.Length), Tables = () => Clone(item.Tables) };
                 if (ReferenceEquals(item, sel)) sources.Insert(first, src); else sources.Add(src);
             }
-            var dlg = new RomsipProfilesDialog(info, sources, actions.ProfileFields?.Invoke() ?? new List<RomsipProfileField>(), actions.ChooseFile)
+            var dlg = new RomsipProfilesDialog(info, sources, fields ?? new List<RomsipProfileField>(), actions.ChooseFile)
             {
                 Owner = Window.GetWindow(this),
             };

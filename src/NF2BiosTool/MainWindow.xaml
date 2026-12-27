@@ -734,9 +734,11 @@
                                 </local:PatchCard>
                                 <local:PatchCard x:Name="CpuNameCard" Header="CPU name"
                                     Summary="The name POST and setup show for a CPU the BIOS does not know."
-                                    Details="Unknown CPU name: what POST and setup show for a CPU the BIOS has no name for (stock 'Unknown CPU Type'), e.g. 'AMD Athlon XP-M' for mobile Bartons. 16 characters, in place in the system BIOS.">
+                                    Details="Unknown CPU name: what POST and setup show for a CPU the BIOS has no name for (stock 'Unknown CPU Type'), e.g. 'AMD Athlon XP-M' for mobile Bartons. 16 characters, in place in the system BIOS.&#10;&#10;Use XP-M sets that name in one click.">
                                     <StackPanel Margin="0,0,0,-6">
                                         <DockPanel Margin="0,0,0,0">
+                                            <Button x:Name="CpuNameXpmButton" DockPanel.Dock="Right" Content="Use XP-M" Click="CpuNameXpmButton_Click" IsEnabled="False" Margin="6,0,0,6"
+                                                    ToolTip="Sets the name to 'AMD Athlon XP-M'" />
                                             <Button x:Name="CpuNameButton" DockPanel.Dock="Right" Content="Apply" Click="CpuNameButton_Click" IsEnabled="False" Margin="6,0,0,6" />
                                             <TextBox x:Name="CpuNameBox" MaxLength="16" IsEnabled="False" Margin="0,0,0,6" />
                                         </DockPanel>

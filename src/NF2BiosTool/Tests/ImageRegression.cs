@@ -262,6 +262,7 @@ static class ImageRegression
             TestPlop(b, Path.Combine(args[1], "..", "Plop"));
             TestEarlyWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             TestEarlyOrder(b);
+            TestExtensionLabel(b);
             TestNftWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             TestSetupChanges(b, Path.Combine(args[1], ".."));
         }
@@ -1332,6 +1333,7 @@ static class ImageRegression
         fields.Single(f => f.Key == "title").Value = "NF7 Edition";
         fields.Single(f => f.Key == "copyright").Value = "";
         fields.Single(f => f.Key == "id").Value = "11/22/2004-NF7";
+        fields.Single(f => f.Key == "cpuname").Value = BiosInfo.AthlonXpMName;
         BiosInfo.Write(sys, null, fields);
         image.ReplaceModule(image.SystemModule, sys, null);
         var saved = AwardBios.Load(image.Build(null)).SystemModule.GetData();
@@ -3277,6 +3279,49 @@ static class ImageRegression
             Check(log.Contains(TweakSet.NoReadout + "Table."), "Extension set on a BIOS page: table setting without a readout");
             Check(LiveValues.Detect(sys, lang, ext).Lines.Count == 1, "Extension set on a BIOS page: register readout is there");
         }
+    }
+
+    /// <summary>Removing setup items compacts the texts while the extension is off: its menu label has to survive that.</summary>
+    static void TestExtensionLabel(byte[] image)
+    {
+        const string Label = "Extension page";
+        var before = TweaksMenu.PageModuleSource;
+        try
+        {
+            using (new TweaksMenu.PageSelectionEdit())
+            {
+                var bios = AwardBios.Load(image);
+                byte[] sys = bios.SystemModule.GetData(), lang = bios.Modules.Single(m => m.TypeId == 0x4029).GetData(), ext = bios.Modules.Single(m => m.TypeId == 0x407F).GetData();
+                TweaksMenu.Relocate(sys, ext);
+                TweaksMenu.AddSubmenu(sys, ref lang, 1, "Custom page");
+                bios.ReplaceModule(bios.SystemModule, sys, null);
+                bios.ReplaceModule(bios.Modules.Single(m => m.TypeId == 0x4029), lang, null);
+                bios.ReplaceModule(bios.Modules.Single(m => m.TypeId == 0x407F), ext, null);
+                var field = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = "Setting", Help = "", CmosIndex = 0x4F, CmosMask = 1 } };
+                field.Item.Options.AddRange(new[] { "Off", "On" });
+                bios = AwardBios.Load(ExtensionLab.Validate(bios.Build(null), new TweakSet { Name = Label, Settings = { field } }, 1, AwardBios.TableRomTemplate, 0).Image);
+                TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+
+                foreach (bool reuse in new[] { false, true })
+                {
+                    sys = bios.SystemModule.GetData();
+                    lang = bios.Modules.Single(m => m.TypeId == 0x4029).GetData();
+                    var tail = TweaksMenu.LiftExtension(sys, ref lang);
+                    // the hidden, nameless stock items of PnP/PCI Configurations
+                    var gone = AwardSetup.Parse(sys, lang).Items.Where(i => i.Page == 6 && i.CmosIndex == 0xFD && (i.Flags & 8) != 0).OrderByDescending(i => i.Offset).ToList();
+                    foreach (var item in gone) TweaksMenu.RemoveItem(sys, lang, ext, item.Offset);
+                    int freed = TweaksMenu.CompactStrings(sys, ref lang, ext), first;
+                    if (reuse) lang = TweaksMenu.AddStrings(lang, new[] { "Another text", "One more" }, out first, lang[0x10]);
+                    TweaksMenu.RestoreExtension(sys, ref lang, tail);
+                    lang = TweaksMenu.AddStrings(lang, new[] { "Later text" }, out first, lang[0x10]);
+                    int launcher = TweaksMenu.Detect(sys, lang).ExtensionOffset;
+                    var items = AwardSetup.Parse(sys, lang).Items;
+                    Check(gone.Count == 5 && freed > 0 && items.Single(i => i.Offset == launcher).Name == Label && items.Any(i => i.Name == "Custom page"),
+                        "Extension label after removing stock items" + (reuse ? ", its text number taken by another text" : ""));
+                }
+            }
+        }
+        finally { TweaksMenu.PageModuleSource = before; }
     }
 
     /// <summary>The CLK_CTL table of a real AMI image: the presets, a save, and the stock values back.</summary>

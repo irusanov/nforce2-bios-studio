@@ -110,6 +110,11 @@ namespace NF2BiosTool
             Dialogs.Error(this, action + " failed", ex.Message, ex is InvalidOperationException || ex is ArgumentException ? null : ex.ToString());
         }
 
+        /// <summary>Does the work of a patch in the background, with the progress window if it takes longer. See BusyWindow for what the work may do.</summary>
+        private static T Patch<T>(string title, Func<T> work) { return BusyWindow.Run(title, "Changing the image and checking the result...", work); }
+
+        private static void Patch(string title, Action work) { Patch(title, () => { work(); return true; }); }
+
         private bool Confirm(string message, string title)
         {
             // destructive actions get a red button named after the action
@@ -1055,7 +1060,7 @@ namespace NF2BiosTool
         {
             var info = award.RomsipProfilesInfo;
             if (info.State != RomsipProfiles.HookState.Applied) return;
-            var field = RomsipProfileFields().FirstOrDefault(f => f.CmosIndex == info.CmosIndex && f.Mask == info.CmosMask);
+            var field = BusyWindow.Run("ROMSIP profiles", RomsipEditorView.ReadingProfiles, RomsipProfileFields).FirstOrDefault(f => f.CmosIndex == info.CmosIndex && f.Mask == info.CmosMask);
             if (field == null)
             {
                 if (info.RequiresSelector)
@@ -1075,7 +1080,7 @@ namespace NF2BiosTool
                 Mouse.OverrideCursor = Cursors.Wait;
                 var old = award.RomsipProfilesInfo;
                 bool bound = profiles == null ? old.RequiresSelector :
-                    RomsipProfileFields().Any(f => f.CmosIndex == cmosIndex && f.Mask == cmosMask);
+                    BusyWindow.Run("ROMSIP profiles", RomsipEditorView.ReadingProfiles, RomsipProfileFields).Any(f => f.CmosIndex == cmosIndex && f.Mask == cmosMask);
                 List<string> log;
                 if (bound || (old.RequiresSelector && profiles != null))
                 {
@@ -1161,7 +1166,7 @@ namespace NF2BiosTool
             {
                 Mouse.OverrideCursor = Cursors.Wait;
                 int changed = Romsip.CountDifferences(bios.GetRomsipTables(), tables);
-                bios.ReplaceRomsip(tables);
+                Patch("ROMSIP tables", () => bios.ReplaceRomsip(tables));
 
                 var award = bios as AwardBios;
                 Log(string.Format("ROMSIP: {0} ({1} bytes changed){2}", what, changed,
@@ -1344,12 +1349,12 @@ namespace NF2BiosTool
                     upgrade = choice == MessageBoxResult.Yes;
                 }
                 else if (!Confirm(action + " and disconnect the Command Rate hook? The BPL will determine the command rate.", "Command Rate")) return false;
-                LogLines(award.ChangeBplAndHook(data, warning != null, upgrade));
+                LogLines(BusyWindow.Run("Replacing the BPL", "Changing the BPL and the Command Rate hook and testing them...", () => award.ChangeBplAndHook(data, warning != null, upgrade)));
             }
             else
             {
                 if (convert && !Confirm(action + "? Only the loaded image changes. Use Export current BPL to save a separate copy.", "Convert BPL")) return false;
-                LogLines(award.ReplaceBpl(data, warning != null));
+                LogLines(Patch("Replacing the BPL", () => award.ReplaceBpl(data, warning != null)));
             }
             return true;
         }
@@ -1376,7 +1381,7 @@ namespace NF2BiosTool
             {
                 string old = bios.BplVersion;
                 var award = bios as AwardBios;
-                if (award == null) LogLines(bios.ReplaceBpl(item.Data));
+                if (award == null) LogLines(Patch("Replacing the BPL", () => bios.ReplaceBpl(item.Data)));
                 else if (!ApplyAwardBpl(award, item.Data, false)) return;
                 Log(string.Format("BPL replaced: {0} -> {1} ({2})", old, bios.BplVersion, item.Name));
                 RefreshAll();
@@ -1559,7 +1564,7 @@ namespace NF2BiosTool
 
         private bool ReviewIsa(AwardBios award,bool saving,bool manual=false)
         {
-            var warnings=award.IsaWarnings();
+            var warnings=BusyWindow.Run("ISA ROM checks","Running the option ROMs in the emulator...",() => award.IsaWarnings());
             if (warnings.Count==0 && !manual) return true;
             string text="Execution order\n"+string.Join("\n",award.IsaModules.Select(m=>$"{m.TypeId:X4}h   {m.Name}"))+
                 "\n\n"+(warnings.Count==0 ? "No overlapping PCI writes detected." : string.Join("\n",warnings));
@@ -3476,7 +3481,7 @@ namespace NF2BiosTool
                 bool apply = PostFrequency.Detect(sys) == PostFrequency.State.Ready;
                 if (!Confirm(apply ? "Fix the POST memory frequency display? FSB values below 64 MHz will be interpreted as 256–319 MHz."
                                    : "Restore the original POST memory frequency display?", "POST frequency")) return;
-                bios.ReplaceModule(award.SystemModule, PostFrequency.Change(sys, apply), null);
+                Patch("POST frequency", () => bios.ReplaceModule(award.SystemModule, PostFrequency.Change(sys, apply), null));
                 Log(apply ? "Applied POST frequency display fix." : "Restored original POST frequency display.");
                 RefreshAll();
             }
@@ -3669,7 +3674,7 @@ namespace NF2BiosTool
             VoltChipsetCard.Status = VoltDdrCard.Status = VoltAsusVcoreCard.Status = CpuNameCard.Status = PatchStatus.Unavailable;
             VoltAsusVcoreButton.IsEnabled = false;
             VoltAsusVcoreRestoreButton.IsEnabled = false;
-            CpuNameBox.IsEnabled = CpuNameButton.IsEnabled = false;
+            CpuNameBox.IsEnabled = CpuNameButton.IsEnabled = CpuNameXpmButton.IsEnabled = false;
             RefreshClkCtl();
             RefreshMultiplier(award);
             RefreshPlop(award);
@@ -3820,6 +3825,11 @@ namespace NF2BiosTool
         /// </summary>
         private void ReplaceMultiplier(AwardBios award, AwardModule smm, byte[] sys, MultiplierSmi.Info info, MultiplierSmi.SetupChoice choice)
         {
+            Patch("Multiplier patch", () => WriteMultiplier(award, smm, sys, info, choice));
+        }
+
+        private void WriteMultiplier(AwardBios award, AwardModule smm, byte[] sys, MultiplierSmi.Info info, MultiplierSmi.SetupChoice choice)
+        {
             if (info.Setup != null) MultiplierPost.Remove(sys, info.Setup.Tasks);
             if (choice != null)
             {
@@ -3860,7 +3870,8 @@ namespace NF2BiosTool
             try
             {
                 byte[] sys = sysModule.GetData(), lang = langModule.GetData();
-                var native = MultiplierItem.Native(sys, lang, ext, award.BootImage(), setup, pendingExtension == null ? null : pendingExtension.Settings);
+                var native = BusyWindow.Run("Multiplier patch", "Looking for the BIOS's own multiplier setting...",
+                    () => MultiplierItem.Native(sys, lang, ext, award.BootImage(), setup, pendingExtension == null ? null : pendingExtension.Settings));
                 if (native != null) { AddNativeMultiplier(award, smm, sys, info, native); return; }
                 byte[] oldExt = ext == null ? null : (byte[])ext.Clone();
                 var st = TweaksMenu.Detect(sys, lang);
@@ -3876,15 +3887,19 @@ namespace NF2BiosTool
                                           "Before flashing, boot the current BIOS to DOS and check that 'debug' > '{3}' shows only zeros: that area must be unused at run time.",
                                           st.RangeStart, st.RangeEnd, st.FreeStart, st.DebugCommand))),
                         relocate ? "Make room and add" : "Add", "Cancel")) return;
-                int index, mask;
-                string page = MultiplierItem.Add(sys, ref lang, ext, setup, pendingExtension == null ? null : pendingExtension.Settings, relocate, out index, out mask);
-                var choice = MultiplierItem.Choice(index, mask, setup.Upper);
-                var rom = ReadTableRom();
-                foreach (var m in new[] { sysModule, langModule, smm }.Concat(award.Modules.Where(m => m.TypeId == 0x407F))) undo += m.SaveState();
-                if (rom != null) SyncSetup(rom, sys, ref lang);
-                bios.ReplaceModule(langModule, lang, null);
-                if (relocate && !ext.SequenceEqual(oldExt)) bios.ReplaceModule(award.Modules.First(m => m.TypeId == 0x407F), ext, null);
-                ReplaceMultiplier(award, smm, sys, info, choice);
+                int index = 0, mask = 0;
+                string page = null;
+                Patch("Multiplier patch", () =>
+                {
+                    page = MultiplierItem.Add(sys, ref lang, ext, setup, pendingExtension == null ? null : pendingExtension.Settings, relocate, out index, out mask);
+                    var choice = MultiplierItem.Choice(index, mask, setup.Upper);
+                    var rom = ReadTableRom();
+                    foreach (var m in new[] { sysModule, langModule, smm }.Concat(award.Modules.Where(m => m.TypeId == 0x407F))) undo += m.SaveState();
+                    if (rom != null) SyncSetup(rom, sys, ref lang);
+                    bios.ReplaceModule(langModule, lang, null);
+                    if (relocate && !ext.SequenceEqual(oldExt)) bios.ReplaceModule(award.Modules.First(m => m.TypeId == 0x407F), ext, null);
+                    WriteMultiplier(award, smm, sys, info, choice);
+                });
                 if (!FitMultiplier(award, smm, ref undo)) return;
                 Log(string.Format("Multiplier patch with Setup item '{0}' (CMOS {1:X2}h/{2:X2}h) added, item on {3}{4}", MultiplierItem.Label, index, mask, page,
                     relocate ? ", after making room for Setup items" : ""));
@@ -4017,8 +4032,13 @@ namespace NF2BiosTool
             slab = SlabModule();
             try
             {
-                byte[] old = slab.GetData(), data = add ? MultiplierSmi.ApplyAmi(old, IsAmiNForce2, info.Setup) : MultiplierSmi.RemoveAmi(old, IsAmiNForce2);
-                bios.ReplaceModule(slab, data, null);
+                byte[] old = slab.GetData();
+                byte[] data = Patch("Multiplier patch", () =>
+                {
+                    var changed = add ? MultiplierSmi.ApplyAmi(old, IsAmiNForce2, info.Setup) : MultiplierSmi.RemoveAmi(old, IsAmiNForce2);
+                    bios.ReplaceModule(slab, changed, null);
+                    return changed;
+                });
                 Log(string.Format(add ? "Multiplier patch added to {0} ({1:N0} -> {2:N0} bytes)" : "Multiplier patch removed from {0} ({1:N0} -> {2:N0} bytes)",
                     slab.Name, old.Length, data.Length));
             }
@@ -4059,9 +4079,13 @@ namespace NF2BiosTool
             try
             {
                 byte[] old = module.GetData();
-                byte[] data = add ? MultiplierSmi.Apply(old, IsNForce2(award))
-                                  : MultiplierSmi.Remove(old, SafeData(award.Modules.FirstOrDefault(m => m.TypeId == MultiplierSmi.AcpiModuleId)), IsNForce2(award));
-                bios.ReplaceModule(module, data, null);
+                byte[] data = Patch("Multiplier patch", () =>
+                {
+                    var changed = add ? MultiplierSmi.Apply(old, IsNForce2(award))
+                                      : MultiplierSmi.Remove(old, SafeData(award.Modules.FirstOrDefault(m => m.TypeId == MultiplierSmi.AcpiModuleId)), IsNForce2(award));
+                    bios.ReplaceModule(module, changed, null);
+                    return changed;
+                });
                 if (add && !FitMultiplier(award, module, ref undo)) return;
                 Log(string.Format(add ? "Multiplier patch added to {0} ({1:N0} -> {2:N0} bytes)" : "Multiplier patch removed from {0} ({1:N0} -> {2:N0} bytes)",
                     module.Name, old.Length, data.Length));
@@ -4196,7 +4220,7 @@ namespace NF2BiosTool
                     byte[] sys = (byte[])module.GetData().Clone();
                     var log = ClkCtl.Write(sys, values);
                     if (log.Count == 0) return true;
-                    bios.ReplaceModule(module, sys, null);
+                    Patch("CPU clock control", () => bios.ReplaceModule(module, sys, null));
                     foreach (var l in log) Log("CLK_CTL: " + l);
                     return true;
                 }
@@ -4218,7 +4242,7 @@ namespace NF2BiosTool
                 byte[] sys = (byte[])module.GetData().Clone();
                 var log = ClkCtl.Restore(sys);
                 if (log.Count == 0) return;
-                bios.ReplaceModule(module, sys, null);
+                Patch("CPU clock control", () => bios.ReplaceModule(module, sys, null));
                 foreach (var l in log) Log("CLK_CTL restore: " + l);
                 RefreshAll();
             }
@@ -4240,6 +4264,7 @@ namespace NF2BiosTool
         {
             var f = CpuNameField();
             CpuNameBox.IsEnabled = CpuNameButton.IsEnabled = f != null;
+            CpuNameXpmButton.IsEnabled = f != null && f.MaxLength >= BiosInfo.AthlonXpMName.Length && f.Value != BiosInfo.AthlonXpMName;
             CpuNameBox.Text = f != null ? f.Value : "";
             CpuNameCard.Status = StatusOf(f != null, false);
             CpuNameCard.State = f == null ? "No CPU name table found (Award nForce2 BIOSes have it in E000)." : string.Format("At {0}, {1} characters: '{2}'", f.Where, f.MaxLength, f.Value);
@@ -4247,16 +4272,26 @@ namespace NF2BiosTool
 
         private void CpuNameButton_Click(object sender, RoutedEventArgs e)
         {
+            ApplyCpuName(CpuNameBox.Text ?? "");
+        }
+
+        private void CpuNameXpmButton_Click(object sender, RoutedEventArgs e)
+        {
+            ApplyCpuName(BiosInfo.AthlonXpMName);
+        }
+
+        private void ApplyCpuName(string name)
+        {
             var award = bios as AwardBios;
             var f = CpuNameField();
             if (award == null || f == null) return;
             try
             {
-                f.Value = CpuNameBox.Text ?? "";
+                f.Value = name;
                 byte[] sys = (byte[])award.SystemModule.GetData().Clone();
                 var log = BiosInfo.Write(sys, null, new List<BiosInfoField> { f });
                 if (log.Count == 0) return;
-                bios.ReplaceModule(award.SystemModule, sys, null);
+                Patch("CPU name", () => bios.ReplaceModule(award.SystemModule, sys, null));
                 foreach (var l in log) Log("CPU name: " + l);
                 RefreshAll();
             }
@@ -4445,7 +4480,7 @@ namespace NF2BiosTool
                 if (existing != null && module != existing &&
                     !Confirm("Move Plop to the selected device? This removes the previous Plop installation. Any ROM previously replaced by Plop cannot be restored automatically.", "Move Plop"))
                     return false;
-                PlopRom.Install(award, existing, module, r.Rom, LanguageModule(award), r.RenameBootLabel, r.RenameLanRomItem);
+                Patch("Plop Boot Manager", () => PlopRom.Install(award, existing, module, r.Rom, LanguageModule(award), r.RenameBootLabel, r.RenameLanRomItem));
                 Log(string.Format("Plop Boot Manager installed for {0:X4}:{1:X4}, {2} bytes ({3}). {4}",
                     r.Target.VendorId, r.Target.DeviceId, r.Rom.Length, r.SourceLabel, r.Config.Describe()));
                 RefreshAll();
@@ -4474,7 +4509,7 @@ namespace NF2BiosTool
                 byte[] r2 = PlopRom.RenameLanRomItem(lang, toPlop);
                 if (r2 != null) { lang = r2; Log(toPlop ? "Setup item 'LAN Boot ROM' renamed 'PlopBoot ROM'." : "Setup item 'PlopBoot ROM' renamed back to 'LAN Boot ROM'."); }
                 if (r == null && r2 == null) return;
-                bios.ReplaceModule(langModule, lang, null);
+                Patch("Boot device label", () => bios.ReplaceModule(langModule, lang, null));
                 RefreshAll();
             }
             catch (Exception ex)
@@ -4497,8 +4532,12 @@ namespace NF2BiosTool
             try
             {
                 byte[] ext = (byte[])extModule.GetData().Clone();
-                var log = unlock ? VoltageExtensions.PatchAsusVcore(ext) : VoltageExtensions.RestoreAsusVcore(ext);
-                bios.ReplaceModule(extModule, ext, null);
+                var log = Patch("CPU Vcore", () =>
+                {
+                    var lines = unlock ? VoltageExtensions.PatchAsusVcore(ext) : VoltageExtensions.RestoreAsusVcore(ext);
+                    bios.ReplaceModule(extModule, ext, null);
+                    return lines;
+                });
                 LogLines(log);
                 RefreshAll();
             }
@@ -4527,11 +4566,16 @@ namespace NF2BiosTool
                     new PickDialog.Choice[0], extended ? "Apply" : "Extend", "Labels", string.Join(", ", current), 120) { Owner = this };
                 if (dlg.ShowDialog() != true) return;
                 var labels = (dlg.TextResult ?? "").Split(',').Select(x => x.Trim()).ToList();
-                var log = VoltageExtensions.ExtendDdr(sys, ref lang, ext, labels);
+                var log = Patch("DDR voltage", () =>
+                {
+                    var lines = VoltageExtensions.ExtendDdr(sys, ref lang, ext, labels);
+                    if (lines.Count == 0) return lines;
+                    bios.ReplaceModule(sysModule, sys, null);
+                    bios.ReplaceModule(langModule, lang, null);
+                    bios.ReplaceModule(extModule, ext, null);
+                    return lines;
+                });
                 if (log.Count == 0) return;
-                bios.ReplaceModule(sysModule, sys, null);
-                bios.ReplaceModule(langModule, lang, null);
-                bios.ReplaceModule(extModule, ext, null);
                 LogLines(log);
                 RefreshAll();
             }
@@ -4552,10 +4596,14 @@ namespace NF2BiosTool
                 var langModule = LanguageModule(award);
                 var extModule = award.Modules.FirstOrDefault(m => m.TypeId == 0x407F);
                 byte[] sys = sysModule.GetData(), lang = langModule.GetData(), ext = extModule.GetData();
-                var log = VoltageExtensions.RestoreDdr(sys, ref lang, ext);
-                bios.ReplaceModule(sysModule, sys, null);
-                bios.ReplaceModule(langModule, lang, null);
-                bios.ReplaceModule(extModule, ext, null);
+                var log = Patch("DDR voltage", () =>
+                {
+                    var lines = VoltageExtensions.RestoreDdr(sys, ref lang, ext);
+                    bios.ReplaceModule(sysModule, sys, null);
+                    bios.ReplaceModule(langModule, lang, null);
+                    bios.ReplaceModule(extModule, ext, null);
+                    return lines;
+                });
                 LogLines(log);
                 RefreshAll();
             }
@@ -4582,11 +4630,16 @@ namespace NF2BiosTool
                     new PickDialog.Choice[0], info.State == VoltageExtensions.State.Extended ? "Apply" : "Extend", "Labels", string.Join(", ", current), 120) { Owner = this };
                 if (dlg.ShowDialog() != true) return;
                 var labels = (dlg.TextResult ?? "").Split(',').Select(x => x.Trim()).ToList();
-                var log = VoltageExtensions.ExtendChipset(sys, ref lang, ext, labels);
+                var log = Patch("Chipset voltage", () =>
+                {
+                    var lines = VoltageExtensions.ExtendChipset(sys, ref lang, ext, labels);
+                    if (lines.Count == 0) return lines;
+                    bios.ReplaceModule(sysModule, sys, null);
+                    bios.ReplaceModule(langModule, lang, null);
+                    bios.ReplaceModule(extModule, ext, null);
+                    return lines;
+                });
                 if (log.Count == 0) return;
-                bios.ReplaceModule(sysModule, sys, null);
-                bios.ReplaceModule(langModule, lang, null);
-                bios.ReplaceModule(extModule, ext, null);
                 LogLines(log);
                 RefreshAll();
             }
@@ -4607,10 +4660,14 @@ namespace NF2BiosTool
                 var langModule = LanguageModule(award);
                 var extModule = award.Modules.FirstOrDefault(m => m.TypeId == 0x407F);
                 byte[] sys = sysModule.GetData(), lang = langModule.GetData(), ext = extModule.GetData();
-                var log = VoltageExtensions.RestoreChipset(sys, ref lang, ext);
-                bios.ReplaceModule(sysModule, sys, null);
-                bios.ReplaceModule(langModule, lang, null);
-                bios.ReplaceModule(extModule, ext, null);
+                var log = Patch("Chipset voltage", () =>
+                {
+                    var lines = VoltageExtensions.RestoreChipset(sys, ref lang, ext);
+                    bios.ReplaceModule(sysModule, sys, null);
+                    bios.ReplaceModule(langModule, lang, null);
+                    bios.ReplaceModule(extModule, ext, null);
+                    return lines;
+                });
                 LogLines(log);
                 RefreshAll();
             }
@@ -4687,7 +4744,8 @@ namespace NF2BiosTool
 
             try
             {
-                var log = award.SetCommandRateHook(true, choice.Item.CmosIndex, choice.Bit);
+                var log = BusyWindow.Run("Command Rate hook", "Adding the hook and testing every case in the emulator...",
+                    () => award.SetCommandRateHook(true, choice.Item.CmosIndex, choice.Bit));
                 Log("Command Rate hook applied:");
                 LogLines(log);
                 RefreshAll();
@@ -4704,7 +4762,7 @@ namespace NF2BiosTool
             if (award == null || !Confirm("Put the original boot code back and clear the hook's stubs?", "Command Rate hook")) return;
             try
             {
-                var log = award.SetCommandRateHook(false);
+                var log = Patch("Command Rate hook", () => award.SetCommandRateHook(false));
                 Log("Command Rate hook removed:");
                 LogLines(log);
                 RefreshAll();
@@ -4857,9 +4915,12 @@ namespace NF2BiosTool
                     throw new InvalidOperationException("The setup language module is missing.") : null;
                 if (reuseBlanks)
                 {
-                    TweaksMenu.EnableBlankSlots(sys, ref labels, ext);
-                    if (st.ExtraRange) bios.ReplaceModule(sysModule, sys, null);
-                    bios.ReplaceModule(LanguageModule(award), labels, null);
+                    Patch("Make room", () =>
+                    {
+                        TweaksMenu.EnableBlankSlots(sys, ref labels, ext);
+                        if (st.ExtraRange) bios.ReplaceModule(sysModule, sys, null);
+                        bios.ReplaceModule(LanguageModule(award), labels, null);
+                    });
                     Log("Enabled experimental reuse of " + slots + " hidden setup records.");
                     RefreshAll();
                     return;
@@ -5160,7 +5221,12 @@ namespace NF2BiosTool
                             "The option ROM and the early boot hook use an upper setting only while that checksum is right, otherwise it counts as Auto: after flashing, enter setup once and save (F10). " +
                             "Code goes into the E000 padding of the system BIOS. Checked by emulation, not on a board.",
                             "Enable", "Cancel")) return;
-                    log = BusyWindow.Run("Enable upper CMOS", "Adding the code and testing it in the emulator...", () => UpperCmos.Apply(sys, used));
+                    log = BusyWindow.Run("Enable upper CMOS", "Adding the code and testing it in the emulator...", () =>
+                    {
+                        var lines = UpperCmos.Apply(sys, used);
+                        bios.ReplaceModule(award.SystemModule, sys, null);
+                        return lines;
+                    });
                 }
                 else
                 {
@@ -5176,9 +5242,13 @@ namespace NF2BiosTool
                         return;
                     }
                     if (!Dialogs.Confirm(this, "Disable upper CMOS", "Puts setup's CMOS load, save and checksum code back as it was and clears the added code.", "Disable", "Cancel", true)) return;
-                    log = UpperCmos.Remove(sys);
+                    log = Patch("Disable upper CMOS", () =>
+                    {
+                        var lines = UpperCmos.Remove(sys);
+                        bios.ReplaceModule(award.SystemModule, sys, null);
+                        return lines;
+                    });
                 }
-                bios.ReplaceModule(award.SystemModule, sys, null);
                 foreach (var l in log) Log("Setup Tweaks: " + l);
                 RefreshAll();
             }

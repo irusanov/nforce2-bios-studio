@@ -936,15 +936,19 @@ namespace NF2BiosTool.Core
                 CheckProfileOverlap(field.CmosIndex, field.CmosMask);
         }
 
-        internal bool ProfileConflict(int index, int mask)
+        internal bool ProfileConflict(int index, int mask) => ProfileConflicts()(index, mask);
+
+        /// <summary>The test of ProfileConflict for many settings: the hooks and tables of the image are read once.</summary>
+        internal Func<int, int, bool> ProfileConflicts()
         {
             var cr = CommandRateHookInfo;
-            if (cr.State == CommandRateHook.HookState.Applied && cr.CmosIndex == index && (cr.CmosBit & mask) != 0)
-                return true;
-            bool Uses(NftField f) => f.CmosIndex == index && (f.CmosMask & mask) != 0 && f.Actions.Count != 0;
+            bool hooked = cr.State == CommandRateHook.HookState.Applied;
             var early = EarlyHookInfo;
-            return (early.State == EarlyHook.HookState.Applied && early.Fields.Any(Uses)) ||
-                InstalledTables().Any(rom => rom.RomFields.Any(Uses));
+            var fields = InstalledTables().SelectMany(rom => rom.RomFields).ToList();
+            if (early.State == EarlyHook.HookState.Applied) fields.AddRange(early.Fields);
+            fields.RemoveAll(f => f.Actions.Count == 0);
+            return (index, mask) => (hooked && cr.CmosIndex == index && (cr.CmosBit & mask) != 0) ||
+                fields.Any(f => f.CmosIndex == index && (f.CmosMask & mask) != 0);
         }
 
         private List<string> WriteEarlyHook(IList<NftField> fields, UpperCmos.Info upper)

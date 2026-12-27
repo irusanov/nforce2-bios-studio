@@ -30,6 +30,7 @@ namespace NF2BiosTool.Core
             var state = TweaksMenu.Detect(sys, lang);
             var setup = AwardSetup.Parse(sys, lang);
             var controls = screen.Items.SelectMany(i => i.Controls()).ToList();
+            var conflict = bios.ProfileConflicts();
             var result = new List<ScreenItem>();
             foreach (var item in controls)
             {
@@ -43,7 +44,7 @@ namespace NF2BiosTool.Core
                         !state.IsSetting(record, true)) continue;
                 }
                 if (controls.Any(x => x != item && Overlaps(x, item.CmosIndex, item.Mask)) ||
-                    bios.ProfileConflict(item.CmosIndex, item.Mask)) continue;
+                    conflict(item.CmosIndex, item.Mask)) continue;
                 result.Add(item);
             }
             return result;

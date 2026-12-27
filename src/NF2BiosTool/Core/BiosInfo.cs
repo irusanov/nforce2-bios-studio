@@ -38,6 +38,9 @@ namespace NF2BiosTool.Core
     /// </summary>
     public static class BiosInfo
     {
+        /// <summary>Ready-made name for mobile Bartons, which no nForce2 BIOS knows.</summary>
+        public const string AthlonXpMName = "AMD Athlon XP-M";
+
         private const int F = 0x10000;
 
         public static List<BiosInfoField> Read(byte[] sys, byte[] ext)

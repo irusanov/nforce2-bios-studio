@@ -132,7 +132,7 @@ opens a dialog with two tabs. *Texts and dates* has every field it found; each s
 | BIOS ID string | F000:EC71 (length byte at EC70), 37 characters | Shown at the bottom of POST. Keep the part number (e.g. `6A61BA1BC`): flash tools compare it with the board's |
 | BIOS date | F000:FFF5, MM/DD/YY | Only in the system module (compressed), so a hex search of the file doesn't find it |
 | Default year | awardext setup date check | The year setup falls back to when the RTC year is invalid (stock 1999), e.g. after a CMOS clear |
-| Unknown CPU name (*BIOS patches* page, *CPU name* card) | E000 CPU name table (NF7 v27 E000:9758), 16 characters | Shown for a CPU the BIOS has no name for (stock "Unknown CPU Type"), e.g. "AMD Athlon XP-M" for mobile Bartons, as on X1. Padded with spaces |
+| Unknown CPU name (*BIOS patches* page, *CPU name* card) | E000 CPU name table (NF7 v27 E000:9758), 16 characters | Shown for a CPU the BIOS has no name for (stock "Unknown CPU Type"), e.g. "AMD Athlon XP-M" for mobile Bartons, as on X1. *Use XP-M* sets that name in one click. Padded with spaces |
 
 The locations are found by pattern, so they also work on AN7, older NF7 BIOSes and DFI (DFI only has ID, date and year).
 Only the system and awardext modules are rebuilt, and only when something changed.

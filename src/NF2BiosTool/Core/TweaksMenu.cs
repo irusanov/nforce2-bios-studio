@@ -1993,6 +1993,7 @@ namespace NF2BiosTool.Core
             internal int Start;        // where Data started
             public int Size => Records.Length + Hook.Length;
             internal int HostPage;     // the page the launcher is on
+            internal Dictionary<int, byte[]> Texts;   // label and help of Records: place in Records -> raw text
         }
 
         /// <summary>CMOS bits of the installed Setup extension's fields (index, mask, label), from its descriptors.</summary>
@@ -2034,6 +2035,14 @@ namespace NF2BiosTool.Core
             while (first - RecordSize >= st.RangeStart && SetupItem.IsExtensionDefaults(sys, F + first - RecordSize)) first -= RecordSize;
             int list = st.RangeEnd, stub = list + 12;
             int hook = 12 + StubLength(sys, F + stub), host = st.Format.Page(W(sys, F + launcher + 0x11));
+            var texts = new Dictionary<int, byte[]>();
+            for (int o = first; o < list; o += RecordSize)
+                foreach (int field in new[] { 0x02, 0x17 })
+                {
+                    int word = W(sys, F + o + field);
+                    byte[] text = TextOffset(lang, word) < 0 ? null : RawText(sys, lang, word);
+                    if (text != null) texts[o - first + field] = text;
+                }
             if (StubUsesModule(sys, F + stub))
             {
                 var m = new ExtensionTail
@@ -2041,6 +2050,7 @@ namespace NF2BiosTool.Core
                     Records = sys.Skip(F + first).Take(list - first).ToArray(),
                     Hook = sys.Skip(F + list).Take(hook).ToArray(),
                     HostPage = host,
+                    Texts = texts,
                 };
                 Array.Clear(sys, F + first, list + hook - first);
                 SetEnd(sys, st, first);
@@ -2059,6 +2069,7 @@ namespace NF2BiosTool.Core
                 Data = lang.Skip(start).ToArray(),
                 Start = start,
                 HostPage = host,
+                Texts = texts,
             };
             Array.Clear(sys, F + first, list + 51 - first);
             SetEnd(sys, st, first);
@@ -2083,6 +2094,16 @@ namespace NF2BiosTool.Core
             int launcher = t.Records.Length - RecordSize;
             var pages = DefaultPages(st, launcher / RecordSize, st.Format.Page(W(t.Records,launcher+0x11)));
             for (int i=0; i<pages.Length; i++) PutW(t.Records,i*RecordSize+0x11,pages[i]);
+            // While the extension was off, nothing used its label: CompactStrings may have dropped the text or given
+            // its number to another one. Texts that no longer read the same are added again under a new number.
+            foreach (var kv in t.Texts)
+            {
+                int word = W(t.Records, kv.Key);
+                if (TextOffset(lang, word) >= 0 && (RawText(sys, lang, word) ?? new byte[0]).SequenceEqual(kv.Value)) continue;
+                int index;
+                lang = AddEntries(lang, new[] { kv.Value.Concat(new byte[] { 0 }).ToArray() }, out index, st.StringGroup);
+                PutW(t.Records, kv.Key, (st.StringGroup << 8) | index);
+            }
             if (t.Data == null)
             {
                 Array.Copy(t.Records, 0, sys, F + first, t.Records.Length);
