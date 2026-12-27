@@ -392,7 +392,7 @@ namespace NF2BiosTool
             var shown = loaded ? Visibility.Visible : Visibility.Collapsed;
             var welcome = loaded ? Visibility.Collapsed : Visibility.Visible;
             Landing.Visibility = welcome;
-            Sidebar.Visibility = SidebarToggle.Visibility = HeaderSlash.Visibility = FileChip.Visibility = SaveAsButton.Visibility = SaveButton.Visibility = shown;
+            Sidebar.Visibility = SidebarToggle.Visibility = HeaderSlash.Visibility = FileChip.Visibility = SetupPreviewButton.Visibility = SaveAsButton.Visibility = SaveButton.Visibility = shown;
             WelcomeGuideButton.Visibility = WelcomeLogToggle.Visibility = welcome;
             SidebarColumn.Width = loaded ? new GridLength(NavRail.GetIsCompact(Sidebar) ? 57 : 228) : new GridLength(0);
             if (!loaded)
@@ -520,6 +520,7 @@ namespace NF2BiosTool
             LayoutFormat.Current = LayoutFormat.FromAwardext(SafeData(extModule));
             RefreshUpperCmos();
             SyncMultiplierItem();
+            SyncSplashItem();
 
             // Each step is timed; a slow one is named in the log so a slow load can be traced.
             Timed("Summary", RefreshSummary);
@@ -1837,6 +1838,7 @@ namespace NF2BiosTool
             SetupDefaultsButton.IsEnabled = false;
             SetupScreenButton.IsEnabled = false;
             TweaksScreenButton.IsEnabled = false;
+            SetupPreviewButton.IsEnabled = false;
 
             cmosMap = null;
             var ami = bios as AmiBios;
@@ -1859,6 +1861,7 @@ namespace NF2BiosTool
                 {
                     cmosMap = AmiSetup.Load(ami);
                     ShowCmosMap();
+                    SetupPreviewButton.IsEnabled = ((AmiSetup)cmosMap).Tabs.Count > 0;
                     return;
                 }
 
@@ -1890,6 +1893,7 @@ namespace NF2BiosTool
             ShowCmosMap();
             SetupScreenButton.IsEnabled = setup.HasStrings;
             TweaksScreenButton.IsEnabled = setup.HasStrings;
+            SetupPreviewButton.IsEnabled = setup.HasStrings;
         }
 
         /// <summary>Fills the map rows, summary and item list from cmosMap.</summary>
@@ -2835,6 +2839,14 @@ namespace NF2BiosTool
             OpenSetupScreen(-1, -1);
         }
 
+        /// <summary>The header button: the setup screens of the open image from the first page, Award or AMI.</summary>
+        private void SetupPreviewButton_Click(object sender, RoutedEventArgs e)
+        {
+            var ami = cmosMap as AmiSetup;
+            if (ami != null) OpenAmiScreen(ami.Tabs[0], null);
+            else OpenSetupScreen(-1, -1);
+        }
+
         /// <summary>The setup items of the loaded Award image, with links (setup screen window and Setup editor).</summary>
         private SetupScreen LoadSetupScreen() => LoadSetupScreen(true);
 
@@ -3314,6 +3326,7 @@ namespace NF2BiosTool
                 window.ShowDialog();
                 if (window.EditPage < 0) return;
                 var edit = amiSetup.Pages[window.EditPage];
+                NavSetup.IsChecked = true; // the preview also opens from the header, on any page
                 amiSetupView.Reveal(edit, window.EditLine < 0 ? null : edit.Lines[window.EditLine]);
             }
             catch (Exception ex) { ShowError("Show AMI setup screen", ex); }
@@ -3638,7 +3651,7 @@ namespace NF2BiosTool
             foreach (var f in tableRom.Fields)
                 if (!allSettings.Any(it => it.CmosIndex == f.CmosIndex && it.CmosMask == f.CmosMask))
                     notes.Add(string.Format("The option ROM also programs CMOS {0:X2}h/{1:X2}h, which no setting on a custom page sets.", f.CmosIndex, f.CmosMask));
-            foreach (var it in items.Where(i => tableRom.FindField(i.CmosIndex, i.CmosMask) == null && !IsMultiplierItem(i)))
+            foreach (var it in items.Where(i => tableRom.FindField(i.CmosIndex, i.CmosMask) == null && !IsMultiplierItem(i) && !IsSplashItem(i)))
                 notes.Add(string.Format("'{0}' has no register writes: it is saved in CMOS but does nothing at boot.", it.Name));
             TweaksMessagesText.Text = string.Join(Environment.NewLine, notes);
             TweaksMessagesText.Visibility = notes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -3678,6 +3691,7 @@ namespace NF2BiosTool
             RefreshClkCtl();
             RefreshMultiplier(award);
             RefreshPlop(award);
+            RefreshSplash(award);
             if (award == null || award.SystemModule == null) return;
             var info = VoltageExtensions.DetectChipset(award.SystemModule.GetData(), SafeData(LanguageModule(award)),
                                                        SafeData(award.Modules.FirstOrDefault(m => m.TypeId == 0x407F)));
@@ -4123,7 +4137,7 @@ namespace NF2BiosTool
         /// After the patch went in: if the image is too full now, asks before modules are packed tighter. undo grows with what is
         /// changed; false = cancelled, everything is undone. Throws if it can't fit.
         /// </summary>
-        private bool FitMultiplier(AwardBios award, AwardModule module, ref Action undo)
+        private bool FitMultiplier(AwardBios award, AwardModule module, ref Action undo, string what = "multiplier patch")
         {
             var packed = new List<string>();
             if (award.FreeSpace < 0)
@@ -4166,14 +4180,14 @@ namespace NF2BiosTool
                     });
                 choices.Add(DialogChoice.Cancel());
                 var choice = Dialogs.Ask(this, DialogKind.Question, "Not enough free space",
-                    string.Format("The multiplier patch needs {0:N0} more bytes than this image has free. It fits if modules are packed tighter. ", needed) +
+                    string.Format("The {1} needs {0:N0} more bytes than this image has free. It fits if modules are packed tighter. ", needed, what) +
                     "Their contents stay the same, only the compression changes. Cancel leaves the image as it is.", null, choices.ToArray());
                 if (choice == MessageBoxResult.Yes) unpackRest();
                 else if (choice == MessageBoxResult.No) packed.AddRange(rest);
                 else
                 {
                     undo();
-                    Log("Multiplier patch cancelled, nothing was changed");
+                    Log(char.ToUpper(what[0]) + what.Substring(1) + " cancelled, nothing was changed");
                     return false;
                 }
             }
@@ -5416,7 +5430,7 @@ namespace NF2BiosTool
                 if (clash.Count > 0 && !Confirm("CMOS " + def.CmosIndex.ToString("X2") + "h: " + string.Join("; ", clash.Distinct()) + "." +
                                                 Environment.NewLine + "Use these bits anyway?", "Apply"))
                     return -1;
-                if (actions.Count == 0 && !IsMultiplierItem(editing) && !Confirm("This setting has no register writes: the choice is saved in CMOS but does nothing at boot. Apply anyway?", "Apply"))
+                if (actions.Count == 0 && !IsMultiplierItem(editing) && !IsSplashItem(editing) && !Confirm("This setting has no register writes: the choice is saved in CMOS but does nothing at boot. Apply anyway?", "Apply"))
                     return -1;
 
                 // Setup side: record, label, options, help

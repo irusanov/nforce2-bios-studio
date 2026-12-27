@@ -173,7 +173,16 @@ namespace NF2BiosTool.Core
                 throw new InvalidOperationException("The item needs six free CMOS bits in one byte and there are none left. Enable the upper CMOS bank or remove another setting first.");
             index = bits.Item1;
             mask = bits.Item2;
+            var def = new TweaksMenu.ItemDef { Name = Label, Help = Help, CmosIndex = index, CmosMask = mask };
+            def.Options.Add("Auto");
+            def.Options.AddRange(Multipliers);
+            return AddItem(sys, ref lang, ext, def, relocate);
+        }
 
+        /// <summary>Adds def at the end of a page: the one that prefer names if it can take the item, otherwise the first of Pages. See Add.</summary>
+        internal static string AddItem(byte[] sys, ref byte[] lang, byte[] ext, TweaksMenu.ItemDef def, bool relocate, Func<AwardSetup, int> prefer = null)
+        {
+            if (lang == null || ext == null) throw new InvalidOperationException("The Setup items of this BIOS could not be read.");
             var tail = TweaksMenu.LiftExtension(sys, ref lang);
             var st = TweaksMenu.Detect(sys, lang);
             if (relocate && st.Unsupported == null && !st.Relocated && !st.BlanksOnly)
@@ -185,17 +194,14 @@ namespace NF2BiosTool.Core
             if (!st.Relocated && !st.BlanksOnly) throw new InvalidOperationException("There is no room for more Setup items yet. Use Make room first.");
 
             var setup = AwardSetup.Parse(sys, lang);
-            int page = Pages(st, setup).FirstOrDefault();
+            var pages = Pages(st, setup);
+            int page = pages.FirstOrDefault(), preferred = prefer == null ? 0 : prefer(setup);
+            if (pages.Contains(preferred)) page = preferred;
             if (page == 0) throw new InvalidOperationException("No Setup page can take the item.");
             using (new TweaksMenu.PageSelectionEdit())
             {
                 TweaksMenu.SelectedPage = page;
-                var def = new TweaksMenu.ItemDef
-                {
-                    Name = Label, Help = Help, CmosIndex = index, CmosMask = mask, Row = TweaksMenu.NextRow(setup, page),
-                };
-                def.Options.Add("Auto");
-                def.Options.AddRange(Multipliers);
+                def.Row = TweaksMenu.NextRow(setup, page);
                 TweaksMenu.WriteItem(sys, ref lang, -1, def, ext: ext);
                 TweaksMenu.RestoreExtension(sys, ref lang, tail);
             }

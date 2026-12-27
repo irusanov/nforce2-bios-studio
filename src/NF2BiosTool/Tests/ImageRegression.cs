@@ -157,6 +157,11 @@ static class ImageRegression
 
     static void Main(string[] args)
     {
+        if (args[0] == "splash")     // splash, Assets/splash-generic.bmp, then any Award images: only the splash screen, also on boards the other tests don't fit
+        {
+            foreach (string file in args.Skip(2)) { Console.WriteLine(file); TestSplash(File.ReadAllBytes(file), args[1], false); }
+            return;
+        }
         TestExtensionSetActions();
         TestCodec();
         byte[] compact = { 0x8C, 0xC8, 0x8E, 0xD0, 0x73, 0x0F, 0xB3, 1, 0xBC, 0x9A, 5,
@@ -263,6 +268,7 @@ static class ImageRegression
             TestEarlyWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             TestEarlyOrder(b);
             TestExtensionLabel(b);
+            TestSplash(b, Path.Combine(args[1], "..", "..", "src", "NF2BiosTool", "Assets", "splash-generic.bmp"), true);
             TestNftWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             TestSetupChanges(b, Path.Combine(args[1], ".."));
         }
@@ -3322,6 +3328,88 @@ static class ImageRegression
             }
         }
         finally { TweaksMenu.PageModuleSource = before; }
+    }
+
+    /// <summary>The splash screen: the picture, and the Setup item with the switch that reads its CMOS bit where the BIOS has none. item = the item must fit.</summary>
+    static void TestSplash(byte[] image, string generic, bool item)
+    {
+        var before = LayoutFormat.Current;
+        var upper = UpperCmos.Current;
+        var pages = TweaksMenu.PageModuleSource;
+        try
+        {
+            var bios = AwardBios.Load(image);
+            Func<ushort, AwardModule> part = id => bios.Modules.First(m => m.TypeId == id);
+            LayoutFormat.Current = LayoutFormat.FromAwardext(part(0x407F).GetData());
+            UpperCmos.Current = UpperCmos.Detect(bios.SystemModule.GetData());
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            byte[] stock = (byte[])bios.SystemModule.GetData().Clone(), sys = (byte[])stock.Clone(), lang = part(0x4029).GetData(), ext = part(0x407F).GetData();
+            var info = SplashLogo.Detect(sys);
+            Check(info.Supported && !info.HasGate, "Splash screen supported" + (info.Native ? ", own switch in Setup" : info.Pin ? ", asks a pin" : ""));
+            var cmos = AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios));
+            if (info.Native) Check(SplashLogo.Item(cmos, info) != null, "Splash screen item of the BIOS: " + SplashLogo.Item(cmos, info)?.Name.Trim());
+            else
+            {
+                byte[] always = (byte[])sys.Clone();
+                SplashLogo.SetGate(always, 0x5A, 4);
+                SplashLogo.SetGate(always, 0x91, 0x80);
+                var set = SplashLogo.Detect(always);
+                Check(set.HasGate && set.Index == 0x91 && set.Mask == 0x80 && LateHook.Detect(always).State == LateHook.Detect(sys).State, "Splash screen switch moved to another CMOS bit");
+                SplashLogo.RemoveGate(always);
+                Check(always.SequenceEqual(sys), "Splash screen switch removed without a trace");
+
+                string page = null;
+                try
+                {
+                    var st = TweaksMenu.Detect(sys, lang);
+                    page = SplashLogo.AddItem(sys, ref lang, ext, cmos, null, !st.Relocated && !st.BlanksOnly);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    if (item) throw;
+                    Console.WriteLine("No Setup item: " + ex.Message);
+                }
+                if (page != null)
+                {
+                    bios.ReplaceModule(bios.SystemModule, sys, null);
+                    bios.ReplaceModule(part(0x4029), lang, null);
+                    bios.ReplaceModule(part(0x407F), ext, null);
+                    info = SplashLogo.Detect(sys);
+                    cmos = AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios));
+                    var added = SplashLogo.Item(cmos, info);
+                    Check(added != null && added.CmosIndex == info.Index && added.CmosMask == info.Mask && added.Page != 0 && cmos.Items.Count(i => i.Name.Trim() == SplashLogo.Label) == 1 &&
+                        TweaksMenu.ReadItem(sys, lang, added.Offset).Options.SequenceEqual(new[] { "Enabled", "Disabled" }), "Splash screen item on " + page + ", CMOS " + info.Index.ToString("X2") + "/" + info.Mask.ToString("X2"));
+                }
+            }
+
+            int used;
+            byte[] picture = SplashPicture.Generic(File.ReadAllBytes(generic)).Build(256, out used);
+            var photo = new int[1000 * 500];
+            for (int i = 0; i < photo.Length; i++) photo[i] = (i % 1000 * 255 / 999) << 16 | (i / 1000 * 255 / 499) << 8 | (i * 7 & 0xFF);
+            var converted = SplashPicture.FromFile("photo.png", new byte[0], 1000, 500, photo);
+            foreach (int colors in SplashPicture.ColorSteps)
+            {
+                byte[] data = converted.Build(colors, out used);
+                Check(used <= colors && used > colors / 2 && AwardBitmap.Describe(data) == "AWBM 640 × 480, 8 bpp" && data[8] == 0 && data[data.Length - 768] + data[data.Length - 767] + data[data.Length - 766] < 30,
+                    "Splash screen picture scaled down to " + used + " colors");
+            }
+            foreach (var old in bios.Modules.Where(m => m.TypeId == SplashLogo.ModuleId).ToList()) bios.RemoveModule(old);
+            bios.AddModule(SplashLogo.ModuleName, SplashLogo.ModuleId, picture);
+            int missing;
+            if (bios.FreeSpace < 0) bios.MakeRoom(null, new System.Collections.Generic.List<string>(), out missing);     // the app asks before it does this
+            if (bios.FreeSpace < 0 && !item) { Console.WriteLine("Image too full: " + -bios.FreeSpace + " bytes are missing"); return; }
+            var output = bios.Build(null);
+            var saved = AwardBios.Load(output);
+            var again = SplashLogo.Detect(saved.SystemModule.GetData());
+            Check(saved.Modules.Single(m => m.TypeId == SplashLogo.ModuleId).GetData().SequenceEqual(picture) && again.Supported && again.Index == info.Index && again.Mask == info.Mask &&
+                used <= 16, "Splash screen saved and read back (" + saved.Modules.Single(m => m.TypeId == SplashLogo.ModuleId).StoredLength + " bytes, " + saved.FreeSpace + " left)");
+        }
+        finally
+        {
+            LayoutFormat.Current = before;
+            UpperCmos.Current = upper;
+            TweaksMenu.PageModuleSource = pages;
+        }
     }
 
     /// <summary>The CLK_CTL table of a real AMI image: the presets, a save, and the stock values back.</summary>

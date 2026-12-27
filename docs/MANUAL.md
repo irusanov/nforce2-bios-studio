@@ -34,7 +34,7 @@ MMTool, AMIBCP and a hex editor:
   sets and put on another BIOS in one step. A preview window draws the setup screens as the BIOS does.
 - **Setup extension**: one menu entry that opens settings pages drawn by the tool's own code, classic or tabbed, for more
   settings than the BIOS's own setup tables have room for.
-- **BIOS patches** (Award; room, CPU multiplier and CLK_CTL also on AMI): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, Plop USB
+- **BIOS patches** (Award; room, CPU multiplier and CLK_CTL also on AMI): room for new settings, upper CMOS, Command Rate, CPU multiplier, CLK_CTL, CPU name, splash screen, Plop USB
   boot, chipset/DDR/CPU voltage ranges and the POST memory frequency display.
 - **Option ROM emulator**: run a legacy option ROM (the one in the BIOS, the one you are about to insert, or a file)
   on a model of an nForce2 PC and see what it does to the chipset registers, CMOS and screen.
@@ -99,14 +99,15 @@ first (*Apply and save*) or leave them out (*Save without them*). Closing with u
 ### The window
 
 - **Header:** the button that collapses the left menu to icons, the open file (click it for *BIOS info*), *Open BIOS...*,
-  *ROM emulator...*, the theme button, *Save* and *Save As...*. Before a BIOS is open it has *Guide* and the log button instead.
+  *Setup preview...* (the [setup screens](#setup-screen) of the open BIOS, Award or AMI), the theme button, *Save* and *Save As...*.
+  Before a BIOS is open it has *Guide* and the log button instead.
 - **Left menu:** the pages in the table below, *Modding guide* (the offline user guide), and at the bottom *Discard changes*
   and *Activity log*, which shows or hides the log. The bar above the log resizes it.
 - **Status bar:** *No changes* or *Modified, not saved*, and the free module space. When the image can't be saved it says why.
 
 | Group | Page | What it does |
 |---|---|---|
-| | Overview | Architecture, module count, free module space and unsaved changes, the image layout, and a tile for each page. *Edit BIOS info...* and *ROM emulator...* are at the top |
+| | Overview | Architecture, module count, free module space and unsaved changes, the image layout, and a tile for each page. *Edit BIOS info...* is at the top |
 | Memory & tuning | ROMSIP tables | [ROMSIP editor](#romsip-editor) |
 | | BPL memory init | [Replace, convert or export the BPL](#bpl-memory-init) |
 | Firmware structure | Option ROMs | [Legacy (ISA) and PCI option ROMs](#option-roms) |
@@ -205,7 +206,8 @@ If the Command Rate hook is installed, a BPL change asks whether to upgrade or d
 
 - **Legacy (ISA) option ROM:** *Choose ROM...*, then *Insert / replace*. On Award you pick a free slot or a ROM to replace. *In BIOS*
   lists the ROMs in the order they run; the arrows move the selected one and *Check conflicts...* looks for ISA ROMs that write
-  the same registers as another ROM or a boot hook. *Test in emulator...* runs the ROM in the emulator, *Remove* takes it out. *Save late
+  the same registers as another ROM or a boot hook. *Test in emulator...* runs the ROM in the emulator, *Remove* takes it out. *ROM emulator...*
+  on the right opens the [emulator](#option-rom-emulator) without a ROM. *Save late
   writes in ISA ROM* is explained under [Early and Late register writes](#early-and-late-register-writes-experimental). AMI
   images have no ISA slot, so there the ROM takes the place of a PCI ROM part. Settings on AMI setup pages don't need it.
 - **PCI option ROMs:** *Choose ROM...*, then *Update / add* or *Put on device...*. *Remove selected* removes the ROM selected in the list.
@@ -379,7 +381,7 @@ The chipset loads its table from the flash chip at reset, before any BIOS code r
 - Tested in an emulator with the BIOS's own startup and flash code and models of four chips, **not on a board**. Have a programmer or
   a spare chip at hand for the first try.
 
-*Show in setup screen* (Ctrl+Enter) opens the page as the board draws it: the setup program of the image runs in the tool, with your
+*Show in setup screen* (Ctrl+Enter) opens the page as the board draws it, and *Setup preview...* in the header opens the first page: the setup program of the image runs in the tool, with your
 changes in it. Its own keys work, a click selects a line, F2 goes to that line in the editor and F11 shows the screen alone. It runs on
 a CMOS of its own with the optimal or the fail-safe defaults, so nothing you set there changes the image. There is no board behind it:
 temperatures, voltages, memory, processor and drives are not real, and the pages that list boot drives stay hidden.
@@ -433,7 +435,7 @@ How it is stored:
 
 ## Option ROM emulator
 
-*ROM emulator...* in the header or on the *Overview* page opens the emulator window. *Test in emulator...* on the *Option ROMs*
+*ROM emulator...* on the right of the *Option ROMs* page opens the emulator window. *Test in emulator...* on the *Option ROMs*
 page and on the *Settings option ROM* card of *BIOS patches* opens it with that ROM. *Load ROM file...* loads another one, *Run* starts it.
 It does what the POST does with a legacy option ROM: checks the 55AAh header, copies the ROM to C000:0000 and
 far-calls offset 3, then runs until the ROM returns.
@@ -937,6 +939,29 @@ Plop is optional there.
   'LAN' to 'USB (Plop)' and the Abit setup item 'LAN Boot ROM' to 'PlopBoot ROM' (byte-identical to X1); and back.
   ASUS/DFI/MSI BIOSes have no 'LAN Boot ROM' item, so only the boot entry is renamed there.
 
+### Splash screen (experimental)
+
+*BIOS patches* page, card *Splash screen*. Puts a full-screen picture in the BIOS that POST shows instead of its text, on Award BIOSes.
+TAB switches to the POST text and DEL opens Setup, as on boards that come with a logo. Only run in an emulator so far, with the BIOS's own code.
+
+- *Add* uses the generic picture (DEMO / NF2, 5 KB packed, part of the program). *Choose picture...* takes a BMP, PNG, JPG or GIF
+  instead. *Replace* and *Use generic* change the picture later, *Remove* takes out the picture and the tool's Setup item.
+- 640 x 480 is best. An indexed 8-bit or 4-bit BMP of 640 x 480 or 800 x 600 goes in as it is. Other pictures are scaled down to fit
+  640 x 480, centered on black and get a palette of up to 256 colors. If that doesn't fit into the image, the tool goes down to 128, 64,
+  32 or 16 colors and says so. Drawings with few colors pack to 5-20 KB, a photo can need 100 KB or more.
+- Setup: boards that shipped with a logo have *Full Screen LOGO Show* and keep it (Abit AN7 and NF7-S2G, ASUS A7N8X Deluxe and -E, MSI Delta2, DFI,
+  EPoX, Gigabyte). Where it is missing (Abit NF7, ECS N2U400-A, MSI K7N2 Delta-L, ASUS A7N8X-X) the tool adds it, on the page of
+  *Small Logo(EPA) Show*, with *Enabled* and *Disabled*. It uses one free CMOS bit; 0 is Enabled, so the picture is there on the first start after flashing.
+  The item can be moved, renamed or given another CMOS bit in the Setup editor. If it is removed there, the picture is always shown.
+- If there is no room for a Setup item, the picture can go in without one.
+- 256 KB images are often full. If tighter packing isn't enough either, a module such as the LAN boot ROM has to go first (*Modules* page).
+
+How it works: the boot block unpacks module 4000h (AWBM format, as CBROM /logo stores it) and POST draws it in VESA mode 101h or 103h. All
+Award nForce2 BIOSes checked have this code (`mov di,4 / or di,8000h / mov si,F028h / call unpack / jc no logo`). Without a switch of its own the
+BIOS shows the logo whenever the module is there. For the Setup item the first two instructions become a call to a 23-byte stub in
+the FFh padding at the end of the E000 half. It reads the CMOS bit and goes to the "no logo" path if it is set. ASUS A7N8X-X asks a pin
+of the board (port 44ECh bit 6) first; there the stub replaces that check.
+
 ### Early and Late register writes (experimental)
 Every setting with register writes is either **Early** or **Late**; neither needs an ISA option ROM. New settings are
 Early when the BIOS has the early hook spots (*Write right after memory init (boot hook), not from the option ROM* in the setting
@@ -1191,6 +1216,7 @@ Setup editor.
 | | CPU clock control | [CLK_CTL](#cpu-clock-control-clk_ctl) |
 | | CPU name | The name shown for a CPU the BIOS does not know, 16 characters |
 | | Plop USB boot | [Plop Boot Manager](#usb-boot-plop-boot-manager) |
+| | Splash screen | [Splash screen](#splash-screen-experimental) |
 | | Settings option ROM | *Save ROM...* saves a copy of the ROM that programs your settings, *Test in emulator...* runs it |
 | Board-specific patches | Chipset voltage, DDR voltage, CPU Vcore range | [Voltage extensions](#voltage-extensions) |
 | | POST memory frequency | [POST memory frequency](#post-memory-frequency) |
@@ -1206,7 +1232,7 @@ labels made of control codes (the date and time fields) cannot be edited. Checke
 60 items each edited, rebuilt (checksums verified) and read back, with no other byte of the system BIOS changed.
 
 ### Setup screen
-*Show in setup screen* in the Setup editor (Enter or a double-click on an item), or *Setup screen...* on the *CMOS bit map* page, opens a window that draws the BIOS setup the way Award 6.00PG does:
+*Setup preview...* in the header, *Show in setup screen* in the Setup editor (Enter or a double-click on an item), or *Setup screen...* on the *CMOS bit map* page, opens a window that draws the BIOS setup the way Award 6.00PG does:
 the blue main menu with its two columns, the grey pages with Item Help and menu level, `[Press Enter]` submenus, option
 pop-ups (hidden options left out), number entry, and the Y/N prompts. Keys work as in the BIOS (arrows, Enter, Esc, +/-,
 PgUp/PgDn, F6/F7 defaults); lines can also be clicked. The *Page* list jumps to any page, custom pages and pages that only a submenu opens included.

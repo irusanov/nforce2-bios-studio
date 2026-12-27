@@ -27,6 +27,8 @@
   <ItemGroup>
     <!-- App icon: the exe icon (ApplicationIcon) and every window's title bar / taskbar icon (App.AppIcon) -->
     <Resource Include="Assets\app.ico" />
+    <!-- The generic picture of the splash screen patch (Core/SplashLogo.cs) -->
+    <Resource Include="Assets\splash-generic.bmp" />
     <!-- Assets\Fonts (Public Sans, JetBrains Mono) is no longer used: the UI uses the standard Segoe UI / Consolas.
          The folder could not be deleted remotely and can be deleted by hand. -->
     <!-- Themes\Light.xaml was replaced by Themes\Controls.xaml (Dec 21 redesign). The old file could not be deleted remotely:

@@ -51,8 +51,8 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="OpenButton" Style="{StaticResource HeaderButton}" Tag="&#xE838;" Content="Open BIOS..." Click="OpenButton_Click"
                             ToolTip="Open a BIOS image (or drop one on the window)" />
-                    <Button x:Name="EmulatorButton" Style="{StaticResource HeaderButton}" Tag="&#xE9D9;" Content="ROM emulator..." Click="EmulatorButton_Click"
-                            ToolTip="Run an option ROM in the emulator" />
+                    <Button x:Name="SetupPreviewButton" Style="{StaticResource HeaderButton}" Tag="&#xE7B3;" Content="Setup preview..." Click="SetupPreviewButton_Click"
+                            IsEnabled="False" Visibility="Collapsed" ToolTip="Show the setup screens of the open BIOS, with your changes" />
                     <Button x:Name="WelcomeGuideButton" Style="{StaticResource HeaderButton}" Tag="&#xE736;" Content="Guide" Click="Guide_Click"
                             ToolTip="Open the offline user guide" />
                     <ToggleButton x:Name="WelcomeLogToggle" Style="{StaticResource HeaderIconToggle}" Content="&#xE756;" Click="PanelToggle_Click"
@@ -146,9 +146,8 @@
                     <StackPanel Margin="24,20,24,24">
                         <DockPanel Margin="0,0,0,16">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="BiosInfoButton" Content="Edit BIOS info..." Click="BiosInfoButton_Click" IsEnabled="False" Margin="0,0,8,0"
+                                <Button x:Name="BiosInfoButton" Content="Edit BIOS info..." Click="BiosInfoButton_Click" IsEnabled="False" Margin="0"
                                         ToolTip="POST title and copyright, BIOS message, BIOS ID string, BIOS date, default year" />
-                                <Button Content="ROM emulator..." Click="EmulatorButton_Click" Margin="0" ToolTip="Run an option ROM in the emulator" />
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock x:Name="OverviewTitle" Style="{StaticResource ViewTitle}" FontSize="20" TextTrimming="CharacterEllipsis" />
@@ -402,18 +401,22 @@
 
                             <GroupBox Grid.Row="0" x:Name="IsaGroup" Header="Legacy (ISA) option ROM" Margin="0,0,0,8">
                                 <StackPanel>
-                                    <WrapPanel Margin="0,0,0,8">
-                                        <Button x:Name="IsaChooseButton" Content="Choose ROM..." Click="IsaChooseButton_Click" />
-                                        <Button x:Name="IsaApplyButton" Style="{StaticResource PrimaryButton}" Content="Insert / replace" Click="IsaApplyButton_Click" IsEnabled="False" />
-                                        <Button x:Name="IsaEmulateButton" Content="Test in emulator..." Click="IsaEmulateButton_Click" IsEnabled="False" />
-                                        <Border Style="{StaticResource BarSeparator}" />
-                                        <Button x:Name="IsaRemoveButton" Style="{StaticResource DangerOutlineButton}" Content="Remove" Click="IsaRemoveButton_Click" IsEnabled="False" />
-                                        <CheckBox x:Name="LateIsaFallback" Content="Save late writes in ISA ROM" Click="Fallback_Click"
-                                                  ToolTip="Use a table option ROM instead of the final POST hook on save. Early writes stay in the early hook."
-                                                  VerticalAlignment="Center" Margin="10,0,0,6" />
-                                        <CheckBox x:Name="IsaFixChecksum" Content="Fix the ROM checksum if it is wrong" IsChecked="True"
-                                                  VerticalAlignment="Center" Margin="10,0,0,6" />
-                                    </WrapPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Button DockPanel.Dock="Right" x:Name="EmulatorButton" Content="ROM emulator..." Click="EmulatorButton_Click"
+                                                VerticalAlignment="Top" Margin="6,0,0,6" ToolTip="Open the option ROM emulator without a ROM, to load one from a file" />
+                                        <WrapPanel>
+                                            <Button x:Name="IsaChooseButton" Content="Choose ROM..." Click="IsaChooseButton_Click" />
+                                            <Button x:Name="IsaApplyButton" Style="{StaticResource PrimaryButton}" Content="Insert / replace" Click="IsaApplyButton_Click" IsEnabled="False" />
+                                            <Button x:Name="IsaEmulateButton" Content="Test in emulator..." Click="IsaEmulateButton_Click" IsEnabled="False" />
+                                            <Border Style="{StaticResource BarSeparator}" />
+                                            <Button x:Name="IsaRemoveButton" Style="{StaticResource DangerOutlineButton}" Content="Remove" Click="IsaRemoveButton_Click" IsEnabled="False" />
+                                            <CheckBox x:Name="LateIsaFallback" Content="Save late writes in ISA ROM" Click="Fallback_Click"
+                                                      ToolTip="Use a table option ROM instead of the final POST hook on save. Early writes stay in the early hook."
+                                                      VerticalAlignment="Center" Margin="10,0,0,6" />
+                                            <CheckBox x:Name="IsaFixChecksum" Content="Fix the ROM checksum if it is wrong" IsChecked="True"
+                                                      VerticalAlignment="Center" Margin="10,0,0,6" />
+                                        </WrapPanel>
+                                    </DockPanel>
                                     <Border Background="{DynamicResource SubtleBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                                             CornerRadius="{StaticResource Radius}" Padding="12,10,12,4">
                                         <Grid>
@@ -753,6 +756,26 @@
                                             <Button x:Name="PlopLabelButton" Content="Labels: LAN -&gt; Plop" Click="PlopLabelButton_Click" IsEnabled="False" />
                                         </WrapPanel>
                                     </StackPanel>
+                                </local:PatchCard>
+                                <local:PatchCard x:Name="SplashCard" Header="Splash screen"
+                                    Summary="Shows a full-screen picture while the PC starts, switched in Setup."
+                                    Details="Puts a picture in the BIOS that POST shows instead of its text. All Award nForce2 BIOSes have the code for it, also those of boards that never had a splash screen. Without a picture of your own the generic one is used.&#10;&#10;The tool also adds 'Full Screen LOGO Show' to Setup where the BIOS has no such item. TAB switches to the POST text and DEL opens Setup, as usual.&#10;&#10;Pictures: 640 x 480 is best. An indexed 8-bit or 4-bit BMP of that size (or 800 x 600) goes in as it is. Others are scaled down to fit 640 x 480 and get a palette. If the image has little room, the tool uses fewer colors. A photo needs far more room than a drawing.&#10;&#10;So far this only ran in an emulator, with the BIOS's own code.">
+                                    <DockPanel Margin="0,0,0,0">
+                                        <Border DockPanel.Dock="Left" Width="98" Height="74" Margin="0,0,10,0" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" VerticalAlignment="Top">
+                                            <Image x:Name="SplashImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                        </Border>
+                                        <StackPanel Margin="0,0,0,-6">
+                                            <TextBlock x:Name="SplashNameText" Style="{StaticResource Hint}" Margin="0,0,0,6" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <WrapPanel>
+                                                <Button x:Name="SplashChooseButton" Content="Choose picture..." Click="SplashChooseButton_Click" IsEnabled="False"
+                                                        ToolTip="A BMP, PNG or JPG file. Without one the generic picture is used." />
+                                                <Button x:Name="SplashApplyButton" Content="Add" Click="SplashApplyButton_Click" IsEnabled="False" />
+                                                <Button x:Name="SplashItemButton" Content="Add Setup item" Click="SplashItemButton_Click" Visibility="Collapsed"
+                                                        ToolTip="Adds 'Full Screen LOGO Show' to Setup, so the splash screen can be switched off there" />
+                                                <Button x:Name="SplashRemoveButton" Content="Remove" Click="SplashRemoveButton_Click" IsEnabled="False" />
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </DockPanel>
                                 </local:PatchCard>
                                 <local:PatchCard x:Name="SettingsRomCard" Header="Settings option ROM"
                                     Summary="The ROM that programs your custom settings at boot."
