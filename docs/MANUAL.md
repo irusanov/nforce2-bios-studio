@@ -100,7 +100,8 @@ first (*Apply and save*) or leave them out (*Save without them*). Closing with u
 ### The window
 
 - **Header:** the button that collapses the left menu to icons, the open file (click it for *BIOS info*), *Open BIOS...*,
-  *Setup preview...* (the [setup screens](#setup-screen) of the open BIOS, Award or AMI), the theme button, *Save* and *Save As...*.
+  two icon buttons, *Setup preview* (eye: the [setup screens](#setup-screen) of the open BIOS, Award or AMI) and *Run real setup*
+  (play: the [real setup](#real-setup), Award only), the theme button, *Save* and *Save As...*.
   Before a BIOS is open it has *Guide* and the log button instead.
 - **Left menu:** the pages in the table below, *Modding guide* (the offline user guide), and at the bottom *Discard changes*
   and *Activity log*, which shows or hides the log. The bar above the log resizes it.
@@ -425,7 +426,7 @@ The chipset loads its table from the flash chip at reset, before any BIOS code r
 - Tested in an emulator with the BIOS's own startup and flash code and models of four chips, **not on a board**. Have a programmer or
   a spare chip at hand for the first try.
 
-*Show in setup screen* (Ctrl+Enter) opens the page as the board draws it, and *Setup preview...* in the header opens the first page: the setup program of the image runs in the tool, with your
+*Show in setup screen* (Ctrl+Enter) opens the page as the board draws it, and *Setup preview* (the eye button) in the header opens the first page: the setup program of the image runs in the tool, with your
 changes in it. Its own keys work, a click selects a line, F2 goes to that line in the editor and F11 shows the screen alone. It runs on
 a CMOS of its own with the optimal or the fail-safe defaults, so nothing you set there changes the image. There is no board behind it:
 temperatures, voltages, memory, processor and drives are not real, and the pages that list boot drives stay hidden.
@@ -685,6 +686,9 @@ on another menu move it (F3). On tabbed setups (ASUS) *Add setup tab...* adds a 
 *Make room*. All tabs share one row of the screen, so the dialog says how many characters are left for this one. The name is a new
 text in `_EN_CODE.BIN`; the page, its settings and the other tabs stay as they are. Checked in an emulator with the setup code of two
 A7N8X images, not on a board.
+
+*Move tab left* and *Move tab right* (same menus) change the order of the tabs. Setup starts on the first one. Only the tab table in the system BIOS
+changes. A tab whose page has no lines isn't shown and keeps its place. Checked the same way as the names.
 
 Each page has its own settings, and one table programs the registers for all pages (entries are dropped only when no page uses
 them). *Remove page...* deletes the page's settings, their register writes, its label lines and its entry; stock items moved onto
@@ -1050,6 +1054,8 @@ A7N8X, and back. Only run in an emulator so far, with the BIOS's own setup code,
 - *Rename tab...* in the Setup editor (*Page* menu, or right-click the tab in the page list) changes the short names. They are only in the
   added code: going back to the classic menu drops them, and converting again starts with the automatic names. If another patch put
   code behind the tabs in awardext.rom (ROMSIP profiles on EPoX), the names can't get longer in all than they are.
+- *Move tab left* and *Move tab right* change their order; Setup starts on the first one. Going back to the classic menu brings the menu back as it
+  was, and converting again starts with the order of the menu.
 - The Setup editor and the Setup preview show the tabs. *Add setup tab...* and removing a page that is a tab don't work on converted
   setups: go back to the classic menu, add or remove the page there and convert again.
 - It needs about 400 bytes of the image. Checked with Abit NF7 and AN7, DFI LANParty and EPoX 8RDA images. BIOSes whose
@@ -1268,7 +1274,7 @@ The *Setup editor* page shows every setup item of the image, stock and custom, i
 - **Items** of the page in the middle, in screen order, with type (list, number, [Press Enter], label line), CMOS bits,
   optimized / fail-safe defaults, status, what applies the setting at boot (BIOS, Early hook, Late hook, ISA ROM, Command
   Rate hook, ROMSIP profile, or CMOS only when nothing does), its number of register writes, the parent it depends on, and
-  marks (sub-item, gap above, parent of, current value, options hidden). An item with a gap above also has an empty line
+  marks (sub-item, gap above, parent of, current value, kept visible, options hidden). An item with a gap above also has an empty line
   above its row. BIOS pages, extension pages and the extension's
   *Manage set* dialog share these columns and their wording (`SetupItemTable.cs`). The Page column shows only when the rows
   are on different pages. Hover over a cut-off cell to read all of it.
@@ -1379,7 +1385,7 @@ labels made of control codes (the date and time fields) cannot be edited. Checke
 60 items each edited, rebuilt (checksums verified) and read back, with no other byte of the system BIOS changed.
 
 ### Setup screen
-*Setup preview...* in the header, *Show in setup screen* in the Setup editor (Enter or a double-click on an item), or *Setup screen...* on the *CMOS bit map* page, opens a window that draws the BIOS setup the way Award 6.00PG does:
+*Setup preview* (the eye button) in the header, *Show in setup screen* in the Setup editor (Enter or a double-click on an item), or *Setup screen...* on the *CMOS bit map* page, opens a window that draws the BIOS setup the way Award 6.00PG does:
 the blue main menu with its two columns, the grey pages with Item Help and menu level, `[Press Enter]` submenus, option
 pop-ups (hidden options left out), number entry, and the Y/N prompts. Keys work as in the BIOS (arrows, Enter, Esc, +/-,
 PgUp/PgDn, F6/F7 defaults); lines can also be clicked. The *Page* list jumps to any page, custom pages and pages that only a submenu opens included.
@@ -1407,11 +1413,11 @@ BIOS's own; lines the BIOS draws by code (date, time, CPU name, memory size, har
 items the BIOS hides at run time (by CPU or board state) are shown.
 
 ### Real setup
-*Run real setup* at the top of the setup screen window (Award) starts the board with the open image; press DEL during the startup for its
+*Run real setup*, the play button in the header or the button at the top of the setup screen window (Award), starts the board with the open image; press DEL during the startup for its
 setup. That is the setup program of the image itself: awardext.rom with the
 system BIOS, the texts and the page modules run on the tool's x86 emulator, on the computer you edit on. No nForce2 board is needed. The
 setup screen above is drawn by the tool and is the place to edit; this window shows what the board's code makes of the image, with your new
-settings, moved pages, patches, tabs and the Setup extension in it. For AMI images *Setup preview...* always works this way.
+settings, moved pages, patches, tabs and the Setup extension in it. For AMI images *Setup preview* always works this way.
 
 - **Use:** the BIOS's own keys, or click a line and double-click to open it. *Full screen* (F11) leaves only the BIOS screen. The window
   keeps the image as it was when you opened it: after another edit, open it again. Changes to a Setup extension that are not applied yet are
@@ -1486,6 +1492,16 @@ sets an item's fail-safe and optimized defaults. All of them change the loaded i
   typed number as PCI Latency Timer and AGP Frequency, 07h two-digit hexadecimal input); a typed number has no option texts and shows the stored value
   itself, and going back writes texts min..max (at most 64). Experimental: modelled on the stock items, not tested on
   a board. For your own settings choose the input type in the setting dialog instead.
+- **Items the BIOS hides at boot** (NF7 and AN7): some items look normal in every BIOS editor but never show on the board. Early in
+  POST the BIOS walks a list in awardext.rom and sets flag 0008h on each of them in memory. On NF7 v27 these are System Performance,
+  L1 and L2 cache, the three typematic items, Small Logo(EPA) Show, IDE HDD Block Mode, Speed Error Hold, ACPI function, Power
+  Management, HDD Power Down, Video Off Method and HDD Down In Suspend. The Setup editor shows them with the status *Hidden at boot*;
+  type `hidden` in its search box to list them all, or `visible` for the ones you keep visible. Tick *Keep visible on the board* in the edit panel (or right-click, also
+  for several items) to take an item off the list. Its mark is then *kept visible*, and clearing the box or *Hide at boot again*
+  puts it back. The word of the item moves behind the end of the list, so nothing is lost and no size changes. A visible item may use
+  the value saved in CMOS where the BIOS used the fail-safe default before, so check it after the first start. The setup screen and
+  *Run real setup* show these items either way. Checked by running the POST of both boards in the emulator, not on a board. DFI has a
+  similar list for its sensor lines, but uses it only when the monitor chip doesn't answer. No list is known on EPoX and ASUS.
 - **Sub-item mark** (Ctrl+- in the setup screen) puts Award's short line in front of a label, or takes it away, like
   "─ tRAS" under Memory Timings. It is only label text (bytes C4h 20h in `_EN_CODE.BIN`); the padded width is kept.
 - **Depends on** (*Depends on...*, Ctrl+D) makes an item greyed by another setting of its page: "editable only when

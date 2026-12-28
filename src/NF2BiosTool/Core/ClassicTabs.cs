@@ -189,6 +189,13 @@ namespace NF2BiosTool.Core
 
         internal int MaxLabel(int page) { return BarWidth - 2 - Tabs.Where(t => t.Page != page).Sum(t => t.Label.Length + 2); }
 
+        /// <summary>Two tabs trade places in the tab table. Nothing moves, so it doesn't matter what is behind the block.</summary>
+        internal void Swap(byte[] ext, int a, int b)
+        {
+            int table = W(ext, start + HeaderAt);
+            SetupTabs.Swap(ext, table + 3 * a, table + 3 * b);
+        }
+
         /// <summary>
         /// Gives one tab another name. The labels lie between the tab table and the undo data, so only those two move; the code stays.
         /// With something else behind the block, its end keeps its place and the labels must fit where they are.

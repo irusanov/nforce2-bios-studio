@@ -339,7 +339,12 @@ static class ImageRegression
         }
         if (args[0] == "tabs")       // tabs, then any Award images: other names for the setup tabs, stock ones and converted menus
         {
-            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestTabNames(File.ReadAllBytes(file), Path.GetFileName(file)); TestSelectionBar(File.ReadAllBytes(file), Path.GetFileName(file)); }
+            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestTabNames(File.ReadAllBytes(file), Path.GetFileName(file)); TestTabOrder(File.ReadAllBytes(file), Path.GetFileName(file)); TestSelectionBar(File.ReadAllBytes(file), Path.GetFileName(file)); }
+            return;
+        }
+        if (args[0] == "hidden")     // hidden, then any Award images: the items the BIOS hides at boot
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestBootHidden(File.ReadAllBytes(file), Path.GetFileName(file)); }
             return;
         }
         if (args[0] == "bpl")        // bpl, Library/BPL, then Award images: BPLs converted to another F000 address
@@ -449,6 +454,7 @@ static class ImageRegression
         TestPageAllocation(b, "NF7", 1);
         TestClassicTabs(b, "NF7");
         TestTabNames(b, "NF7");
+        TestTabOrder(b, "NF7");
         if (args.Length > 1)
         {
             // As the app does: late hook settings reopen as table ROMs with the Library template's code
@@ -465,6 +471,7 @@ static class ImageRegression
             TestAwardScreen(b);
             TestClassicTabsExtension(b, "NF7");
             TestSelectionBar(b, "NF7");
+            TestBootHidden(b, "NF7", 14);
             TestSplash(b, Path.Combine(args[1], "..", "..", "src", "NF2BiosTool", "Assets", "splash-generic.bmp"), true);
             TestNftWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             TestSetupChanges(b, Path.Combine(args[1], ".."));
@@ -502,6 +509,7 @@ static class ImageRegression
             TestTabChanges(asus, Path.Combine(args[1], ".."));
             TestTabRemoval(asus);
             TestTabNames(asus, "ASUS");
+            TestTabOrder(asus, "ASUS");
             TestSelectionBar(asus, "ASUS");
         }
     }
@@ -1197,6 +1205,63 @@ static class ImageRegression
     /// The highlight bar on a stock setup: only the colours of the selected row change in the board's own Setup, the preview shows
     /// the same row, and switching it off, also around a conversion to tabs, gives back the bytes from before.
     /// </summary>
+    /// <summary>
+    /// Items the BIOS hides at boot: keeps one visible, then all, then none, and runs the POST of each rebuilt image to see which
+    /// ones it hides. count = how many the image must have, -1 = any, and it may have no list.
+    /// </summary>
+    static void TestBootHidden(byte[] original, string board, int count = -1)
+    {
+        var format = LayoutFormat.Current;
+        try
+        {
+            var stock = SetupModules(AwardBios.Load(original));
+            var list = BootHiddenItems.Find(stock[0], stock[2]);
+            if (list == null && count < 0) { Console.WriteLine("  no list of items hidden at boot"); return; }
+            Check(list != null && list.Hidden.Count > 0 && (count < 0 || list.Hidden.Count == count && list.Visible.Count == 0), board + " list of items hidden at boot");
+            var all = list.Hidden.Concat(list.Visible).ToList();
+            var names = SetupScreen.Load(stock[0], stock[1], stock[2]).Items.Where(i => i.HiddenAtBoot || i.KeptVisible).ToList();
+            Check(names.Count == all.Count, board + " shows which items are hidden at boot: " + string.Join(", ", names.Select(i => i.Name.Trim())));
+
+            var d = stock.Select(x => x.ToArray()).ToArray();
+            Action<string> post = what =>
+            {
+                var now = BootHiddenItems.Find(d[0], d[2]);
+                var model = SetupScreen.Load(d[0], d[1], d[2]);
+                Check(all.All(o => now.Hidden.Contains(o) != now.Visible.Contains(o)) && now.Hidden.Count + now.Visible.Count == all.Count &&
+                    model.Items.All(i => i.HiddenAtBoot == now.Hidden.Contains(i.Offset) && i.KeptVisible == now.Visible.Contains(i.Offset)), board + " list with " + what);
+                Check(d[0].SequenceEqual(stock[0]) && d[1].SequenceEqual(stock[1]) && d[2].Length == stock[2].Length &&
+                    d[2].Where((x, i) => x != stock[2][i]).Count() <= 2 * (all.Count + 1), board + " changes the list only");
+                var bios = AwardBios.Load(WithSetupModules(original, d));
+                var before = TweaksMenu.PageModuleSource;
+                try
+                {
+                    TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+                    var startup = AwardSetupScreen.Load(bios).Startup();
+                    startup.EnterSetup();
+                    startup.Run(false);
+                    var wrong = all.Where(o => ((startup.Memory(0xF0000 + o) & 8) != 0) != (now.Hidden.Contains(o) || (d[0][0x10000 + o] & 8) != 0)).ToList();
+                    Check(startup.Variables != null && wrong.Count == 0, board + " POST hides what the list says with " + what + string.Concat(wrong.Select(o => " " + o.ToString("X4"))));
+                }
+                finally { TweaksMenu.PageModuleSource = before; }
+            };
+            BootHiddenItems.Set(d[0], d[2], list.Visible, false);
+            post("all hidden");
+            BootHiddenItems.Set(d[0], d[2], new[] { all[0] }, true);
+            post("one kept visible");
+            BootHiddenItems.Set(d[0], d[2], all, true);
+            post("all kept visible");
+            BootHiddenItems.Set(d[0], d[2], new[] { all[all.Count / 2], all[1] }, false);
+            post("two hidden again");
+            BootHiddenItems.Set(d[0], d[2], all, false);
+            post("all hidden again");
+            var same = d.Select(x => x.ToArray()).ToArray();
+            bool refused = false;
+            try { BootHiddenItems.Set(d[0], d[2], new[] { all[0] + 1 }, true); } catch (InvalidOperationException) { refused = true; }
+            Check(refused && Enumerable.Range(0, 3).All(m => d[m].SequenceEqual(same[m])), board + " leaves other items alone");
+        }
+        finally { LayoutFormat.Current = format; }
+    }
+
     static void TestSelectionBar(byte[] original, string board)
     {
         var before = LayoutFormat.Current;
@@ -1409,6 +1474,94 @@ static class ImageRegression
                 Check(tabs().Select(t => t.Label).SequenceEqual(names) && SetupTabs.Detect(d[0], d[1], d[2]).All(t => !t.Added) &&
                     AwardSetup.Parse(d[0], d[1]).Items.Any(i => (i.Name ?? "").Trim() == "Goes again"), board + " new names stay when added tabs go");
                 if (AwardBios.Load(original).FreeSpace > 1024) drawn("tab names after a cleanup");   // room for the moved records
+            }
+        }
+        finally { LayoutFormat.Current = before; }
+    }
+
+    /// <summary>
+    /// The tabs in reverse order: the board's own Setup must start on the new first tab, go through them in that order and show the
+    /// same lines on each. Back in the old order the modules are as before, and a converted menu goes back from any order.
+    /// </summary>
+    static void TestTabOrder(byte[] original, string board)
+    {
+        var before = LayoutFormat.Current;
+        try
+        {
+            using (new TweaksMenu.PageSelectionEdit())
+            {
+                var stock = SetupModules(AwardBios.Load(original));
+                var d = SetupModules(AwardBios.Load(original));
+                LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+                bool classic = SetupTabs.Detect(d[0], d[1], d[2]).Count == 0;
+                if (classic) ToTabs(d);
+                var start = d.Select(x => x.ToArray()).ToArray();
+                Func<List<SetupTab>> tabs = () => SetupScreen.Load(d[0], d[1], d[2]).Tabs;
+                Func<int, int, bool> move = (page, direction) =>
+                {
+                    bool done = SetupTabs.Move(d[0], d[1], d[2], page, direction);
+                    LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+                    return done;
+                };
+                // the active tab and the labels of its page, tab by tab with Right
+                Func<List<KeyValuePair<string, string>>> walk = () =>
+                {
+                    var screen = AwardSetupScreen.Load(AwardBios.Load(WithSetupModules(original, d)));
+                    var list = new List<KeyValuePair<string, string>>();
+                    for (int k = 0; k <= tabs().Count; k++, screen.Press(AwardSetupScreen.KeyRight))
+                    {
+                        var shown = screen.Draw();
+                        var bar = Enumerable.Range(0, 80).GroupBy(c => shown.Bg[1, c]).OrderByDescending(g => g.Count()).First().Key;
+                        string name = new string(Enumerable.Range(0, 80).Where(c => !shown.Bg[1, c].Equals(bar)).Select(c => shown.Ch[1, c]).ToArray()).Trim();
+                        list.Add(new KeyValuePair<string, string>(name, string.Join("|", Enumerable.Range(3, 17).Select(r =>
+                            new string(Enumerable.Range(3, 26).Select(c => shown.Ch[r, c]).ToArray()).Trim()))));
+                    }
+                    Check(screen.Error == null, board + " board's own Setup: " + string.Join(", ", list.Select(p => p.Key)));
+                    return list;
+                };
+                var labels = tabs().Select(t => t.Label).ToList();
+                var pages = tabs().Select(t => t.Page).ToList();
+                int count = pages.Count;
+                var old = walk();
+                Check(old.Select(p => p.Key).SequenceEqual(labels.Concat(labels.Take(1))), board + " tabs in their first order");
+                Check(!move(pages[0], -1) && !move(pages[count - 1], 1) && SameModules(d, start), board + " tabs at the ends stay");
+                for (int k = 0; k < count; k++)
+                    for (int n = 0; n < count - 1 - k; n++) Check(move(pages[k], 1), board + " " + labels[k] + " moved right");
+                var turned = Enumerable.Reverse(labels).ToList();
+                Check(tabs().Select(t => t.Label).SequenceEqual(turned) && tabs().Select(t => t.Page).SequenceEqual(Enumerable.Reverse(pages)),
+                    board + " tabs in reverse order");
+                Check(d.Zip(start, (x, y) => x.Length == y.Length).All(x => x) && d[1].SequenceEqual(start[1]) &&
+                    (classic ? d[0].SequenceEqual(start[0]) : d[2].SequenceEqual(start[2])), board + " only the tab table changes");
+                var now = walk();
+                Check(now.Select(p => p.Key).SequenceEqual(turned.Concat(turned.Take(1))) &&
+                    now.All(p => old.First(o => o.Key == p.Key).Value == p.Value), board + " same pages behind the moved tabs");
+                var state = TweaksMenu.Detect(d[0], d[1]);
+                Check(state.MainPage == TweaksMenu.Detect(start[0], start[1]).MainPage && state.AddedTabs.Count == 0, board + " tab order doesn't matter to the editor");
+
+                if (classic)
+                {
+                    var menu = d.Select(x => x.ToArray()).ToArray();
+                    ToMenu(menu);
+                    Check(SameModules(menu, stock), board + " classic menu back after moving tabs, byte for byte");
+                    LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+                    var renamed = d.Select(x => x.ToArray()).ToArray();
+                    SetupTabs.Rename(renamed[0], ref renamed[1], ref renamed[2], pages[0], "Moved");
+                    Check(ClassicTabs.Read(renamed[2]).Tabs.Last().Label == "Moved", board + " moved tab renamed");
+                }
+                for (int k = 0; k < count; k++)
+                    for (int n = 0; n < count - 1 - k; n++) move(pages[count - 1 - k], 1);
+                Check(SameModules(d, start), board + " first order back, byte for byte");
+                if (classic) return;
+
+                // an added tab goes to the front, is still known as added, and leaves the others in their order
+                TweaksMenu.Relocate(d[0], d[2]);
+                int own = SetupTabs.Add(d[0], ref d[1], "Own");
+                while (move(own, -1)) { }
+                Check(tabs()[0].Page == own && SetupTabs.Detect(d[0], d[1], d[2]).Single(t => t.Added).Page == own, board + " added tab moved to the front");
+                TweaksMenu.RemovePage(d[0], ref d[1], d[2], own);
+                Check(tabs().Select(t => t.Label).SequenceEqual(labels), board + " added tab removed from the front");
+                own = SetupTabs.Add(d[0], ref d[1], "Again");
+                Check(tabs().Count == count + 1 && tabs()[0].Page == own, board + " its place is used again");
             }
         }
         finally { LayoutFormat.Current = before; }

@@ -32,6 +32,10 @@ namespace NF2BiosTool.Core
 
         /// <summary>Flag 0008h: not shown (century).</summary>
         public bool Invisible { get { return (Flags & 0x0008) != 0; } }
+        /// <summary>POST hides the item at every start, whatever its flags say here (BootHiddenItems).</summary>
+        public bool HiddenAtBoot { get; internal set; }
+        /// <summary>POST would hide the item, but it was taken off that list.</summary>
+        public bool KeptVisible { get; internal set; }
         /// <summary>Flag 0004h: shown, not selectable (CPU name, memory size, day of week).</summary>
         public bool ReadOnly { get { return (Flags & 0x0004) != 0 || Disabled; } }
         /// <summary>Greyed by its parent (a parent/child link: shown without brackets, not selectable), as the BIOS does it.</summary>
@@ -196,6 +200,7 @@ namespace NF2BiosTool.Core
                 s.StockTabs ? new byte[]{0x71,0x7f,0x07,0x30,0x17,0x70,0x78,0x71} :
                     new byte[]{0x1f,0x1e,0x4f,0x1f,0x17,0x17,0x13,0x71};
 
+            var boot = BootHiddenItems.Find(sys, ext);
             foreach (var it in setup.Items)
             {
                 int p = F + it.Offset;
@@ -209,6 +214,8 @@ namespace NF2BiosTool.Core
                     UnreadableHelp = t.UnreadableHelp,
                     NameIsCode = t.NameIsCode,
                     Flags = it.Flags,
+                    HiddenAtBoot = boot != null && boot.Hidden.Contains(it.Offset),
+                    KeptVisible = boot != null && boot.Visible.Contains(it.Offset),
                     HexInput = (it.Flags >> 8) == 7,
                     CmosIndex = it.CmosIndex,
                     Mask = it.CmosMask,

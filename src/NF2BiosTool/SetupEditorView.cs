@@ -27,6 +27,8 @@ namespace NF2BiosTool
         public Func<IList<int>, bool, bool> SubItemMany { get; set; }
         public Func<IList<int>, bool, bool> BlankLineMany { get; set; }
         public Func<IList<int>, TweaksMenu.ItemStatus, bool> StatusMany { get; set; }
+        /// <summary>Keeps items visible that the BIOS hides at every start (true), or lets it hide them again.</summary>
+        public Func<IList<int>, bool, bool> KeepVisible { get; set; }
         /// <summary>Opens the setup screen window on a page with a record selected.</summary>
         public Action<int, int> OpenScreen { get; set; }
         /// <summary>Records that are Setup Tweaks settings (custom pages, with option ROM entries).</summary>
@@ -70,6 +72,8 @@ namespace NF2BiosTool
         public Func<bool> AddTab { get; set; }
         /// <summary>Asks for another name for the tab of this page.</summary>
         public Func<int, bool> RenameTab { get; set; }
+        /// <summary>Moves the tab of this page one place left (-1) or right (1).</summary>
+        public Func<int, int, bool> MoveTab { get; set; }
         public Func<int, bool> RemovePage { get; set; }
         public Func<bool> MakeRoom { get; set; }
     }
@@ -96,7 +100,7 @@ namespace NF2BiosTool
             AutoGenerateColumns = false, IsReadOnly = true, SelectionMode = DataGridSelectionMode.Extended, SelectionUnit = DataGridSelectionUnit.FullRow,
             HeadersVisibility = DataGridHeadersVisibility.Column, CanUserReorderColumns = false, CanUserSortColumns = true,
         };
-        private readonly TextBox search = new TextBox { Height = 30, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Search labels on all pages (F000 offsets and CMOS indexes too, as 1EF3 or 52h)" };
+        private readonly TextBox search = new TextBox { Height = 30, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Search labels on all pages (F000 offsets and CMOS indexes too, as 1EF3 or 52h; 'hidden' also finds the items the BIOS hides at every start, 'visible' the ones kept visible)" };
         private readonly TextBlock pageTitle = new TextBlock { FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6), TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly StackPanel panel = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
         private readonly Border pendingBar = new Border { Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 0, 6), CornerRadius = new CornerRadius(6),
@@ -466,6 +470,10 @@ namespace NF2BiosTool
         private bool Matches(ScreenItem i, string q)
         {
             if (SetupText.FromBios(i.Name ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            // from three letters on, while the words are typed; "boot" alone looks for labels only
+            Func<string, bool> begins = text => q.Length >= 3 && text.StartsWith(q, StringComparison.OrdinalIgnoreCase);
+            if (i.HiddenAtBoot && begins(SetupItemTable.HiddenAtBoot)) return true;
+            if (i.KeptVisible && (begins(SetupItemTable.KeptVisible) || begins("visible"))) return true;
             string h = q.TrimEnd('h', 'H');
             int v;
             if (int.TryParse(h, System.Globalization.NumberStyles.HexNumber, null, out v))
@@ -495,7 +503,7 @@ namespace NF2BiosTool
                 int fs = (i.FailSafe & fm) >> Shift(fm), op = (i.Optimized & i.Mask) >> i.Shift;
                 r.Defaults = SetupItemTable.Defaults(Short(i, op), Short(i, fs));
             }
-            r.Status = SetupItemTable.Status((i.Flags & 8) != 0, showOnly);
+            r.Status = SetupItemTable.Status((i.Flags & 8) != 0, showOnly, i.HiddenAtBoot);
             if (!i.IsEntry)
             {
                 if (writes == null)
@@ -513,7 +521,7 @@ namespace NF2BiosTool
             var links = model.ParentLinks(i);
             if (links.Count > 0) r.DependsOn = string.Join("; ", links.Select(model.RuleText));
             r.Marks = SetupItemTable.Marks(i.Name != null && i.Name.StartsWith("Ä"), i.GapBefore,
-                model.Links.Where(k => k.Parent == i.Offset).Sum(k => k.Children.Count), model.InlineValues.ContainsKey(i.Offset), i.Hidden.Count(h => h));
+                model.Links.Where(k => k.Parent == i.Offset).Sum(k => k.Children.Count), model.InlineValues.ContainsKey(i.Offset), i.Hidden.Count(h => h), i.KeptVisible);
             return r;
         }
 
@@ -598,6 +606,14 @@ namespace NF2BiosTool
             panel.Children.Add(new TextBlock { Text = sel[0].Label.Trim().Length > 0 ? SetupText.FromBios(it.Name).Trim() : sel[0].Type, FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(Text(string.Format("F000:{0:X4}, {1}, page {2}, row key {3}, flags {4:X4}h", it.Offset, sel[0].Type, it.Page == 0 ? "hidden" : it.Page.ToString(), it.Row, it.Flags), "Hint"));
             foreach (var k in model.ParentLinks(it)) panel.Children.Add(Text("Depends on: " + model.LinkText(k) + (it.Disabled ? " (greyed now)" : ""), "Hint"));
+
+            if (actions.KeepVisible != null && (it.HiddenAtBoot || it.KeptVisible))
+            {
+                panel.Children.Add(Check("Keep visible on the board", it.KeptVisible, on => actions.KeepVisible(new[] { it.Offset }, on)));
+                panel.Children.Add(Text(it.HiddenAtBoot ? "The BIOS hides this item at every start, although it looks normal here. Ticked, it stays visible." +
+                    " The BIOS may then use the value saved in CMOS instead of the fail-safe default." :
+                    "The BIOS of this board hides this item at every start. It was taken off that list. Clear the box to put it back.", "Hint"));
+            }
 
             // label and help
             if (!it.NameIsCode && actions.SaveText != null)
@@ -820,6 +836,7 @@ namespace NF2BiosTool
                 list.Add(Tuple.Create("Move to extension...", (Func<bool>)(() => Run(() => actions.MoveToExtension(new[] { it.Offset })))));
             AddSaveSet(list, new List<int> { it.Offset });
             if (it.Page != 0) add("Hide", a.Hide);
+            AddKeepVisible(list, new[] { it });
             add("Remove...", a.Remove);
             if (a.AddLabel != null && it.Page != 0 && !model.IsMenu(it.Page))
                 list.Add(Tuple.Create("Add label line below...", (Func<bool>)(() => Run(() => a.AddLabel(it.Page, it.Offset, Owner)))));
@@ -835,6 +852,16 @@ namespace NF2BiosTool
                 list.Add(Tuple.Create("Save as set...", (Func<bool>)(() => Run(() => actions.SaveSet(offs)))));
         }
 
+        /// <summary>For items the BIOS hides at every start: keep them visible, or put those back that are.</summary>
+        private void AddKeepVisible(List<Tuple<string, Func<bool>>> list, IList<ScreenItem> items)
+        {
+            if (actions.KeepVisible == null) return;
+            var hidden = items.Where(i => i.HiddenAtBoot).Select(i => i.Offset).ToList();
+            var kept = items.Where(i => i.KeptVisible).Select(i => i.Offset).ToList();
+            if (hidden.Count > 0) list.Add(Tuple.Create("Keep visible on the board", (Func<bool>)(() => Run(() => actions.KeepVisible(hidden, true)))));
+            if (kept.Count > 0) list.Add(Tuple.Create("Hide at boot again", (Func<bool>)(() => Run(() => actions.KeepVisible(kept, false)))));
+        }
+
         private List<Tuple<string, Func<bool>>> ManyActions(List<int> offs)
         {
             var list = new List<Tuple<string, Func<bool>>>();
@@ -848,6 +875,7 @@ namespace NF2BiosTool
                 list.Add(Tuple.Create("Move to extension...", (Func<bool>)(() => Run(() => actions.MoveToExtension(offs)))));
             AddSaveSet(list, offs);
             if (actions.HideMany != null) list.Add(Tuple.Create("Hide", (Func<bool>)(() => Run(() => actions.HideMany(offs)))));
+            AddKeepVisible(list, model.Items.Where(i => offs.Contains(i.Offset)).ToList());
             if (actions.RemoveMany != null) list.Add(Tuple.Create("Remove...", (Func<bool>)(() => Run(() => actions.RemoveMany(offs)))));
             if (actions.Item.DependsOnMany != null && SamePage(offs)) list.Add(Tuple.Create("Depends on...", (Func<bool>)(() => Run(() => actions.Item.DependsOnMany(offs, Owner)))));
             if (actions.SubItemMany != null)
@@ -1042,6 +1070,9 @@ namespace NF2BiosTool
             add("Add page here ([Press Enter] entry on this page)...", !slotsOnly && p != 0 && actions.AddPageUnder != null, () => actions.AddPageUnder(p));
             add("Add setup tab...", model.StockTabs && room && actions.AddTab != null, actions.AddTab);
             add("Rename tab...", model.Tabs.Any(t => t.Page == p) && actions.RenameTab != null, () => actions.RenameTab(p));
+            int place = model.Tabs.FindIndex(t => t.Page == p);
+            add("Move tab left", place > 0 && actions.MoveTab != null, () => actions.MoveTab(p, -1));
+            add("Move tab right", place >= 0 && place < model.Tabs.Count - 1 && actions.MoveTab != null, () => actions.MoveTab(p, 1));
             add("Current values...", !slotsOnly && holds && actions.CurrentValues != null, () => actions.CurrentValues(p));
             add("Export page's settings as set...", holds && actions.ExportPage != null, () => actions.ExportPage(p));
             add(model.Tabs.Any(t => t.Page == p) ? "Remove setup tab..." : "Remove page...", custom && actions.RemovePage != null, () => actions.RemovePage(p));

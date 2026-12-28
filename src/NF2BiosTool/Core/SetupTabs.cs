@@ -249,6 +249,37 @@ namespace NF2BiosTool.Core
             return true;
         }
 
+        /// <summary>
+        /// Trades places between the tab of a page and the one shown left (-1) or right (1) of it. Only their entries in the tab
+        /// table change, in the system BIOS or, on a converted setup, in the tab code in awardext.rom. Setup starts on the
+        /// first tab. Returns false when there is no tab on that side.
+        /// </summary>
+        public static bool Move(byte[] sys, byte[] lang, byte[] ext, int page, int direction)
+        {
+            var classic = ClassicTabs.Read(ext);
+            var tabs = Detect(sys, lang, ext);
+            int from = tabs.FindIndex(t => t.Page == page);
+            if (from < 0) throw new InvalidOperationException("Page " + page + " is not a tab.");
+            // the BIOS leaves out tabs whose page has no lines: they keep their places
+            var pages = new HashSet<int>(AwardSetup.Parse(sys, lang).Items.Select(i => i.Page));
+            int step = direction < 0 ? -1 : 1, to = from + step;
+            while (to >= 0 && to < tabs.Count && !pages.Contains(tabs[to].Page)) to += step;
+            if (to < 0 || to >= tabs.Count) return false;
+            if (classic != null) classic.Swap(ext, from, to);
+            else Swap(sys, F + tabs[from].Entry, F + tabs[to].Entry);
+            return true;
+        }
+
+        internal static void Swap(byte[] data, int a, int b)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                byte held = data[a + i];
+                data[a + i] = data[b + i];
+                data[b + i] = held;
+            }
+        }
+
         private static int W(byte[] d, int o) { return d[o] | (d[o + 1] << 8); }
     }
 }

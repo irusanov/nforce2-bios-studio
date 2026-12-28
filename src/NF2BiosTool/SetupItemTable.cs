@@ -75,7 +75,7 @@ namespace NF2BiosTool
             Add("Depends on", nameof(SetupItemCells.DependsOn), 190, 1.5);
             Add("Marks", nameof(SetupItemCells.Marks), 100, 130);
             Add("Defaults (opt / safe)", nameof(SetupItemCells.Defaults), 136, 136);
-            Add("Status", nameof(SetupItemCells.Status), 76, 76);
+            Add("Status", nameof(SetupItemCells.Status), 76, 108);
             columns.Page = Add("Page", nameof(SetupItemCells.PageText), 60, 80);
             grid.FrozenColumnCount = 2;
             var rowStyle = new Style(typeof(DataGridRow), grid.TryFindResource(typeof(DataGridRow)) as Style ?? Application.Current?.TryFindResource(typeof(DataGridRow)) as Style);
@@ -93,15 +93,20 @@ namespace NF2BiosTool
         public static string LabelLine => "Label line";
         public static string Cmos(int index, int mask) => string.Format("{0:X2}h / {1}h", index, mask.ToString(mask > 0xFF ? "X4" : "X2"));
         public static string Defaults(string optimized, string failSafe) => optimized + " / " + failSafe;
-        public static string Status(bool hidden, bool showOnly) => hidden ? "Hidden" : showOnly ? "Show-only" : null;
+        /// <summary>The status of an item POST hides at every start; also found by the Setup editor's search box, like KeptVisible.</summary>
+        public const string HiddenAtBoot = "Hidden at boot";
+        /// <summary>The mark of an item taken off the list of those.</summary>
+        public const string KeptVisible = "kept visible";
+        public static string Status(bool hidden, bool showOnly, bool hiddenAtBoot = false) => hidden ? "Hidden" : hiddenAtBoot ? HiddenAtBoot : showOnly ? "Show-only" : null;
 
-        public static string Marks(bool subItem, bool gap, int children, bool current, int hiddenOptions)
+        public static string Marks(bool subItem, bool gap, int children, bool current, int hiddenOptions, bool keptVisible = false)
         {
             var marks = new List<string>();
             if (subItem) marks.Add("sub-item");
             if (gap) marks.Add("gap above");
             if (children > 0) marks.Add("parent of " + children);
             if (current) marks.Add("current value");
+            if (keptVisible) marks.Add(KeptVisible);
             if (hiddenOptions > 0) marks.Add(hiddenOptions + (hiddenOptions == 1 ? " option hidden" : " options hidden"));
             return marks.Count == 0 ? null : string.Join(", ", marks);
         }

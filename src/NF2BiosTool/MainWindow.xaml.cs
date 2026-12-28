@@ -395,6 +395,11 @@ namespace NF2BiosTool
             Landing.Visibility = welcome;
             Sidebar.Visibility = SidebarToggle.Visibility = HeaderSlash.Visibility = FileChip.Visibility = SetupPreviewButton.Visibility = SaveAsButton.Visibility = SaveButton.Visibility = shown;
             WelcomeGuideButton.Visibility = WelcomeLogToggle.Visibility = welcome;
+            // the preview of an AMI image already runs its own setup program, so the second button is for Award only
+            RunSetupButton.Visibility = bios is AwardBios ? Visibility.Visible : Visibility.Collapsed;
+            RunSetupButton.IsEnabled = (bios as AwardBios)?.SystemModule != null;
+            SetupPreviewButton.ToolTip = bios is AmiBios ? "Setup preview: run the BIOS's own setup program on this computer, with your changes"
+                : "Setup preview: show the setup screens of the open BIOS, with your changes";
             SidebarColumn.Width = loaded ? new GridLength(NavRail.GetIsCompact(Sidebar) ? 57 : 228) : new GridLength(0);
             if (!loaded)
             {
@@ -2925,6 +2930,8 @@ namespace NF2BiosTool
             });
         }
 
+        private void RunSetupButton_Click(object sender, RoutedEventArgs e) => RunRealSetup();
+
         /// <summary>Runs the setup program of the open Award image, as the image is now, in a window of its own.</summary>
         private void RunRealSetup()
         {
@@ -2985,6 +2992,7 @@ namespace NF2BiosTool
                     if (TweaksMenu.GetStatus(sys, o) == status) return new List<string>();
                     return new List<string> { TweaksMenu.SetStatus(sys, langRef[0], o, status) };
                 }),
+                KeepVisible = KeepItemsVisible,
                 OpenScreen = OpenSetupScreen,
                 Settings = SettingOffsets,
                 Writes = ItemWrites,
@@ -3022,6 +3030,7 @@ namespace NF2BiosTool
                 AddPageUnder = host => AddPageUnder(host),
                 AddTab = AddSetupTab,
                 RenameTab = RenameSetupTab,
+                MoveTab = MoveSetupTab,
                 MakeRoom = () => { RefreshTweaks(); TweaksRoomButton_Click(null, null); return true; },
             }));
         }
@@ -3058,6 +3067,37 @@ namespace NF2BiosTool
             catch (Exception ex)
             {
                 ShowError(what, ex);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Keeps items visible that POST hides at every start, or lets it hide them again. Only POST's list of them changes, which the
+        /// Setup extension doesn't touch, so that stays in the image.
+        /// </summary>
+        private bool KeepItemsVisible(IList<int> offsets, bool visible)
+        {
+            const string Title = "Items hidden at boot";
+            var award = bios as AwardBios;
+            if (award == null || award.SystemModule == null) return false;
+            var undo = award.SaveEditState();
+            try
+            {
+                var extModule = ExtModule(award);
+                byte[] sys = award.SystemModule.GetData(), ext = SafeData(extModule);
+                BootHiddenItems.Set(sys, ext, offsets, visible);
+                award.ReplaceModule(extModule, ext, null);
+                if (!FitMultiplier(award, extModule, ref undo, "changed list")) { RefreshAll(); return false; }
+                foreach (var i in LoadSetupScreen(false).Items.Where(i => offsets.Contains(i.Offset)))
+                    Log(string.Format("Setup: '{0}' (F000:{1:X4}) {2}", SetupText.FromBios(i.Name ?? "").Trim(), i.Offset, visible ? "stays visible, the BIOS no longer hides it at boot" : "is hidden by the BIOS at boot again"));
+                RefreshAll();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                undo();
+                RefreshAll();
+                ShowError(Title, ex);
                 return false;
             }
         }
@@ -3182,6 +3222,37 @@ namespace NF2BiosTool
             };
             // only the names of the BIOS's own tabs are in _EN_CODE.BIN, where the extension's texts are last
             return ClassicTabs.Read(ext) != null ? rename() : AroundExtension(rename);
+        }
+
+        /// <summary>
+        /// Moves a tab one place left or right. Only the tab table changes, which the Setup extension doesn't touch, so that stays in the image.
+        /// </summary>
+        private bool MoveSetupTab(int page, int direction)
+        {
+            const string Title = "Move tab";
+            AwardModule sm, lm;
+            byte[] ext;
+            if (!SetupModules(out sm, out lm, out ext)) return false;
+            var award = (AwardBios)bios;
+            var undo = award.SaveEditState();
+            try
+            {
+                byte[] sys = sm.GetData(), lang = lm.GetData();
+                var module = ClassicTabs.Read(ext) != null ? ExtModule(award) : sm;
+                if (!SetupTabs.Move(sys, lang, ext, page, direction)) return false;
+                award.ReplaceModule(module, module == sm ? sys : ext, null);
+                if (!FitMultiplier(award, module, ref undo, "new tab order")) { RefreshAll(); return false; }
+                Log("Setup tabs: " + string.Join(", ", SetupScreen.Load(sys, lang, ext).Tabs.Select(t => t.Label)));
+                RefreshAll();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                undo();
+                RefreshAll();
+                ShowError(Title, ex);
+                return false;
+            }
         }
 
         private bool AddPageUnder(int host)

@@ -56,6 +56,8 @@ namespace NF2BiosTool.Core
         private int left;                                  // steps that were left, those after a restart as well
         private readonly HashSet<int> resets = new HashSet<int>();     // steps that did it
         private X86Cpu cpu;
+        /// <summary>A byte of the memory POST left, by linear address (tests).</summary>
+        internal byte Memory(int address) { return cpu.Mem[address]; }
         private int step;
         private ushort stack;
         private long stepStart;

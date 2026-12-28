@@ -26,7 +26,9 @@ It also shows current values on a page, with made-up registers and the ROMSIP ta
 `ImageRegression.exe epoxromsip "..\..\Library\BPL" <images>` checks only the ROMSIP profile hook of EPoX images (`Core/RomsipEpox.cs`; the `epox` run includes it).
 `RomsipEpox.asm` (assembled by `GenerateRomsipEpox.py`) is that code.
 
-`ImageRegression.exe tabs <images>` renames every setup tab, on images that came with tabs and on classic ones converted first, and looks for the names in the board's own Setup. It also checks that nothing else changes, that added tabs can still be removed, and that the classic menu comes back byte for byte.
+`ImageRegression.exe tabs <images>` renames every setup tab, on images that came with tabs and on classic ones converted first, and looks for the names in the board's own Setup. It also checks that nothing else changes, that added tabs can still be removed, and that the classic menu comes back byte for byte. Then it puts the tabs in reverse order and goes through them in that Setup: it must start on the new first tab and show the same lines on each.
+
+`ImageRegression.exe hidden <images>` keeps items visible that the BIOS hides at boot (`Core/BootHiddenItems.cs`): one, all, some again and none, and runs the POST of each rebuilt image to see which ones it hides. Images without such a list are named.
 
 `ImageRegression.exe bpl "..\..\Library\BPL" <images>` checks the BPL address conversion only. Pass at least two images with the same BPL build at different addresses, such as 8RD33A17.BIN and 8rda4729.bin (3.09 at F000:0000 and F000:3000): they must convert into each other byte for byte. It also puts every BPL of the folder into each 256 KB image and reopens it.
 

@@ -51,8 +51,11 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="OpenButton" Style="{StaticResource HeaderButton}" Tag="&#xE838;" Content="Open BIOS..." Click="OpenButton_Click"
                             ToolTip="Open a BIOS image (or drop one on the window)" />
-                    <Button x:Name="SetupPreviewButton" Style="{StaticResource HeaderButton}" Tag="&#xE7B3;" Content="Setup preview..." Click="SetupPreviewButton_Click"
-                            IsEnabled="False" Visibility="Collapsed" ToolTip="Show the setup screens of the open BIOS, with your changes" />
+                    <Button x:Name="SetupPreviewButton" Style="{StaticResource HeaderIconButton}" Content="&#xE7B3;" Click="SetupPreviewButton_Click"
+                            IsEnabled="False" Visibility="Collapsed" AutomationProperties.Name="Setup preview" />
+                    <Button x:Name="RunSetupButton" Style="{StaticResource HeaderIconButton}" Content="&#xE768;" Click="RunSetupButton_Click"
+                            Visibility="Collapsed" AutomationProperties.Name="Run real setup"
+                            ToolTip="Run real setup: start the open BIOS on this computer, with your changes (DEL enters its setup)" />
                     <Button x:Name="WelcomeGuideButton" Style="{StaticResource HeaderButton}" Tag="&#xE736;" Content="Guide" Click="Guide_Click"
                             ToolTip="Open the offline user guide" />
                     <ToggleButton x:Name="WelcomeLogToggle" Style="{StaticResource HeaderIconToggle}" Content="&#xE756;" Click="PanelToggle_Click"
