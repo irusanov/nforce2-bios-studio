@@ -1039,6 +1039,13 @@ A7N8X, and back. Only run in an emulator so far, with the BIOS's own setup code,
 
 - *Convert to tabs...* makes a tab of every page the main menu opens, in the same order, with short names (*SoftMenu*, *Standard*, *BIOS*...).
   The other lines of the menu (defaults, password, save, exit) move to a last tab, *Exit*. Setup starts on the first tab.
+- To have other tabs, rearrange the main menu first and convert then. If you moved all of those lines to a page of your own, no *Exit* tab
+  is added and your page is the tab.
+- The selected line has a bar across the page, up to the scroll bar in front of the Item Help, in the *Selection* color. The BIOS itself only
+  marks the value, and nothing on lines without one. Date and time rows have several fields, so only the field is marked there. The pages
+  of a Setup extension have the bar too when the setup is converted; without the tabs they mark the value as before. The card shows a note
+  when the image was converted before the bar was added (go back to the classic menu and convert again), or when the extension was built
+  before that (*Manage set...*, *Validate and apply* once).
 - Left and Right switch tabs. Esc on a tab asks to quit, on a page below it goes back. The other keys work as before.
 - Settings, CMOS bits, values, defaults and the pages below stay as they are. A Setup extension opens from its tab as before.
 - *Back to classic menu...* takes the patch out. Without edits in between, the image has the same modules as before. Edits made while the
@@ -1053,7 +1060,7 @@ A7N8X, and back. Only run in an emulator so far, with the BIOS's own setup code,
 
 How it works: these BIOSes have the setup engine of the tabbed ASUS ones, but their tab table has one entry (the main menu) and the routine
 that switches tabs is empty. The patch adds that routine, a tab bar and a tab table at the end of awardext.rom (`Tests/ClassicTabs.asm`)
-and leads five places of the engine to them. The main menu stays in the BIOS and is not shown. The lines on *Exit* only get
+and leads six places of the engine to them. The main menu stays in the BIOS and is not shown. The lines on *Exit* only get
 another page and row in their records. The added block also holds the replaced bytes and old rows for the way back.
 
 ### Early and Late register writes (experimental)

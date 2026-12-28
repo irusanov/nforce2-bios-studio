@@ -531,6 +531,9 @@ namespace NF2BiosTool.Core
                         }
                         first = false;
                         DrawRow(d, row, expectedReads);
+                        // the bar of a converted classic setup, when the host page's own selected line has it
+                        if (d == sel && Enumerable.Range(3, 19).Any(r => parentScreen[r * 160 + 3] == SELECTED && parentScreen[r * 160 + 103] == SELECTED))
+                            for (int c = 1; c <= 51; c++) s[row * 160 + 2 * c + 1] = (byte)SELECTED;
                         row++;
                         room--;
                         if (room == 0)

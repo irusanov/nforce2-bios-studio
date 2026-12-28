@@ -35,6 +35,11 @@ namespace NF2BiosTool.Core
         private static UiColor Fore(byte attr) => (UiColor)(attr&15);
         private static UiColor Back(byte attr) => (UiColor)((attr>>4)&7);
         public void Fill(int r0,int c0,int r1,int c1,byte attr) => Fill(r0,c0,r1,c1,Fore(attr),Back(attr));
+        /// <summary>Changes the colours of a part of a row and leaves its text.</summary>
+        public void Paint(int r, int c0, int c1, byte attr)
+        {
+            for (int c = c0; c <= c1; c++) { Fg[r, c] = Fore(attr); Bg[r, c] = Back(attr); }
+        }
         internal void PutReading(int row,int bracket,string placeholder,byte attr)
         {
             string text=" ("+placeholder+") ";
@@ -285,6 +290,12 @@ namespace NF2BiosTool.Core
         private byte ShowOnly => model.Palette[6];
         private byte ActiveTab => model.Palette[7];
         private byte ValueColor => model.StockTabs ? Normal : Highlight;
+        // What the setup code of the boards gives these parts (read from the screens it draws: Abit NF7 and AN7, DFI, EPoX and
+        // two ASUS A7N8X). The classic setups and the ASUS ones differ; the tab bar of a converted setup is drawn by the tab code.
+        private byte TitleColor => model.StockTabs ? Warning : Normal;
+        private byte FrameColor => model.StockTabs ? Normal : Warning;
+        private byte BarColor => model.StockTabs ? MenuBar : Normal;
+        private byte BarTabColor => model.StockTabs ? ActiveTab : (byte)(Normal << 4 | Normal >> 4);
 
         /// <summary>The screen as the BIOS would draw it now.</summary>
         public SetupText Draw()
@@ -390,14 +401,14 @@ namespace NF2BiosTool.Core
             int sep = Math.Min(19, listEnd + 2);
 
             s.Fill(0, 0, 24, 79, Normal);
-            s.Fill(0,0,0,79,MenuBar);
-            s.Center(0, 0, 79, model.Header, MenuBar);
-            s.Box(1, 0, sep + 5, 79, Normal, true);
-            s.Put(1, 39, "╤", Normal);
-            for (int r = 2; r < sep; r++) s.Put(r, 39, "│", Normal);
-            s.Put(sep, 0, "╟" + new string('─', 78) + "╢", Normal);
-            s.Put(sep, 39, "┴", Normal);
-            s.Put(sep + 3, 0, "╟" + new string('─', 78) + "╢", Normal);
+            s.Center(0, 0, 79, model.Header, TitleColor);
+            s.Box(1, 0, sep + 5, 79, FrameColor, true);
+            s.Fill(2, 1, sep + 4, 78, Normal);
+            s.Put(1, 39, "╤", FrameColor);
+            for (int r = 2; r < sep; r++) s.Put(r, 39, "│", FrameColor);
+            s.Put(sep, 0, "╟" + new string('─', 78) + "╢", FrameColor);
+            s.Put(sep, 39, "┴", FrameColor);
+            s.Put(sep + 3, 0, "╟" + new string('─', 78) + "╢", FrameColor);
             for (int k = 0; k < entries.Count; k++)
             {
                 var it = entries[k].Item;
@@ -410,11 +421,11 @@ namespace NF2BiosTool.Core
                 else s.Put(row, col, " " + text, Highlight, 36);
             }
 
-            s.Put(sep + 1, 2, "Esc : Quit", Help);
-            s.Put(sep + 1, 41, "\u2191 \u2193 \u2192 \u2190   : Select Item", Help);
-            s.Put(sep + 2, 2, "F10 : Save & Exit Setup", Help);
+            s.Put(sep + 1, 2, "Esc : Quit", Normal);
+            s.Put(sep + 1, 41, "\u2191 \u2193 \u2192 \u2190   : Select Item", Normal);
+            s.Put(sep + 2, 2, "F10 : Save & Exit Setup", Normal);
             var cur = SelectedLine();
-            s.Center(sep + 4, 1, 78, cur != null ? SetupText.FromBios(FirstLine(cur.Item.Help)) : "", Help);
+            s.Center(sep + 4, 1, 78, cur != null ? SetupText.FromBios(FirstLine(cur.Item.Help)) : "", Highlight);
         }
 
         private void DrawPage(SetupText s)
@@ -424,19 +435,22 @@ namespace NF2BiosTool.Core
             if (Current.Sel < Current.Top) Current.Top = Current.Sel;
             if (Current.Sel >= Current.Top + ListRows) Current.Top = Current.Sel - ListRows + 1;
 
-            s.Fill(0, 0, 1, 79, MenuBar);
-            s.Center(0, 0, 79, model.Header, MenuBar);
+            s.Fill(0, 0, 0, 79, TitleColor);
+            s.Fill(1, 0, 1, 79, BarColor);
+            s.Center(0, 0, 79, model.Header, TitleColor);
             if (model.Tabbed && stack.Count == 1) DrawTabs(s);
-            else s.Center(1, 0, 79, SetupText.FromBios(model.Title(Current.Page)), MenuBar);
-            s.Box(2, 0, 24, 79, Normal, false);
-            s.Put(2, 55, "┬", Normal);
-            for (int r = 3; r <= 20; r++) s.Put(r, 55, "│", Normal);
-            s.Put(21, 0, "├" + new string('─', 78) + "┤", Normal);
-            s.Put(21, 55, "┴", Normal);
-            s.Put(4, 55, "├" + new string('─', 23) + "┤", Normal);
-            s.Center(3, 56, 78, "Item Help", Help);
-            s.Put(22, 2, "↑↓→←:Move  Enter:Select  +/-/PU/PD:Value  F10:Save  ESC:Exit  F1:General Help", Help);
-            s.Put(23, 2, "  F5: Previous Values     F6: Fail-Safe Defaults     F7: Optimized Defaults", Help);
+            else s.Center(1, 0, 79, SetupText.FromBios(model.Title(Current.Page)), BarColor);
+            s.Box(2, 0, 24, 79, FrameColor, false);
+            s.Fill(3, 1, 20, 78, Normal);
+            s.Fill(22, 1, 23, 78, TitleColor);
+            s.Put(2, 55, "┬", FrameColor);
+            for (int r = 3; r <= 20; r++) s.Put(r, 55, "│", FrameColor);
+            s.Put(21, 0, "├" + new string('─', 78) + "┤", FrameColor);
+            s.Put(21, 55, "┴", FrameColor);
+            s.Put(4, 55, "├" + new string('─', 23) + "┤", FrameColor);
+            s.Center(3, 56, 78, "Item Help", FrameColor);
+            s.Put(22, 2, "↑↓→←:Move  Enter:Select  +/-/PU/PD:Value  F10:Save  ESC:Exit  F1:General Help", TitleColor);
+            s.Put(23, 2, "  F5: Previous Values     F6: Fail-Safe Defaults     F7: Optimized Defaults", TitleColor);
 
             for (int k = 0; k < ListRows && Current.Top + k < rows.Count; k++)
             {
@@ -462,13 +476,16 @@ namespace NF2BiosTool.Core
                 if (ro && value.Length == 0) field = "";
                 if (sel)
                 {
-                    if (field.Length == 0) s.Put(r, 3, label, Selection, Math.Min(width, Math.Max(label.Length, 1)));
-                    else s.Put(r, 31, field, Selection, Math.Min(24, field.Length));
+                    // ASUS changes the label's colour too, and has nothing else for lines without a value
+                    if (field.Length == 0 || model.StockTabs) s.Put(r, 3, label, model.StockTabs ? Highlight : Selection, Math.Min(width, Math.Max(label.Length, 1)));
+                    if (field.Length > 0) s.Put(r, 31, field, Selection, Math.Min(24, field.Length));
+                    // date and time: several fields in a row, only one of them is marked
+                    if (model.SelectionBar && (it.Flags & 0x40) == 0) s.Paint(r, 1, 51, Selection);
                 }
                 else s.Put(r, 31, field, hidden || ro ? ShowOnly : ValueColor, Math.Min(24, field.Length));
             }
-            if (Current.Top > 0) s.Put(ListTop, 53, "↑", Highlight);
-            if (Current.Top + ListRows < rows.Count) s.Put(ListTop + ListRows - 1, 53, "↓", Highlight);
+            if (Current.Top > 0) s.Put(ListTop, 53, "↑", Help);
+            if (Current.Top + ListRows < rows.Count) s.Put(ListTop + ListRows - 1, 53, "↓", Help);
 
             s.Put(5, 57, "Menu Level   " + new string('►', Math.Max(1, stack.Count - 1)), Help);
             var cur = SelectedLine();
@@ -493,7 +510,7 @@ namespace NF2BiosTool.Core
                 string text = " " + SetupText.FromBios(t.Label).Trim() + " ";
                 if (col + text.Length > 79) break;
                 bool sel = cur != null && cur.Page == t.Page;
-                s.Put(1, col, text, sel ? ActiveTab : MenuBar, text.Length);
+                s.Put(1, col, text, sel ? BarTabColor : BarColor, text.Length);
                 col += text.Length + (model.ClassicTabs ? 0 : 1);
             }
         }
@@ -508,23 +525,21 @@ namespace NF2BiosTool.Core
             int w = inner + 2, h = visible + 5;
             int c0 = Math.Max(0, (80 - w) / 2), r0 = Math.Max(1, (25 - h) / 2);
             int c1 = c0 + w - 1, r1 = r0 + h - 1;
-            s.Box(r0, c0, r1, c1, Normal, false);
+            s.Box(r0, c0, r1, c1, Help, false);
             s.Shadow(r0, c0, r1, c1);
-            s.Center(r0, c0 + 1, c1 - 1, " " + title + " ", MenuBar);
+            s.Center(r0, c0 + 1, c1 - 1, " " + title + " ", Normal);
             if (popSel < popTop) popTop = popSel;
             if (popSel >= popTop + visible) popTop = popSel - visible + 1;
-            int curVal = model.Value(it);
             for (int k = 0; k < visible; k++)
             {
                 int i = popTop + k;
                 string dots = texts[i].PadRight(inner - 5, '.');
-                string line = " " + dots + "[" + (popValues[i] == curVal ? "■" : " ") + "] ";
-                bool sel = i == popSel;
-                s.Put(r0 + 1 + k, c0 + 1, line, sel ? Selection : Normal, inner);
+                // the mark is the cursor, nothing else changes
+                s.Put(r0 + 1 + k, c0 + 1, " " + dots + "[" + (i == popSel ? "■" : " ") + "] ", Help, inner);
             }
-            if (popTop > 0) s.Put(r0 + 1, c1, "↑", Highlight);
-            if (popTop + visible < texts.Count) s.Put(r0 + visible, c1, "↓", Highlight);
-            s.Put(r0 + visible + 1, c0, "├" + new string('─', w - 2) + "┤", Normal);
+            if (popTop > 0) s.Put(r0 + 1, c1, "↑", Help);
+            if (popTop + visible < texts.Count) s.Put(r0 + visible, c1, "↓", Help);
+            s.Put(r0 + visible + 1, c0, "├" + new string('─', w - 2) + "┤", Help);
             s.Center(r0 + visible + 2, c0 + 1, c1 - 1, "↑↓:Move ENTER:Accept", Help);
             s.Center(r0 + visible + 3, c0 + 1, c1 - 1, "ESC:Abort", Help);
         }
@@ -542,11 +557,11 @@ namespace NF2BiosTool.Core
             string title = SetupText.FromBios(it.Name).Trim();
             int w = Math.Max(40, title.Length + 6), h = 6;
             int c0 = (80 - w) / 2, r0 = 9, c1 = c0 + w - 1, r1 = r0 + h - 1;
-            s.Box(r0, c0, r1, c1, Normal, false);
+            s.Box(r0, c0, r1, c1, Help, false);
             s.Shadow(r0, c0, r1, c1);
-            s.Center(r0, c0 + 1, c1 - 1, " " + title + " ", MenuBar);
-            s.Center(r0 + 1, c0 + 1, c1 - 1, string.Format("Min= {0}   Max= {1}", it.Number(it.Min), it.Number(it.Max)), Normal);
-            s.Put(r0 + 3, c0 + 3, it.HexInput ? "Key in a HEX number : " : "Key in a DEC number : ", Normal);
+            s.Center(r0, c0 + 1, c1 - 1, " " + title + " ", Normal);
+            s.Center(r0 + 1, c0 + 1, c1 - 1, string.Format("Min= {0}   Max= {1}", it.Number(it.Min), it.Number(it.Max)), Help);
+            s.Put(r0 + 3, c0 + 3, it.HexInput ? "Key in a HEX number : " : "Key in a DEC number : ", Help);
             s.Put(r0 + 3, c0 + 25, popText.PadRight(6), Selection);
             s.Center(r0 + 4, c0 + 1, c1 - 1, "ENTER:Accept  ESC:Abort", Help);
         }
@@ -556,9 +571,9 @@ namespace NF2BiosTool.Core
             string text = popText + (popup == Popup.Confirm ? " (Y/N)? N" : "");
             int w = Math.Min(76, Math.Max(36, text.Length + 6)), h = 3;
             int c0 = (80 - w) / 2, r0 = 11, c1 = c0 + w - 1, r1 = r0 + h - 1;
-            s.Box(r0, c0, r1, c1, Warning, true);
+            s.Box(r0, c0, r1, c1, Selection, false);
             s.Shadow(r0, c0, r1, c1);
-            s.Center(r0 + 1, c0 + 1, c1 - 1, text, Warning);
+            s.Center(r0 + 1, c0 + 1, c1 - 1, text, Selection);
         }
 
         private static string FirstLine(string s)
@@ -1180,7 +1195,11 @@ namespace NF2BiosTool.Core
                 s.Put(1, (80 - title.Length) / 2, title, MenuBar);
             }
             bool more;
-            foreach (var row in AwardRows(out more)) AwardRow(s, row.Item1, row.Item2);
+            foreach (var row in AwardRows(out more))
+            {
+                AwardRow(s, row.Item1, row.Item2);
+                if (row.Item1 == cursorRow && model.SelectionBar && awardLaunch.ExtensionBar) s.Paint(row.Item2, 1, 51, Selection);
+            }
             if (more) s.Put(20, 53, "↓", Highlight);
             if (extension.Extension.Take(firstVisible).Any(x => !AwardHidden(x))) s.Put(3, 53, "↑", Highlight);
             var sel = AwardSelected;

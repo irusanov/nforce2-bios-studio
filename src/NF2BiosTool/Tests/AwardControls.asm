@@ -1136,6 +1136,35 @@ rowclose:
  stosw
 rowdone:
  popa
+ cmp si,bx
+ je bar
+ ret
+
+; The selected row at DI (column 3) gets the bar of a converted classic setup (ClassicTabs.asm: columns 1-51 in the
+; selection colour) when the host page has one: its own selected line, the one that opened this page, shows it.
+bar:
+ pusha
+ mov si,dx
+ sub si,3517
+ mov al,SELECTED
+ mov cx,19
+barhost:
+ cmp [si],al
+ jne barnext
+ cmp [si+100],al
+ je barfound
+barnext:
+ add si,160
+ loop barhost
+ popa
+ ret
+barfound:
+ mov cx,51
+barcell:
+ mov es:[di-3],al
+ add di,2
+ loop barcell
+ popa
  ret
 
 ; Register reading of descriptor SI, right-aligned in parentheses ending at column DI.

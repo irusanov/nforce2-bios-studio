@@ -460,6 +460,12 @@ namespace NF2BiosTool.Core
                     mode = attempts[attempt].Item2;
                     var expected = attempts[attempt].Item3.ToList();
                     calls.Clear(); pushed.Clear(); loads.Clear();
+                    if (attempt == 5)
+                    {
+                        // a converted classic setup: the host page's selected line has a bar, so this page draws one too
+                        for (int c = 1; c <= 51; c++) parentScreen[21 * 160 + 2 * c + 1] = palette[2];
+                        u.Write(0xb8000, parentScreen);
+                    }
                     registerSample = samples[attempt];
                     keys = new List<int> { 0x4800, 0x011b };
                     if (attempt >= 2)

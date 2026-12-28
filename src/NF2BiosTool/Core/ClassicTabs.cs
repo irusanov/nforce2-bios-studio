@@ -9,9 +9,10 @@ namespace NF2BiosTool.Core
     /// <summary>
     /// ASUS-style tabs for a setup with the classic blue main menu, and back. Those BIOSes (Abit, DFI, EPoX...) have the same
     /// setup engine as the tabbed ASUS ones, with a tab table of one entry (the main menu) and an empty tab switch routine.
-    /// The patch appends the missing code (Tests/ClassicTabs.asm) and a tab table to awardext.rom and leads five places of the
+    /// The patch appends the missing code (Tests/ClassicTabs.asm) and a tab table to awardext.rom and leads six places of the
     /// engine to it. Every page the main menu opens becomes a tab. The menu's other lines (defaults, password, save, exit)
-    /// move to a new page, the Exit tab; only the layout words of their records change.
+    /// move to a new page, the Exit tab; only the layout words of their records change. A menu without such lines, because they were
+    /// moved to a page of their own before, needs no such tab: its pages are the tabs.
     /// The end of the added block holds what Remove needs to put everything back.
     /// </summary>
     public sealed partial class ClassicTabs
@@ -21,7 +22,7 @@ namespace NF2BiosTool.Core
         private const string Signature = "NF2TABS\u0001";
         private const int SignatureAt = 15, HeaderAt = SignatureAt + 8;
         /// <summary>Entry points at the start of the block (three-byte jumps).</summary>
-        private const int SwitchJump = 0, TitleJump = 3, FirstJump = 6, ArrowsJump = 9, EscJump = 12;
+        private const int SwitchJump = 0, TitleJump = 3, FirstJump = 6, ArrowsJump = 9, EscJump = 12, BarJump = HeaderAt + 6;
 
         private sealed class Patch { public int At; public byte[] Old; }
         /// <summary>A main menu line that moved to the Exit tab: its label and the layout word it had.</summary>
@@ -29,8 +30,12 @@ namespace NF2BiosTool.Core
 
         /// <summary>The main menu's page. It keeps its entries, but nothing shows it.</summary>
         public int MenuPage { get; private set; }
+        /// <summary>The added page for the main menu's other lines, 0 when it had none.</summary>
         public int ExitPage { get; private set; }
         public List<SetupTab> Tabs { get; } = new List<SetupTab>();
+        /// <summary>False for tabs made before the selected line got a bar across the page. Converting again adds it. (For a short time
+        /// there was a sixth patch of five bytes that marked the label.)</summary>
+        public bool HasBar { get { return patches.Count > 5 && patches[5].Old.Length == 3; } }
         private int start, length;
         private readonly List<Patch> patches = new List<Patch>();
         private readonly List<Moved> moved = new List<Moved>();
@@ -47,7 +52,12 @@ namespace NF2BiosTool.Core
             Keys = Pattern(@"(?<stub>\xC6\x86(?<flag>..)\x00\xF8\xC3).{0,8}\x8B\x86(?<key>..)\x3B\x86..\x74\x14\x3D\x00\x50\x74\x0F\x3D\x00\x48\x74\x0A(?<at>\x3B\x86(?<left>..)\x74\x04\x3B\x86(?<right>..))"),
             FirstPage = Pattern(@"\xE8..\x75\x03\xE8..(?<at>\xE8(?<rel>..))\xC3"),
             Escape = Pattern(@"(?<at>\xF7\x86(?<page>..)..)\x75\x11\x80\xBE..[\x0A-\x0C]"),
+            // the end of the line routine: call place; call add column; call value; popa; call; pop ax; mov [attribute],al; ret
+            Line = Pattern(@"\xE8..\x72.\x74.\xE8(?<place>..)\xE8..(?<at>\xE8(?<rel>..))\x61\xE8..\x58\x88\x86(?<attr>..)\xC3"),
             // used as they are
+            Label = Pattern(@"\xBF(?<label>..)\x8B\xF7\xF7\x86(?<page>..)(?<mask>..)\x75\x06\xBF(?<menu>..)\xBE(?<selected>..)\xE8..\xE8..\xBF\k<menu>\xBE\k<selected>\xE8"),
+            // mov ax,si; cmp bx,[selected record]; je; mov ax,di; call ax
+            Current = Pattern(@"\x8B\xC6\x3B\x9E(?<current>..)\x74\x02\x8B\xC7\xFF\xD0"),
             SetPage = Pattern(@"\x66\x89\x86(?<page>..)\xE8(?<rel>..)\x1F\xC3"),
             PutChar = Pattern(@"\xB0\x10\xE8(?<rel>..)\x66\xC1\xE9"),
             PutString = Pattern(@"\x1E\x0E\x1F\xE8\xF2\xFF\x1F\xC3"),
@@ -62,7 +72,7 @@ namespace NF2BiosTool.Core
 
         private sealed class Engine
         {
-            public int Stub, Title, First, Arrows, Escape, MenuPage;
+            public int Stub, Title, First, Arrows, Escape, Line, MenuPage;
             public bool Wide;
             public readonly int[] Values = new int[Enum.GetValues(typeof(Symbol)).Length];
         }
@@ -80,12 +90,12 @@ namespace NF2BiosTool.Core
             // a place that gets patched must be the only one of its kind
             Match title = Find(Title, true), keys = Find(Keys, true),
                 first = Find(FirstPage, true), escape = Find(Escape, true), table = Find(Table, true),
-                set = Find(SetPage, true), put = Find(PutChar, false), text = Find(PutString, true),
+                line = Find(Line, true), label = Find(Label, true), current = Find(Current, true), set = Find(SetPage, true), put = Find(PutChar, false), text = Find(PutString, true),
                 sel = Find(Selection, false), attr = Find(Attribute, false);
-            if (new[] { title, keys, first, escape, table, set, put, text, sel, attr }.Any(m => !m.Success)) return null;
+            if (new[] { title, keys, first, escape, table, line, label, current, set, put, text, sel, attr }.Any(m => !m.Success)) return null;
 
             int page = Word(title, "page"), mask = Word(title, "mask");
-            if (Word(escape, "page") != page || Word(set, "page") != page || (mask != 0x3E0 && mask != 0xFC0)) return null;
+            if (Word(escape, "page") != page || Word(set, "page") != page || Word(label, "page") != page || Word(label, "mask") != mask || (mask != 0x3E0 && mask != 0xFC0)) return null;
             var format = LayoutFormat.FromAwardext(ext);
             if (format.PageBits != (mask == 0x3E0 ? 5 : 6)) return null;
             int start = Word(table, "start");
@@ -94,10 +104,10 @@ namespace NF2BiosTool.Core
             var e = new Engine
             {
                 Stub = keys.Groups["stub"].Index, Title = title.Index, First = first.Groups["at"].Index, Arrows = keys.Groups["at"].Index,
-                Escape = escape.Groups["at"].Index, MenuPage = sys[F + start], Wide = mask == 0xFC0
+                Escape = escape.Groups["at"].Index, Line = line.Groups["at"].Index, MenuPage = sys[F + start], Wide = mask == 0xFC0
             };
             void Set(Symbol s, int value) { e.Values[(int)s] = value & 0xFFFF; }
-            int Target(Match m) { var g = m.Groups["rel"]; return g.Index + 2 + Word(m, "rel"); }
+            int Target(Match m, string group = "rel") { var g = m.Groups[group]; return g.Index + 2 + Word(m, group); }
             Set(Symbol.vFLAG, Word(keys, "flag"));
             Set(Symbol.vKEY, Word(keys, "key"));
             Set(Symbol.vPAGE, page);
@@ -106,12 +116,17 @@ namespace NF2BiosTool.Core
             Set(Symbol.vATTR, Word(attr, "attr"));
             Set(Symbol.vLEFT, Word(keys, "left"));
             Set(Symbol.vRIGHT, Word(keys, "right"));
+            Set(Symbol.vCURRENT, Word(current, "current"));
+            Set(Symbol.wLABEL, Word(label, "label"));
+            Set(Symbol.wSELECTED, Word(label, "selected"));
             Set(Symbol.aARROWS, keys.Groups["at"].Index + keys.Groups["at"].Length);
             Set(Symbol.aSETPAGE, Target(set));
             Set(Symbol.aFIRST, Target(first));
             Set(Symbol.aTITLE, title.Index + 8);
             Set(Symbol.aPUTC, Target(put));
             Set(Symbol.aPUTS, text.Index);
+            Set(Symbol.aVALUE, Target(line));
+            Set(Symbol.aPLACE, Target(line, "place"));
             return e;
         }
 
@@ -125,7 +140,7 @@ namespace NF2BiosTool.Core
         public static ClassicTabs Read(byte[] ext)
         {
             if (ext == null) return null;
-            for (int at = 0; at + Code.Length <= ext.Length; at += 16)
+            for (int at = 0; at + BarJump <= ext.Length; at += 16)
             {
                 if (ext[at] != 0xE9 || !Holds(ext, at + SignatureAt, Signature)) continue;
                 try { return Parse(ext, at); }
@@ -139,7 +154,7 @@ namespace NF2BiosTool.Core
         {
             var tabs = new ClassicTabs { start = at };
             int first = W(ext, at + HeaderAt), end = W(ext, at + HeaderAt + 2), p = W(ext, at + HeaderAt + 4);
-            if (first != at + Code.Length || end <= first || (end - first) % 3 != 0 || p < end) throw new FormatException();
+            if (first <= at + BarJump || end <= first || (end - first) % 3 != 0 || p < end) throw new FormatException();
             for (int e = first; e < end; e += 3)
             {
                 int label = W(ext, e + 1), stop = Array.IndexOf(ext, (byte)0, label);
@@ -273,10 +288,10 @@ namespace NF2BiosTool.Core
                 if (item.SubPage == 0 || !filled.Contains(item.SubPage)) exit.Add(item);
                 else if (item.SubPage != menuPage && pages.All(p => p.SubPage != item.SubPage)) pages.Add(item);
             reason = "The main menu was not found in the setup items.";
-            if (pages.Count < 2 || exit.Count == 0) return null;
+            if (pages.Count < 2) return null;
 
             var used = new HashSet<int>(setup.Items.SelectMany(i => new[] { i.Page, i.SubPage }));
-            int exitPage = Enumerable.Range(9, 4).Concat(Enumerable.Range(13, Math.Max(0, format.MaxPage - 12)))
+            int exitPage = exit.Count == 0 ? 0 : Enumerable.Range(9, 4).Concat(Enumerable.Range(13, Math.Max(0, format.MaxPage - 12)))
                 .Where(p => p <= format.MaxPage && !used.Contains(p)).DefaultIfEmpty(-1).First();
             reason = "Every setup page number is in use; the Exit tab needs one.";
             if (exitPage < 0) return null;
@@ -286,7 +301,7 @@ namespace NF2BiosTool.Core
             reason = "The main menu opens too many pages for one tab bar.";
             if (names == null) return null;
             for (int i = 0; i < pages.Count; i++) tabs.Tabs.Add(new SetupTab { Page = pages[i].SubPage, Label = names[i], Entry = -1 });
-            tabs.Tabs.Add(new SetupTab { Page = exitPage, Label = "Exit", Entry = -1 });
+            if (exitPage != 0) tabs.Tabs.Add(new SetupTab { Page = exitPage, Label = "Exit", Entry = -1 });
             reason = null;
             return tabs;
         }
@@ -317,6 +332,7 @@ namespace NF2BiosTool.Core
             Lead(engine.First, 3, true, FirstJump);
             Lead(engine.Arrows, 3, false, ArrowsJump);
             Lead(engine.Escape, 6, true, EscJump);
+            Lead(engine.Line, 3, true, BarJump);
 
             var format = LayoutFormat.FromAwardext(ext);
             var records = new byte[sys.Length];
@@ -377,7 +393,7 @@ namespace NF2BiosTool.Core
         #region Back to the classic menu
 
         /// <summary>
-        /// Puts the main menu back. The five places get their stock bytes and awardext.rom its old length, so without edits
+        /// Puts the main menu back. The changed places get their stock bytes and awardext.rom its old length, so without edits
         /// in between both modules are as before. Edits made on the tabs stay. Lines still on the Exit tab return to their
         /// place in the menu; entries added there go to its end. Settings can't be on the main menu and must be moved first.
         /// </summary>
@@ -389,7 +405,7 @@ namespace NF2BiosTool.Core
             foreach (var p in tabs.patches)
             {
                 int target = p.At + 3 + W(ext, p.At + 1) & 0xFFFF;
-                if ((ext[p.At] != 0xE8 && ext[p.At] != 0xE9) || target < tabs.start || target > tabs.start + EscJump)
+                if ((ext[p.At] != 0xE8 && ext[p.At] != 0xE9) || target < tabs.start || target > tabs.start + BarJump)
                     throw new InvalidOperationException(string.Format("awardext.rom was changed at {0:X4}h after the tabs were added.", p.At));
             }
             var result = ext.Take(tabs.length).ToArray();
@@ -397,7 +413,8 @@ namespace NF2BiosTool.Core
 
             var setup = AwardSetup.Parse(sys, lang);
             var format = setup.Format;
-            var left = setup.Items.Where(i => i.Page == tabs.ExitPage).OrderBy(i => i.Row).ToList();
+            // without an added page nothing has to go back (page 0 holds the hidden items)
+            var left = setup.Items.Where(i => tabs.ExitPage != 0 && i.Page == tabs.ExitPage).OrderBy(i => i.Row).ToList();
             var places = tabs.moved.ToList();
             var put = new List<KeyValuePair<SetupItem, int>>();
             void Return(SetupItem item, Moved place)

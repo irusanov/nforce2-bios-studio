@@ -985,6 +985,24 @@ static class ImageRegression
                 TweaksMenu.MoveToPage(d[0], d[1], setting, opened[2]);
                 Check(ToMenu(d).Count == 1 && SetupScreen.Load(d[0], d[1], d[2]).Lines(menu).Last().Item.Name.Trim() == "Late page" &&
                     ClassicTabs.Read(d[2]) == null && d[2].SequenceEqual(plain[2]), board + " an entry on the Exit tab moves to the menu");
+
+                // a rearranged menu: its action lines are on a page of their own, which is the Exit tab then
+                TweaksMenu.SelectedPage = 0;
+                var own = plain.Select(x => x.ToArray()).ToArray();
+                TweaksMenu.AddSubmenu(own[0], ref own[1], menu, "Exit");
+                int ownExit = TweaksMenu.SelectedPage;
+                TweaksMenu.EnsureNotEmpty(own[0], ref own[1], ownExit);
+                foreach (var line in SetupScreen.Load(own[0], own[1], own[2]).Lines(menu).Where(l => l.Item.Target == 0).ToList())
+                    TweaksMenu.MoveToPage(own[0], own[1], line.Item.Offset, ownExit);
+                var arranged = own.Select(x => x.ToArray()).ToArray();
+                ToTabs(own);
+                Check(ClassicTabs.Read(own[2]).ExitPage == 0 &&
+                    SetupScreen.Load(own[0], own[1], own[2]).Tabs.Select(t => t.Page).SequenceEqual(opened.Concat(new[] { ownExit })),
+                    board + " a menu with its own Exit page becomes tabs without another one");
+                int hidden = AwardSetup.Parse(own[0], own[1]).Items.First(i => i.Page == opened[2] && i.UsesCmos && i.SubPage == 0).Offset;
+                TweaksMenu.MoveToPage(own[0], own[1], hidden, 0);
+                TweaksMenu.MoveToPage(arranged[0], arranged[1], hidden, 0);
+                Check(ToMenu(own).Count == 0 && SameModules(own, arranged), board + " a menu with its own Exit page comes back, hidden items too");
             }
         }
         finally { LayoutFormat.Current = before; }
@@ -1011,6 +1029,20 @@ static class ImageRegression
             LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
             var launcher = SetupScreen.Load(d[0], d[1], d[2]).Items.Single(i => i.Extension != null);
             Check(launcher.Page == 1 && !launcher.ExtensionTabbed, board + " Setup extension on a tab");
+            // the page draws the bar when the page that opened it has one
+            Check(launcher.ExtensionBar, board + " Setup extension can draw the selection bar");
+            var live = AwardSetupScreen.Load(tabbed);
+            Func<int, bool> bar = r => { var s = live.Draw(); return Enumerable.Range(1, 51).All(c => s.Bg[r, c].Equals(s.Bg[r, 1])) &&
+                !s.Bg[r, 1].Equals(s.Bg[2, 1]) && !s.Bg[r, 54].Equals(s.Bg[r, 1]); };
+            Func<int, string> row = r => { var s = live.Draw(); return new string(Enumerable.Range(0, 80).Select(c => s.Ch[r, c]).ToArray()); };
+            Func<bool> found = () => Enumerable.Range(3, 19).Any(r => row(r).Contains("Extension page") && bar(r));
+            for (int tab = 0; tab < 12 && !found(); tab++)
+            {
+                if (tab > 0) live.Press(0x4D00);
+                for (int i = 0; i < 40 && !found(); i++) live.Press(0x5000);
+            }
+            live.Press(0x1C0D);
+            Check(row(3).Contains("[Off]") && bar(3), board + " Setup extension has the bar on converted tabs");
             ToMenu(d);
             Check(SameModules(d, SetupModules(plain)) &&
                 TweaksMenu.PageModuleOf(tabbed).SequenceEqual(TweaksMenu.PageModuleOf(plain)), board + " Setup extension stays when the menu comes back");
@@ -1224,6 +1256,31 @@ static class ImageRegression
                 if (classic)
                 {
                     Check(d[0].SequenceEqual(start[0]) && d[1].SequenceEqual(start[1]), board + " new names change awardext.rom only");
+                    // a bar across the selected line, on lines without a value too: the board's own Setup and the preview
+                    var model = SetupScreen.Load(d[0], d[1], d[2]);
+                    var live = AwardSetupScreen.Load(AwardBios.Load(WithSetupModules(original, d)));
+                    Func<SetupText, string> bar = shown =>
+                    {
+                        var marked = Enumerable.Range(3, 19).Where(r => Enumerable.Range(1, 51).All(c => shown.Bg[r, c].Equals(shown.Bg[r, 1])) &&
+                            !shown.Bg[r, 1].Equals(shown.Bg[r, 53]) && shown.Bg[r, 53].Equals(shown.Bg[r, 56])).ToList();
+                        return marked.Count == 1 ? new string(Enumerable.Range(3, 27).Select(c => shown.Ch[marked[0], c]).ToArray()).Trim() : null;
+                    };
+                    bool everywhere = ClassicTabs.Read(d[2]).HasBar && model.SelectionBar;
+                    foreach (int page in pages)
+                    {
+                        var lines = model.Lines(page).Where(l => l.Selectable).ToList();
+                        var found = new HashSet<string>();
+                        for (int k = 0; k < 45; k++, live.Press(AwardSetupScreen.KeyDown)) found.Add(bar(live.Draw()));
+                        // only date and time rows have none
+                        everywhere &= found.Any(l => l != null) && (!found.Contains(null) || lines.Any(l => (l.Item.Flags & 0x40) != 0));
+                        if (page == pages.Last()) everywhere &= lines.All(l => found.Contains(l.Label.Trim()));
+                        live.Press(AwardSetupScreen.KeyRight);
+                    }
+                    Check(everywhere && live.Error == null, board + " bar across the selected line in the board's own Setup");
+                    var ui = new SetupScreenUi();
+                    ui.SetModel(model, false);
+                    ui.Key(UiKey.Left);
+                    Check(bar(ui.Draw()) == model.Lines(pages.Last()).First(l => l.Selectable).Label.Trim(), board + " bar across the selected line in the Setup preview");
                     // with something behind the block its end stays where it is
                     var tail = d[2].Concat(new byte[] { 1, 2, 3 }).ToArray();
                     byte[] longer = tail, shorter = tail;

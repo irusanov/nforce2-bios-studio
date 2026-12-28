@@ -35,6 +35,14 @@ namespace NF2BiosTool.Core
             return code;
         }
 
+        /// <summary>The installed renderer (somewhere from start on) draws the selection bar: "sub si,3517", its look at the host page.</summary>
+        internal static bool HasBar(byte[] page, int start)
+        {
+            for (int i = start; i + 4 <= page.Length; i++)
+                if (page[i] == 0x81 && page[i + 1] == 0xEE && page[i + 2] == 0xBD && page[i + 3] == 0x0D) return true;
+            return false;
+        }
+
         private const int FlashReadSize = 16;
 
         private static void Put(byte[] b, int at, int v)

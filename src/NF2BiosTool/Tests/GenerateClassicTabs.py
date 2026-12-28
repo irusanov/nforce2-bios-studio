@@ -8,9 +8,10 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(HERE, "ClassicTabs.asm")
 TARGET = os.path.join(HERE, "..", "Core", "ClassicTabs.g.cs")
-FRAME = ["vFLAG", "vKEY", "vPAGE", "vSEL", "vCURSOR", "vATTR", "vLEFT", "vRIGHT"]
-CODE = ["aARROWS", "aSETPAGE", "aFIRST", "aTITLE", "aPUTC", "aPUTS"]
-ORDER = ["ORIGIN", "TABEND"] + FRAME + CODE
+FRAME = ["vFLAG", "vKEY", "vPAGE", "vSEL", "vCURSOR", "vATTR", "vLEFT", "vRIGHT", "vCURRENT"]
+VALUES = ["wLABEL", "wSELECTED"]
+CODE = ["aARROWS", "aSETPAGE", "aFIRST", "aTITLE", "aPUTC", "aPUTS", "aVALUE", "aPLACE"]
+ORDER = ["ORIGIN", "TABEND"] + FRAME + VALUES + CODE
 BASE = {name: 0x4000 + 0x100 * i for i, name in enumerate(ORDER)}
 STEP = 0x0111
 

@@ -23,7 +23,8 @@ namespace NF2BiosTool
                 var tabs = ClassicTabs.Read(ext);
                 if (tabs != null)
                 {
-                    ClassicTabsCard.State = "Tabs: " + TabNames(tabs) + ".";
+                    ClassicTabsCard.State = "Tabs: " + TabNames(tabs) + "." + (tabs.HasBar ? ExtensionBarNote() :
+                        " Made by an earlier version, without the highlight bar across the selected line. Go back to the classic menu and convert again to add it.");
                     ClassicTabsButton.Content = "Back to classic menu...";
                 }
                 else
@@ -40,6 +41,14 @@ namespace NF2BiosTool
             catch (Exception ex) { ClassicTabsCard.State = ex.Message; }
         }
 
+        /// <summary>An extension built before the bar existed draws its pages without it.</summary>
+        private string ExtensionBarNote()
+        {
+            var old = LoadSetupScreen(false).Items.FirstOrDefault(i => i.Extension != null && !i.ExtensionBar);
+            return old == null ? "" : " The extension \"" + old.Name.Trim() + "\" was built by an earlier version and marks only the value on its pages. " +
+                "Run Manage set, Validate and apply once to give it the highlight bar.";
+        }
+
         private static string TabNames(ClassicTabs tabs) { return string.Join(", ", tabs.Tabs.Select(t => t.Label)); }
 
         private void ClassicTabsButton_Click(object sender, RoutedEventArgs e)
@@ -51,7 +60,7 @@ namespace NF2BiosTool
             string text = back
                 ? "Bring the classic main menu back?" + nl + nl + "Changes made to pages and settings in the meantime stay."
                 : "Turn the classic main menu into tabs?" + nl + nl +
-                  "Every page the main menu opens becomes a tab; defaults, password, save and exit move to a tab named Exit. Left and Right switch tabs. " +
+                  "Every page the main menu opens becomes a tab; the menu's other lines (defaults, password, save, exit) move to a tab named Exit. Left and Right switch tabs, and the selected line gets a bar across the page. " +
                   "Settings, their values and defaults stay as they are, and this card can change the setup back." + nl + nl +
                   "Experimental: so far this only ran in an emulator, with the BIOS's own setup code, not on a board. Keep a way to reflash the chip at hand.";
             if (!Dialogs.Confirm(this, TabsTitle, text, back ? "Back to classic menu" : "Convert to tabs", "Cancel")) return;
