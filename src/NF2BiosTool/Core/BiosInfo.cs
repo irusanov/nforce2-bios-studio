@@ -89,21 +89,8 @@ namespace NF2BiosTool.Core
                     });
             }
 
-            // BIOS ID string: [length] "MM/DD/YYYY-..." NUL
-            for (int i = F + 0xC000; i + 12 < sys.Length; i++)
-            {
-                int n = sys[i] - 1;   // the length byte counts the NUL
-                if (n < 12 || n > 64 || i + 1 + n >= sys.Length || sys[i + 1 + n] != 0) continue;
-                if (!(Digit(sys, i + 1) && Digit(sys, i + 2) && sys[i + 3] == '/' && Digit(sys, i + 4) && Digit(sys, i + 5) && sys[i + 6] == '/' &&
-                      Digit(sys, i + 7) && Digit(sys, i + 8) && Digit(sys, i + 9) && Digit(sys, i + 10) && sys[i + 11] == '-')) continue;
-                list.Add(new BiosInfoField
-                {
-                    Key = "id", Name = "BIOS ID string", Kind = BiosInfoKind.IdString, Offset = i + 1, MaxLength = IdCapacity(sys, i, n),
-                    Value = Encoding.ASCII.GetString(sys, i + 1, n), Where = string.Format("F000:{0:X4}", i + 1 - F),
-                    Note = "Bottom line of the POST screen: date-chipset-part number. Keep the part number (e.g. 6A61BA1BC): Award flash tools compare it with the board's.",
-                });
-                break;
-            }
+            var id = ReadId(sys);
+            if (id != null) list.Add(id);
 
             // name shown for a CPU the BIOS doesn't know (e.g. mobile Athlon XP-M): the string before "AMD Athlon(tm) XP" in E000's CPU name table
             byte[] known = Encoding.ASCII.GetBytes("\0AMD Athlon(tm) XP\0");
@@ -150,6 +137,10 @@ namespace NF2BiosTool.Core
                     Value=BitConverter.ToString(sys,colors,8).Replace("-","") });
             return list;
         }
+
+        /// <summary>Stock Setup colors by role: the classic menu's blue ones and the grey ones of ASUS boards with tabs.</summary>
+        internal static byte[] ClassicSetupColors => new byte[]{0x1f,0x1e,0x4f,0x1f,0x17,0x17,0x13,0x71};
+        internal static byte[] TabbedSetupColors => new byte[]{0x71,0x7f,0x07,0x30,0x17,0x70,0x78,0x71};
 
         // Award SETUP.ASM selects VGA_Buffer directly. Verify both writers of
         // Color_Offset and USERINT.ASM's indexed reader, independent of palette values.
@@ -327,6 +318,26 @@ namespace NF2BiosTool.Core
         {
             string v = TextAt(sys, at);
             return new BiosInfoField { Key = key, Name = name, Kind = BiosInfoKind.Text, Offset = at, MaxLength = Math.Max(v.Length, capacity), Value = v, Note = note, Where = string.Format("F000:{0:X4}", at - F) };
+        }
+
+        /// <summary>The BIOS ID string, [length] "MM/DD/YYYY-..." NUL, or null. The only field of Read that the CMOS map needs.</summary>
+        internal static BiosInfoField ReadId(byte[] sys)
+        {
+            if (sys == null || sys.Length < 0x20000) return null;
+            for (int i = F + 0xC000; i + 12 < sys.Length; i++)
+            {
+                int n = sys[i] - 1;   // the length byte counts the NUL
+                if (n < 12 || n > 64 || i + 1 + n >= sys.Length || sys[i + 1 + n] != 0) continue;
+                if (!(Digit(sys, i + 1) && Digit(sys, i + 2) && sys[i + 3] == '/' && Digit(sys, i + 4) && Digit(sys, i + 5) && sys[i + 6] == '/' &&
+                      Digit(sys, i + 7) && Digit(sys, i + 8) && Digit(sys, i + 9) && Digit(sys, i + 10) && sys[i + 11] == '-')) continue;
+                return new BiosInfoField
+                {
+                    Key = "id", Name = "BIOS ID string", Kind = BiosInfoKind.IdString, Offset = i + 1, MaxLength = IdCapacity(sys, i, n),
+                    Value = Encoding.ASCII.GetString(sys, i + 1, n), Where = string.Format("F000:{0:X4}", i + 1 - F),
+                    Note = "Bottom line of the POST screen: date-chipset-part number. Keep the part number (e.g. 6A61BA1BC): Award flash tools compare it with the board's.",
+                };
+            }
+            return null;
         }
 
         private static string TextAt(byte[] d, int at)

@@ -183,6 +183,19 @@ namespace NF2BiosTool.Core
             return (byte[])data.Clone();
         }
 
+        /// <summary>
+        /// Stands for the contents: the same object until they change, and again after a cancelled edit puts them back
+        /// (SaveState). Results read from the module can be kept while it is the same. Not for reading the data.
+        /// </summary>
+        internal object DataStamp
+        {
+            get
+            {
+                if (decompressed == null) GetData();
+                return decompressed;
+            }
+        }
+
         internal Action<byte[]> CheckHookOwner { get; set; }
 
         /// <param name="checkOwner">false: the caller itself rewrites a hook that CheckHookOwner guards</param>

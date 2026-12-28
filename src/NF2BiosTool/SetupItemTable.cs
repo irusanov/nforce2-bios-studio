@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,7 +10,7 @@ using NF2BiosTool.Core;
 namespace NF2BiosTool
 {
     /// <summary>The cells every settings table shows, whether the row is a BIOS item or an extension setting. Null = nothing to show.</summary>
-    public class SetupItemCells
+    public class SetupItemCells : INotifyPropertyChanged
     {
         /// <summary>F000 offset of a BIOS item, position of an extension row.</summary>
         public object First { get; set; }
@@ -25,6 +26,27 @@ namespace NF2BiosTool
         public string PageText { get; set; }
         /// <summary>The page has a blank line above the item; the table draws it as an empty line above the row.</summary>
         public bool Gap { get; set; }
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        /// <summary>Takes over the cells of another row. A table showing this one draws only those again that differ.</summary>
+        public void CopyCells(SetupItemCells from)
+        {
+            if (!Equals(First, from.First)) { First = from.First; Raise(nameof(First)); }
+            if (Label != from.Label) { Label = from.Label; Raise(nameof(Label)); }
+            if (Type != from.Type) { Type = from.Type; Raise(nameof(Type)); }
+            if (Cmos != from.Cmos) { Cmos = from.Cmos; Raise(nameof(Cmos)); }
+            if (Defaults != from.Defaults) { Defaults = from.Defaults; Raise(nameof(Defaults)); }
+            if (Status != from.Status) { Status = from.Status; Raise(nameof(Status)); }
+            if (AppliedBy != from.AppliedBy) { AppliedBy = from.AppliedBy; Raise(nameof(AppliedBy)); }
+            if (Writes != from.Writes) { Writes = from.Writes; Raise(nameof(Writes)); }
+            if (DependsOn != from.DependsOn) { DependsOn = from.DependsOn; Raise(nameof(DependsOn)); }
+            if (Marks != from.Marks) { Marks = from.Marks; Raise(nameof(Marks)); }
+            if (PageText != from.PageText) { PageText = from.PageText; Raise(nameof(PageText)); }
+            if (Gap != from.Gap) { Gap = from.Gap; Raise(nameof(Gap)); }
+        }
+
+        protected void Raise(string property) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
     }
 
     /// <summary>

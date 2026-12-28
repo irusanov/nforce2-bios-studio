@@ -522,8 +522,7 @@ namespace NF2BiosTool
 
             // Setup layout word format (Abit uGuru boards differ), from the setup engine in awardext.rom
             var awardImage = bios as AwardBios;
-            var extModule = awardImage != null ? awardImage.Modules.FirstOrDefault(m => m.TypeId == 0x407F) : null;
-            LayoutFormat.Current = LayoutFormat.FromAwardext(SafeData(extModule));
+            LayoutFormat.Current = LayoutOf(awardImage?.Modules.FirstOrDefault(m => m.TypeId == 0x407F));
             RefreshUpperCmos();
             SyncMultiplierItem();
             SyncSplashItem();
@@ -536,7 +535,8 @@ namespace NF2BiosTool
             Timed("Option ROMs", RefreshOptionRoms);
             Timed("CMOS map", RefreshCmosMap);
             Timed("BIOS patches", RefreshTweaks);
-            Timed("Setup editor", RefreshSetupEditor);
+            if (liftedExtension) RefreshSetupEditorLater();   // the edit refreshes everything again when the extension is back
+            else Timed("Setup editor", RefreshSetupEditor);
             RefreshStatus();
         }
 
@@ -2902,7 +2902,7 @@ namespace NF2BiosTool
             var a = bios as AwardBios;
             if (a == null || a.SystemModule == null) throw new InvalidOperationException("No Award BIOS loaded.");
             var ext = a.Modules.FirstOrDefault(m => m.TypeId == 0x407F);
-            if (ext != null) LayoutFormat.Current = LayoutFormat.FromAwardext(SafeData(ext));
+            if (ext != null) LayoutFormat.Current = LayoutOf(ext);
             var screen = SetupScreen.Load(a.SystemModule.GetData(), SafeData(LanguageModule(a)), ext != null ? SafeData(ext) : null, TweaksMenu.PageModuleOf(a));
             return staged ? WithPendingExtension(screen) : screen;
         }
@@ -3288,14 +3288,6 @@ namespace NF2BiosTool
             return dlg.ShowDialog() == true ? (dlg.TextResult ?? "").Trim() : null;
         }
 
-        private TweaksMenu.State CurrentTweaksState()
-        {
-            var award = bios as AwardBios;
-            if (award == null || award.SystemModule == null) return null;
-            try { return TweaksMenu.DetectAroundExtension(award.SystemModule.GetData(), SafeData(LanguageModule(award))); }
-            catch (Exception) { return null; }
-        }
-
         /// <summary>Records of the image that are Setup Tweaks settings (on any custom page).</summary>
         private HashSet<int> SettingOffsets()
         {
@@ -3558,6 +3550,21 @@ namespace NF2BiosTool
                 ShowError("Edit AMI setup", ex);
                 return false;
             }
+        }
+
+        private bool editorRefreshWaits;
+
+        /// <summary>For an edit that keeps a dialog open: the editor behind it follows as soon as there is nothing else to do.</summary>
+        private void RefreshSetupEditorLater()
+        {
+            if (editorRefreshWaits) return;
+            editorRefreshWaits = true;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                editorRefreshWaits = false;
+                // the image must not be read while a background step is changing it; the end of the edit refreshes anyway
+                if (liftedExtension && bios != null && !BusyWindow.Working) RefreshSetupEditor();
+            }), System.Windows.Threading.DispatcherPriority.Background);
         }
 
         private void RefreshSetupEditor()

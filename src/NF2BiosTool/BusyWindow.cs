@@ -18,6 +18,10 @@ namespace NF2BiosTool
     {
         private const int Delay = 150;   // ms without a window
         private bool done;
+        private static int working;
+
+        /// <summary>Work is running on another thread and may be changing the image.</summary>
+        public static bool Working => working > 0;
 
         public static void Run(string title, string message, Action work)
         {
@@ -29,7 +33,13 @@ namespace NF2BiosTool
         {
             var app = Application.Current;
             if (app == null || !app.Dispatcher.CheckAccess()) return work();
-            var task = Task.Run(work);
+            working++;
+            try { return Wait(title, message, Task.Run(work)); }
+            finally { working--; }
+        }
+
+        private static T Wait<T>(string title, string message, Task<T> task)
+        {
             if (Task.WaitAny(new Task[] { task }, Delay) < 0)
             {
                 var window = new BusyWindow(title, message);

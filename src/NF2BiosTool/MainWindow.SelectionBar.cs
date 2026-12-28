@@ -37,6 +37,18 @@ namespace NF2BiosTool
         /// <summary>An extension built before the bar existed draws its pages without it.</summary>
         private string ExtensionBarNote()
         {
+            var state = ImageStamp((AwardBios)bios);
+            if (barNote != null && barNoteStamp.SequenceEqual(state)) return barNote;
+            string note = ReadBarNote();
+            barNoteStamp = state;
+            return barNote = note;
+        }
+
+        private string barNote;
+        private object[] barNoteStamp;
+
+        private string ReadBarNote()
+        {
             var old = LoadSetupScreen(false).Items.FirstOrDefault(i => i.Extension != null && !i.ExtensionBar);
             return old == null ? "" : " The extension \"" + old.Name.Trim() + "\" was built by an earlier version and marks only the value on its pages. " +
                 "Run Manage set, Validate and apply once to give it the bar.";

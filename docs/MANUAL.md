@@ -146,7 +146,11 @@ save, for all Award images, and is remembered in `settings.xml`.
 *Setup colors* changes the text and background colours of the BIOS setup by role (*Normal*, *Highlight*, *Selection*,
 *Warning*, *Menu bar*, *Help*, *Read-only*, *Active tab*), with a sample of each. The setup preview and new extension pages use
 them. An extension made before the change needs *Manage set...* > *Validate and apply* once. POST and some fixed parts of the
-screen have colours of their own.
+screen have colours of their own. *Reset to loaded colors* goes back to the colours the image had when the window was
+opened, *Reset to classic* sets the stock blue colours of the classic Award setup and *Reset to tabbed* the stock grey ones of ASUS
+boards with tabs. They change only the colours, not the layout. *Save preset...* keeps the colours shown in a `.nf2colors`
+file (XML with role and colour names, can be edited by hand) and *Load preset...* fills them in from one, also in another image. The
+image itself changes only with *Save*.
 
 ### ROMSIP editor
 
@@ -1047,6 +1051,9 @@ A7N8X, and back. Only run in an emulator so far, with the BIOS's own setup code,
   is added and your page is the tab.
 - The tabs bring the [highlight bar](#highlight-bar-experimental) along. Clear its box to go without it. Without the bar nothing marks
   the lines of the *Exit* tab, because the BIOS only marks values.
+- The frame, title, tab bar and key lines are drawn like those of the ASUS setups: single lines, and the same roles of the
+  [Setup colors](#bios-info-award). With the stock classic colors most of that looks as before. Values keep the *Highlight* color of the classic setup.
+  Tabs made by an earlier version have the old look; *Update the look* on the card changes them and keeps names, order and settings.
 - Left and Right switch tabs. Esc on a tab asks to quit, on a page below it goes back. The other keys work as before.
 - Settings, CMOS bits, values, defaults and the pages below stay as they are. A Setup extension opens from its tab as before.
 - *Back to classic menu...* takes the patch out. Without edits in between, the image has the same modules as before. Edits made while the
@@ -1058,12 +1065,12 @@ A7N8X, and back. Only run in an emulator so far, with the BIOS's own setup code,
   was, and converting again starts with the order of the menu.
 - The Setup editor and the Setup preview show the tabs. *Add setup tab...* and removing a page that is a tab don't work on converted
   setups: go back to the classic menu, add or remove the page there and convert again.
-- It needs about 400 bytes of the image. Checked with Abit NF7 and AN7, DFI LANParty and EPoX 8RDA images. BIOSes whose
+- It needs about 600 bytes of the image. Checked with Abit NF7 and AN7, DFI LANParty and EPoX 8RDA images. BIOSes whose
   setup code is different are refused, and so are those that have tabs already.
 
 How it works: these BIOSes have the setup engine of the tabbed ASUS ones, but their tab table has one entry (the main menu) and the routine
 that switches tabs is empty. The patch adds that routine, a tab bar and a tab table at the end of awardext.rom (`Tests/ClassicTabs.asm`)
-and leads six places of the engine to them. The main menu stays in the BIOS and is not shown. The lines on *Exit* only get
+and leads eight places of the engine to them. The main menu stays in the BIOS and is not shown. The lines on *Exit* only get
 another page and row in their records. The added block also holds the replaced bytes and old rows for the way back.
 
 ### Highlight bar (experimental)

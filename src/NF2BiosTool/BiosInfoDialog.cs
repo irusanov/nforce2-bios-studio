@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Microsoft.Win32;
 using NF2BiosTool.Core;
 
 namespace NF2BiosTool
@@ -116,11 +117,9 @@ namespace NF2BiosTool
             };
         }
 
-        private static FrameworkElement PaletteEditor(BiosInfoField field,out Func<string> read)
+        private FrameworkElement PaletteEditor(BiosInfoField field,out Func<string> read)
         {
-            string[] names={"Black","Blue","Green","Cyan","Red","Magenta","Brown","Light gray",
-                "Dark gray","Light blue","Light green","Light cyan","Light red","Light magenta","Yellow","White"};
-            string[] roles={"Normal","Highlight","Selection","Warning","Menu bar","Help","Read-only","Active tab"};
+            string[] names=SetupColorPreset.Names, roles=SetupColorPreset.Roles;
             var original=Enumerable.Range(0,8).Select(i=>Convert.ToByte(field.Value.Substring(i*2,2),16)).ToArray();
             var values=(byte[])original.Clone();
             read=()=>BitConverter.ToString(values).Replace("-","");
@@ -139,7 +138,34 @@ namespace NF2BiosTool
             }
             string[] headings={"Role","Text","Background","Sample"};
             for (int c=0;c<4;c++) Cell(Text(headings[c],"Caption"),0,c);
-            var reset=new Button { Content="Reset to loaded colors",HorizontalAlignment=HorizontalAlignment.Left };
+            var resets=new WrapPanel();
+            var setters=new List<Action<byte>>();
+            void AddButton(string label,string tip,Action click)
+            {
+                var button=new Button { Content=label,ToolTip=tip };
+                button.Click+=(s,e)=>click();
+                resets.Children.Add(button);
+            }
+            void SetColors(byte[] colors) { for (int i=0;i<8;i++) setters[i](colors[i]); }
+            void AddReset(string label,byte[] colors,string tip) => AddButton(label,tip,()=>SetColors(colors));
+            AddReset("Reset to loaded colors",original,"The colors this image had when the window was opened.");
+            AddReset("Reset to classic",BiosInfo.ClassicSetupColors,"The blue colors of the classic Award Setup.");
+            AddReset("Reset to tabbed",BiosInfo.TabbedSetupColors,"The grey colors of the Award Setup with tabs on ASUS boards. Only the colors change, not the layout.");
+            AddButton("Load preset...","Fills in the colors from a preset file. The image changes when you press Save.",()=>
+            {
+                var dlg=new OpenFileDialog { Title="Load color preset",Filter=SetupColorPreset.FileFilter };
+                if (dlg.ShowDialog(this)!=true) return;
+                try { SetColors(SetupColorPreset.Load(dlg.FileName)); }
+                catch (Exception ex) { Dialogs.Error(this,"Load color preset",ex.Message); }
+            });
+            AddButton("Save preset...","Saves the colors shown here to a file, for use in other images.",()=>
+            {
+                var dlg=new SaveFileDialog { Title="Save color preset",Filter=SetupColorPreset.FileFilter,
+                    DefaultExt=SetupColorPreset.Extension,FileName="Setup colors",OverwritePrompt=true };
+                if (dlg.ShowDialog(this)!=true) return;
+                try { SetupColorPreset.Save(dlg.FileName,values); }
+                catch (Exception ex) { Dialogs.Error(this,"Save color preset",ex.Message); }
+            });
             var warning=Text("","Hint");
             Brush Ink(int n) => new SolidColorBrush(TextScreenView.ToColor((UiColor)n));
             for (int row=0;row<8;row++)
@@ -164,12 +190,12 @@ namespace NF2BiosTool
                 }
                 fg.SelectionChanged+=(s,e)=>Update();
                 bg.SelectionChanged+=(s,e)=>Update();
-                reset.Click+=(s,e)=>{ fg.SelectedIndex=original[i]&15; bg.SelectedIndex=(original[i]>>4)&7; };
+                setters.Add(v=>{ fg.SelectedIndex=v&15; bg.SelectedIndex=(v>>4)&7; });
                 Update();
             }
             panel.Children.Add(grid);
             panel.Children.Add(warning);
-            panel.Children.Add(reset);
+            panel.Children.Add(resets);
             return new ScrollViewer { Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
         }
 

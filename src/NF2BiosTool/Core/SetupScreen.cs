@@ -130,10 +130,12 @@ namespace NF2BiosTool.Core
         /// <summary>Top-level tabs of a tabbed setup (ASUS); empty for the classic blue main menu.</summary>
         public List<SetupTab> Tabs { get; private set; } = new List<SetupTab>();
         public bool Tabbed { get { return Tabs.Count > 0; } }
-        /// <summary>The tabs were made from the classic main menu (ClassicTabs): the screens keep that setup's colours and rules.</summary>
+        /// <summary>The tabs were made from the classic main menu (ClassicTabs): the lines keep that setup's colours and rules.</summary>
         public bool ClassicTabs { get; private set; }
         /// <summary>A setup that came with tabs: grey ASUS colours, and extensions with tabs by default.</summary>
         public bool StockTabs { get { return Tabbed && !ClassicTabs; } }
+        /// <summary>Frame, title, tab bar and key lines as on the ASUS boards; converted setups have that too.</summary>
+        public bool StockLook { get { return StockTabs || ClassicTabs && Format.ClassicTabs.StockLook; } }
         /// <summary>The selected line has a bar across the page (the SelectionBar patch); otherwise the BIOS marks the value only.</summary>
         public bool SelectionBar { get { return Format.SelectionBar; } }
         /// <summary>The classic blue main menu page (entries only); never true on a tabbed setup.</summary>
@@ -197,8 +199,7 @@ namespace NF2BiosTool.Core
             if (s.Tabbed) s.MainPage = s.Tabs[0].Page;
             int palette=BiosInfo.SetupColorsAt(sys,ext);
             s.Palette=palette>=0 ? sys.Skip(palette).Take(8).ToArray() :
-                s.StockTabs ? new byte[]{0x71,0x7f,0x07,0x30,0x17,0x70,0x78,0x71} :
-                    new byte[]{0x1f,0x1e,0x4f,0x1f,0x17,0x17,0x13,0x71};
+                s.StockTabs ? BiosInfo.TabbedSetupColors : BiosInfo.ClassicSetupColors;
 
             var boot = BootHiddenItems.Find(sys, ext);
             foreach (var it in setup.Items)
@@ -575,7 +576,7 @@ namespace NF2BiosTool.Core
                 int sh = 0;
                 while (sh < 16 && ((m >> sh) & 1) == 0) sh++;
                 int v = ((failSafe ? it.FailSafe : it.Optimized) & m) >> sh;
-                SetValue(it, Clamp(it, v));
+                StoreValue(it, Clamp(it, v));
             }
             // Extension settings: the defaults records in front of the launcher (as Award loads them).
             var todo = new Stack<ScreenItem>(Items.Where(i => i.Extension != null));
@@ -584,8 +585,9 @@ namespace NF2BiosTool.Core
                 {
                     if (row.Extension != null) { todo.Push(row); continue; }
                     int? d = failSafe ? row.ExtensionFailSafe : row.ExtensionOptimized;
-                    if (row.Mask != 0 && !row.Placeholder && d.HasValue) SetValue(row, d.Value);
+                    if (row.Mask != 0 && !row.Placeholder && d.HasValue) StoreValue(row, d.Value);
                 }
+            UpdateLinks();
         }
 
         private static bool HasNext(int index) { return index + 1 < (index < 0x80 ? 0x80 : 0xF0); }
@@ -608,17 +610,21 @@ namespace NF2BiosTool.Core
 
         public void SetValue(ScreenItem it, int v)
         {
+            StoreValue(it, v);
+            UpdateLinks();
+        }
+
+        private void StoreValue(ScreenItem it, int v)
+        {
             if (!UpperCmos.IsReal(it.CmosIndex))
             {
                 virtualValues[it.Offset] = v;
-                UpdateLinks();
                 return;
             }
             int raw = Cmos[it.CmosIndex] | (HasNext(it.CmosIndex) ? Cmos[it.CmosIndex + 1] << 8 : 0);
             raw = (raw & ~it.Mask) | ((v << it.Shift) & it.Mask);
             Cmos[it.CmosIndex] = (byte)raw;
             if (HasNext(it.CmosIndex) && (it.Mask >> 8) != 0) Cmos[it.CmosIndex + 1] = (byte)(raw >> 8);
-            UpdateLinks();
         }
 
         /// <summary>Greys the children of every link by its parent's value (the setup engine does it when the parent is drawn or changed).</summary>

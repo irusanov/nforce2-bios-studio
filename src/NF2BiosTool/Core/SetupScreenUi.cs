@@ -291,11 +291,12 @@ namespace NF2BiosTool.Core
         private byte ActiveTab => model.Palette[7];
         private byte ValueColor => model.StockTabs ? Normal : Highlight;
         // What the setup code of the boards gives these parts (read from the screens it draws: Abit NF7 and AN7, DFI, EPoX and
-        // two ASUS A7N8X). The classic setups and the ASUS ones differ; the tab bar of a converted setup is drawn by the tab code.
-        private byte TitleColor => model.StockTabs ? Warning : Normal;
-        private byte FrameColor => model.StockTabs ? Normal : Warning;
-        private byte BarColor => model.StockTabs ? MenuBar : Normal;
-        private byte BarTabColor => model.StockTabs ? ActiveTab : (byte)(Normal << 4 | Normal >> 4);
+        // two ASUS A7N8X). The classic setups and the ASUS ones differ; a converted setup has the frame, title and tab bar of the ASUS ones
+        // (from the tab code), except when an earlier version converted it.
+        private byte TitleColor => model.StockLook ? Warning : Normal;
+        private byte FrameColor => model.StockLook ? Normal : Warning;
+        private byte BarColor => model.StockLook ? MenuBar : Normal;
+        private byte BarTabColor => model.StockLook ? ActiveTab : (byte)(Normal << 4 | Normal >> 4);
 
         /// <summary>The screen as the BIOS would draw it now.</summary>
         public SetupText Draw()
@@ -444,17 +445,18 @@ namespace NF2BiosTool.Core
             s.Center(0, 0, 79, model.Header, TitleColor);
             if (model.Tabbed && stack.Count == 1) DrawTabs(s);
             else s.Center(1, 0, 79, SetupText.FromBios(model.Title(Current.Page)), BarColor);
-            s.Box(2, 0, 24, 79, FrameColor, false);
-            s.Fill(3, 1, 20, 78, Normal);
-            s.Fill(22, 1, 23, 78, TitleColor);
-            s.Put(2, 55, "┬", FrameColor);
-            for (int r = 3; r <= 20; r++) s.Put(r, 55, "│", FrameColor);
-            s.Put(21, 0, "├" + new string('─', 78) + "┤", FrameColor);
-            s.Put(21, 55, "┴", FrameColor);
-            s.Put(4, 55, "├" + new string('─', 23) + "┤", FrameColor);
+            // the classic setups have double lines around the page
+            bool twice = !model.StockLook;
+            s.Box(2, 0, 22, 79, FrameColor, twice);
+            s.Fill(3, 1, 21, 78, Normal);
+            s.Fill(23, 0, 24, 79, TitleColor);
+            s.Put(2, 54, twice ? "╤" : "┬", FrameColor);
+            for (int r = 3; r <= 21; r++) s.Put(r, 54, "│", FrameColor);
+            s.Put(22, 54, twice ? "╧" : "┴", FrameColor);
+            s.Put(4, 54, "├" + new string('─', 24) + (twice ? "╢" : "┤"), FrameColor);
             s.Center(3, 56, 78, "Item Help", FrameColor);
-            s.Put(22, 2, "↑↓→←:Move  Enter:Select  +/-/PU/PD:Value  F10:Save  ESC:Exit  F1:General Help", TitleColor);
-            s.Put(23, 2, "  F5: Previous Values     F6: Fail-Safe Defaults     F7: Optimized Defaults", TitleColor);
+            s.Put(23, 2, "↑↓→←:Move  Enter:Select  +/-/PU/PD:Value  F10:Save  ESC:Exit  F1:General Help", TitleColor);
+            s.Put(24, 2, "  F5: Previous Values     F6: Fail-Safe Defaults     F7: Optimized Defaults", TitleColor);
 
             for (int k = 0; k < ListRows && Current.Top + k < rows.Count; k++)
             {

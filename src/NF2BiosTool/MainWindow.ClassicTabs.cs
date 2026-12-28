@@ -14,6 +14,7 @@ namespace NF2BiosTool
         {
             ClassicTabsButton.IsEnabled = false;
             ClassicTabsButton.Content = "Convert to tabs...";
+            ClassicTabsUpdateButton.Visibility = Visibility.Collapsed;
             ClassicTabsCard.Status = PatchStatus.Unavailable;
             ClassicTabsCard.State = "Award BIOS images only.";
             if (award == null || award.SystemModule == null) return;
@@ -23,7 +24,8 @@ namespace NF2BiosTool
                 var tabs = ClassicTabs.Read(ext);
                 if (tabs != null)
                 {
-                    ClassicTabsCard.State = "Tabs: " + TabNames(tabs) + ".";
+                    ClassicTabsCard.State = "Tabs: " + TabNames(tabs) + "." + (tabs.StockLook ? "" :
+                        " An earlier version made them; 'Update the look' gives them the frame, title and tab bar of the ASUS setups.");
                     ClassicTabsButton.Content = "Back to classic menu...";
                 }
                 else
@@ -36,8 +38,36 @@ namespace NF2BiosTool
                 if (!award.CanSave) { ClassicTabsCard.State = "Unavailable. Studio cannot save this image."; return; }
                 ClassicTabsCard.Status = StatusOf(true, tabs != null);
                 ClassicTabsButton.IsEnabled = true;
+                if (tabs != null && !tabs.StockLook) ClassicTabsUpdateButton.Visibility = Visibility.Visible;
             }
             catch (Exception ex) { ClassicTabsCard.State = ex.Message; }
+        }
+
+        // Tabs from an earlier version get the current code. Names, order, pages and settings stay, so there is nothing to ask.
+        private void ClassicTabsUpdateButton_Click(object sender, RoutedEventArgs e)
+        {
+            var award = bios as AwardBios;
+            if (award == null || award.SystemModule == null) return;
+            var undo = award.SaveEditState();
+            try
+            {
+                var extModule = ExtModule(award);
+                byte[] sys = award.SystemModule.GetData(), ext = extModule.GetData();
+                Patch(TabsTitle, () =>
+                {
+                    ClassicTabs.Update(sys, ref ext);
+                    award.ReplaceModule(extModule, ext, null);
+                    return new System.Collections.Generic.List<string>();
+                });
+                if (!FitMultiplier(award, extModule, ref undo, "tabs")) { RefreshAll(); return; }
+                Log("Setup: tabs drawn like those of ASUS");
+            }
+            catch (Exception ex)
+            {
+                undo();
+                ShowError(TabsTitle, ex);
+            }
+            RefreshAll();
         }
 
         private static string TabNames(ClassicTabs tabs) { return string.Join(", ", tabs.Tabs.Select(t => t.Label)); }

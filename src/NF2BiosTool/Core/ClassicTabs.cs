@@ -9,10 +9,11 @@ namespace NF2BiosTool.Core
     /// <summary>
     /// ASUS-style tabs for a setup with the classic blue main menu, and back. Those BIOSes (Abit, DFI, EPoX...) have the same
     /// setup engine as the tabbed ASUS ones, with a tab table of one entry (the main menu) and an empty tab switch routine.
-    /// The patch appends the missing code (Tests/ClassicTabs.asm) and a tab table to awardext.rom and leads six places of the
+    /// The patch appends the missing code (Tests/ClassicTabs.asm) and a tab table to awardext.rom and leads eight places of the
     /// engine to it. Every page the main menu opens becomes a tab. The menu's other lines (defaults, password, save, exit)
     /// move to a new page, the Exit tab; only the layout words of their records change. A menu without such lines, because they were
     /// moved to a page of their own before, needs no such tab: its pages are the tabs.
+    /// Frame, title, tab bar and key lines take the palette roles and the single lines that the ASUS setups give them.
     /// The end of the added block holds what Remove needs to put everything back.
     /// </summary>
     public sealed partial class ClassicTabs
@@ -22,7 +23,7 @@ namespace NF2BiosTool.Core
         private const string Signature = "NF2TABS\u0001";
         private const int SignatureAt = 15, HeaderAt = SignatureAt + 8;
         /// <summary>Entry points at the start of the block (three-byte jumps).</summary>
-        private const int SwitchJump = 0, TitleJump = 3, FirstJump = 6, ArrowsJump = 9, EscJump = 12, BarJump = HeaderAt + 6;
+        private const int SwitchJump = 0, TitleJump = 3, FirstJump = 6, ArrowsJump = 9, EscJump = 12, BarJump = HeaderAt + 6, FrameJump = BarJump + 3, KeysJump = BarJump + 6;
 
         private sealed class Patch { public int At; public byte[] Old; }
         /// <summary>A main menu line that moved to the Exit tab: its label and the layout word it had.</summary>
@@ -38,10 +39,15 @@ namespace NF2BiosTool.Core
         /// sixth patch of five bytes that marked the label), and when the setup had the bar already: it is a block of its own
         /// then, behind the tabs. SelectionBar switches it on and off.
         /// </summary>
-        public bool HasBar { get { return patches.Count > 5 && patches[5].Old.Length == 3; } }
-        internal int BarSite { get { return patches[5].At; } }
-        internal byte[] BarOld { get { return patches[5].Old; } }
+        public bool HasBar { get { return Bar != null; } }
+        /// <summary>The screens are drawn like those of the ASUS setups. False for tabs made before that; Update changes them.</summary>
+        public bool StockLook { get { return Frame != null; } }
+        internal int BarSite { get { return Bar.At; } }
+        internal byte[] BarOld { get { return Bar.Old; } }
         internal int BarEntry { get { return start + BarJump; } }
+        // behind the five places every version has: a call for the bar, mov si,template for the frame
+        private Patch Bar { get { return patches.Skip(5).Take(1).FirstOrDefault(p => p.Old.Length == 3 && p.Old[0] == 0xE8); } }
+        private Patch Frame { get { return patches.Skip(5).FirstOrDefault(p => p.Old.Length == 3 && p.Old[0] == 0xBE); } }
         private int start, length;
         private readonly List<Patch> patches = new List<Patch>();
         private readonly List<Moved> moved = new List<Moved>();
@@ -69,6 +75,16 @@ namespace NF2BiosTool.Core
             PutString = Pattern(@"\x1E\x0E\x1F\xE8\xF2\xFF\x1F\xC3"),
             Selection = Pattern(@"\x89\x9E(?<sel>..)\x8B\x86..\x89\x86"),
             Attribute = Pattern(@"\x8A\xBE(?<attr>..)\xCD\x10"),
+            // mov si,page template; test word [page],mask; jnz; mov si,main menu template; call print
+            Template = Pattern(@"(?<at>\xBE(?<text>..))\xF7\x86(?<page>..)(?<mask>..)\x75\x03\xBE..\xE8"),
+            // the template, from its box of double lines to its end: the strings for Item Help, the title and the keys
+            PageText = Pattern(@"\G\x12\x02\x36\x16\x4F\x16\x00\x02\x00\x02\x4F\x16\x01\x02\x36\x02\x36\x16\x00\x02\x36\x04\x4F\x04\x00\x04\xFF\xFF(?<help>..)\x05\x36\x02\xD1\x05\x36\x16\xCF\x05\x36\x04\xC3\x05\x4F\x04\xB6\x04\xFF\xFF(?<title>..)\x04\xFF\xFF(?<keys>..)\x00"),
+            // push word [attribute]; mov ax,[..]; mov ds,ax; mov si,[..]; call colour role 0; call print; pop word [attribute]; pop ds
+            KeyLines = Pattern(@"\xFF\xB6(?<attr>..)\x8B\x86..\x8E\xD8\x8B\xB6..(?<at>\xE8..)\xE8..\x8F\x86\k<attr>\x1F"),
+            // the title: its place, then colour role 0
+            Header = Pattern(@"\G\x05(?<place>.\x00)\x08[\x20-\x7E]"),
+            // the two writers of the palette's address (BiosInfo.SetupColorsAt)
+            Colors = Pattern(@"\xA8\x10.{12}\xB8..\x80\xBE.{3}\x74\x03\xB8..\x89\x86(?<colors>..)\xC3"),
             // mov si,end; mov [..],si; mov si,start; mov [..],si: the tab table
             Table = Pattern(@"\xBE(?<end>..)\x89\xB6..\xBE(?<start>..)\x89\xB6..\xE8..\xC6");
 
@@ -78,7 +94,7 @@ namespace NF2BiosTool.Core
 
         private sealed class Engine
         {
-            public int Stub, Title, First, Arrows, Escape, Line, MenuPage;
+            public int Stub, Title, First, Arrows, Escape, Line, Frame, Keys, MenuPage;
             public bool Wide;
             public readonly int[] Values = new int[Enum.GetValues(typeof(Symbol)).Length];
         }
@@ -97,10 +113,17 @@ namespace NF2BiosTool.Core
             Match title = Find(Title, true), keys = Find(Keys, true),
                 first = Find(FirstPage, true), escape = Find(Escape, true), table = Find(Table, true),
                 line = Find(Line, true), label = Find(Label, true), current = Find(Current, true), set = Find(SetPage, true), put = Find(PutChar, false), text = Find(PutString, true),
-                sel = Find(Selection, false), attr = Find(Attribute, false);
-            if (new[] { title, keys, first, escape, table, line, label, current, set, put, text, sel, attr }.Any(m => !m.Success)) return null;
+                sel = Find(Selection, false), attr = Find(Attribute, false),
+                template = Find(Template, true), colors = Find(Colors, true), keyLines = Find(KeyLines, true);
+            if (new[] { template, colors, keyLines, title, keys, first, escape, table, line, label, current, set, put, text, sel, attr }.Any(m => !m.Success)) return null;
+
+            Match lines = PageText.Match(code, Math.Min(code.Length, Word(template, "text")));
+            if (!lines.Success) return null;
+            Match header = Header.Match(code, Math.Min(code.Length, Word(lines, "title")));
+            if (!header.Success) return null;
 
             int page = Word(title, "page"), mask = Word(title, "mask");
+            if (Word(template, "page") != page || Word(template, "mask") != mask) return null;
             if (Word(escape, "page") != page || Word(set, "page") != page || Word(label, "page") != page || Word(label, "mask") != mask || (mask != 0x3E0 && mask != 0xFC0)) return null;
             var format = LayoutFormat.FromAwardext(ext);
             if (format.PageBits != (mask == 0x3E0 ? 5 : 6)) return null;
@@ -110,7 +133,7 @@ namespace NF2BiosTool.Core
             var e = new Engine
             {
                 Stub = keys.Groups["stub"].Index, Title = title.Index, First = first.Groups["at"].Index, Arrows = keys.Groups["at"].Index,
-                Escape = escape.Groups["at"].Index, Line = line.Groups["at"].Index, MenuPage = sys[F + start], Wide = mask == 0xFC0
+                Escape = escape.Groups["at"].Index, Line = line.Groups["at"].Index, Frame = template.Index, Keys = keyLines.Groups["at"].Index, MenuPage = sys[F + start], Wide = mask == 0xFC0
             };
             void Set(Symbol s, int value) { e.Values[(int)s] = value & 0xFFFF; }
             int Target(Match m, string group = "rel") { var g = m.Groups[group]; return g.Index + 2 + Word(m, group); }
@@ -123,6 +146,11 @@ namespace NF2BiosTool.Core
             Set(Symbol.vLEFT, Word(keys, "left"));
             Set(Symbol.vRIGHT, Word(keys, "right"));
             Set(Symbol.vCURRENT, Word(current, "current"));
+            Set(Symbol.vCOLORS, Word(colors, "colors"));
+            Set(Symbol.vPLACE, Word(header, "place"));
+            Set(Symbol.wHEADER, Word(lines, "title") + 4);
+            Set(Symbol.wKEYS, Word(lines, "keys"));
+            Set(Symbol.wITEMHELP, Word(lines, "help"));
             Set(Symbol.wLABEL, Word(label, "label"));
             Set(Symbol.wSELECTED, Word(label, "selected"));
             Set(Symbol.aARROWS, keys.Groups["at"].Index + keys.Groups["at"].Length);
@@ -350,6 +378,26 @@ namespace NF2BiosTool.Core
             int origin = (ext.Length + 15) & ~15;
             tabs.start = origin;
             tabs.length = ext.Length;
+            var work = LeadAll(engine, tabs, ext, origin, withBar);
+
+            var format = LayoutFormat.FromAwardext(ext);
+            var records = new byte[sys.Length];
+            Array.Copy(sys, records, sys.Length);
+            for (int i = 0; i < exit.Count; i++)
+            {
+                tabs.moved.Add(new Moved { Name = exit[i].NameWord, Layout = exit[i].Layout });
+                // lines past the last row number share it: the engine keeps those in record order
+                PutW(records, F + exit[i].Offset + 0x11, format.Make(tabs.ExitPage, Math.Min(i + 1, format.MaxRow), exit[i].SubPage));
+            }
+            var result = Join(work, origin, Block(engine, origin, tabs), tabs);
+            Array.Copy(records, sys, sys.Length);
+            ext = result;
+            return tabs;
+        }
+
+        /// <summary>awardext.rom with the engine's places leading to a block at origin; their old bytes go to tabs.</summary>
+        private static byte[] LeadAll(Engine engine, ClassicTabs tabs, byte[] ext, int origin, bool withBar)
+        {
             var work = (byte[])ext.Clone();
             void Lead(int at, int size, bool call, int entry)
             {
@@ -364,26 +412,59 @@ namespace NF2BiosTool.Core
             Lead(engine.Arrows, 3, false, ArrowsJump);
             Lead(engine.Escape, 6, true, EscJump);
             if (withBar) Lead(engine.Line, 3, true, BarJump);
+            Lead(engine.Frame, 3, true, FrameJump);
+            Lead(engine.Keys, 3, true, KeysJump);
+            return work;
+        }
 
-            var format = LayoutFormat.FromAwardext(ext);
-            var records = new byte[sys.Length];
-            Array.Copy(sys, records, sys.Length);
-            for (int i = 0; i < exit.Count; i++)
-            {
-                tabs.moved.Add(new Moved { Name = exit[i].NameWord, Layout = exit[i].Layout });
-                // lines past the last row number share it: the engine keeps those in record order
-                PutW(records, F + exit[i].Offset + 0x11, format.Make(tabs.ExitPage, Math.Min(i + 1, format.MaxRow), exit[i].SubPage));
-            }
-            var block = Block(engine, origin, tabs);
+        private static byte[] Join(byte[] work, int origin, byte[] block, ClassicTabs tabs)
+        {
             if (origin + block.Length > 0xFFF0) throw new InvalidOperationException("awardext.rom has no room for the tab code.");
             tabs.End = origin + block.Length;
             var result = work.Concat(new byte[origin - work.Length]).Concat(block).ToArray();
             var check = Read(result);
             if (check == null || !check.Tabs.Select(t => t.ToString()).SequenceEqual(tabs.Tabs.Select(t => t.ToString())))
                 throw new InvalidOperationException("The tab code could not be read back.");
-            Array.Copy(records, sys, sys.Length);
+            return result;
+        }
+
+        /// <summary>
+        /// Gives tabs from an earlier version the code of this one. The tabs, their names and order, the pages and the settings stay,
+        /// and so does the way back to the classic menu.
+        /// </summary>
+        public static void Update(byte[] sys, ref byte[] ext)
+        {
+            var work = ext;
+            var tabs = Read(ext);
+            if (tabs == null) throw new InvalidOperationException("This setup was not converted to tabs by this tool.");
+            bool on = SelectionBar.IsOn(ext), behind = SelectionBar.Detach(ref work);
+            tabs = Read(work);
+            var stock = Stock(work, tabs);
+            var engine = FindEngine(sys, stock);
+            if (engine == null) throw new InvalidOperationException("The setup engine of this BIOS is not a known one.");
+            tabs.patches.Clear();
+            int origin = tabs.start;
+            var result = LeadAll(engine, tabs, stock, origin, !behind);
+            result = Join(result, origin, Block(engine, origin, tabs), tabs);
+            SelectionBar.Set(ref result, on);
             ext = result;
-            return tabs;
+        }
+
+        /// <summary>awardext.rom without the tab code.</summary>
+        private static byte[] Stock(byte[] ext, ClassicTabs tabs)
+        {
+            if (tabs.End != ext.Length) throw new InvalidOperationException("Something was added to awardext.rom after the tabs. Remove that first.");
+            foreach (var p in tabs.patches)
+            {
+                // the bar was switched off
+                if (p == tabs.Bar && ext.Skip(p.At).Take(p.Old.Length).SequenceEqual(p.Old)) continue;
+                int target = p.At + 3 + W(ext, p.At + 1) & 0xFFFF;
+                if ((ext[p.At] != 0xE8 && ext[p.At] != 0xE9) || target < tabs.start || target > tabs.start + KeysJump)
+                    throw new InvalidOperationException(string.Format("awardext.rom was changed at {0:X4}h after the tabs were added.", p.At));
+            }
+            var result = ext.Take(tabs.length).ToArray();
+            foreach (var p in tabs.patches) p.Old.CopyTo(result, p.At);
+            return result;
         }
 
         // Main menu entries by word, and what fits on a tab
@@ -442,17 +523,7 @@ namespace NF2BiosTool.Core
         {
             var tabs = Read(ext);
             if (tabs == null) throw new InvalidOperationException("This setup was not converted to tabs by this tool.");
-            if (tabs.End != ext.Length) throw new InvalidOperationException("Something was added to awardext.rom after the tabs. Remove that first.");
-            foreach (var p in tabs.patches)
-            {
-                // the bar was switched off
-                if (tabs.HasBar && p == tabs.patches[5] && ext.Skip(p.At).Take(p.Old.Length).SequenceEqual(p.Old)) continue;
-                int target = p.At + 3 + W(ext, p.At + 1) & 0xFFFF;
-                if ((ext[p.At] != 0xE8 && ext[p.At] != 0xE9) || target < tabs.start || target > tabs.start + BarJump)
-                    throw new InvalidOperationException(string.Format("awardext.rom was changed at {0:X4}h after the tabs were added.", p.At));
-            }
-            var result = ext.Take(tabs.length).ToArray();
-            foreach (var p in tabs.patches) p.Old.CopyTo(result, p.At);
+            var result = Stock(ext, tabs);
 
             var setup = AwardSetup.Parse(sys, lang);
             var format = setup.Format;

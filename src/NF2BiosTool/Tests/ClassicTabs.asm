@@ -24,6 +24,8 @@ ENTRY equ 3                     ; page byte, pointer to the label
         db "NF2TABS",1
         dw 0,0,0                ; start and end of the tab table, undo data (filled in by ClassicTabs.cs)
   jmp near bar                  ; after the header: images converted before this one was added keep the same layout up to here
+  jmp near frame                ; after that one: images converted before the look of the ASUS setup was added end here
+  jmp near keys
 
 %include "SelectionBar.inc"
 
@@ -114,8 +116,82 @@ first:  call aFIRST
         pop si
         ret
 
+; Page frame, title and key lines as on the ASUS boards: this gives the page's template a replacement, after the full-width
+; rows of the title and of the keys got their colour.
+frame:  push word [bp+vATTR]
+        mov al,3
+        mov dx,0000h
+        call fill
+        mov dx,1718h
+        call fill
+        pop word [bp+vATTR]
+        mov si,page
+        ret
+
+; The page's own key lines, printed after the template: title colour instead of role 0.
+keys:   mov al,3
+        jmp short role
+
+; Rows DH to DL empty, in the colour with the role AL, which stays selected.
+fill:   call role
+        pusha
+        mov bh,[bp+vATTR]
+        mov ch,dh
+        mov dh,dl
+        mov cl,0
+        mov dl,79
+        mov ax,0600h
+        int 10h
+        popa
+        ret
+
+; Selects the colour with the role AL (0 to 7) of the palette in the system BIOS.
+role:   push ds
+        push bx
+        push word 0F000h
+        pop ds
+        mov bx,[bp+vCOLORS]
+        add bl,al
+        adc bh,0
+        mov bl,[bx]
+        mov [bp+vATTR],bl
+        pop bx
+        pop ds
+        ret
+
+; Setup's own control codes: 12h and 8 colour role 3 and 0, 5 column, row, character(s); 4 another string, 2 a box (last byte: double line).
+page:   db 12h, 5
+        dw vPLACE               ; column and row of the title, from the BIOS's own
+        db 4
+        dw 0FFFFh, wHEADER
+        db 4
+        dw 0FFFFh, wKEYS
+        db 8
+        db 2,36h,16h,4Fh,16h,0
+        db 2,0,2,4Fh,16h,0
+        db 2,36h,2,36h,16h,0
+        db 2,36h,4,4Fh,4,0
+        db 4
+        dw 0FFFFh, wITEMHELP
+        db 5,36h,2,0C2h
+        db 5,36h,16h,0C1h
+        db 5,36h,4,0C3h
+        db 5,4Fh,4,0B4h
+        db 0
+
 ; Title line: the tab bar on a tab, the title of the page below.
-title:  call level1
+title:  push word [bp+vATTR]
+        push ax
+        push dx
+        mov al,4
+        mov dx,0101h
+        call fill
+        pop dx
+        pop ax
+        call .line
+        pop word [bp+vATTR]
+        ret
+.line:  call level1
         jz .bar
         push ds
         push bx
@@ -127,11 +203,12 @@ title:  call level1
 .next:  mov al,[cs:si]
         mov ah,[bp+vPAGE]
         and ah,PAGE
-        push word [bp+vATTR]
         cmp al,ah
+        mov al,4
         jne .draw
-        ror byte [bp+vATTR],4
-.draw:  mov al,' '
+        mov al,7
+.draw:  call role
+        mov al,' '
         call aPUTC
         push si
         mov si,[cs:si+1]
@@ -139,8 +216,6 @@ title:  call level1
         pop si
         mov al,' '
         call aPUTC
-        pop ax
-        mov [bp+vATTR],al
         add si,ENTRY
         cmp si,TABEND
         jb .next

@@ -176,7 +176,9 @@ namespace NF2BiosTool.Core
             // The code after each spot must be what the stub assumes: the original "mov si / jmp", or the Command
             // Rate hook's jump, and a called routine that starts with "shl esi,10h" (ESI is free to use)
             byte[] plain = applied > 0 ? Strip(img) : img;
-            info.Ends = EndSites(plain, spots);
+            // the Command Rate hook of the plain image, read once and only if a spot jumps to it
+            var cr = new Lazy<CommandRateHook.Info>(() => CommandRateHook.Detect(plain));
+            info.Ends = EndSites(plain, spots, cr);
             if (end != null && (info.Ends.Count != spots.Count || end.Any(x => !info.Ends.Any(y => y.Offset == x.Offset && y.Cs == x.Cs))))
             {
                 info.Reason = "the end of memory init is not where the early hook was installed";
@@ -184,7 +186,7 @@ namespace NF2BiosTool.Core
             }
             foreach (var site in info.Sites)
             {
-                string why = CheckChain(plain, site.Offset);
+                string why = CheckChain(plain, site.Offset, cr);
                 if (why != null)
                 {
                     info.Reason = why;
@@ -192,7 +194,7 @@ namespace NF2BiosTool.Core
                 }
                 if (applied == 0)
                 {
-                    int cs = SpotSegment(plain, site.Offset);
+                    int cs = SpotSegment(plain, site.Offset, cr);
                     if (cs < 0)
                     {
                         info.Reason = string.Format("the code segment at spot {0:X}h could not be worked out", site.Offset);
@@ -253,13 +255,13 @@ namespace NF2BiosTool.Core
         /// The segment the code at a spot runs in, from the return offset its "mov si" loads (= the spot + 6 in that
         /// segment); for a spot the Command Rate hook took over, from that hook's record. -1 = unknown.
         /// </summary>
-        private static int SpotSegment(byte[] plain, int spot)
+        private static int SpotSegment(byte[] plain, int spot, Lazy<CommandRateHook.Info> hook)
         {
             int si;
             if (plain[spot] == 0xBE && plain[spot + 3] == 0xE9) si = ReadU16(plain, spot + 1);
             else if (plain[spot] == 0xE9)
             {
-                var cr = CommandRateHook.Detect(plain);
+                var cr = hook.Value;
                 var site = cr.State == CommandRateHook.HookState.Applied ? cr.Sites.FirstOrDefault(x => x.Offset == spot) : null;
                 if (site == null) return -1;
                 si = site.ReturnSi;
@@ -272,7 +274,7 @@ namespace NF2BiosTool.Core
             return ip >= 0 && ip < 0x10000 ? cs : -1;
         }
 
-        private static string CheckChain(byte[] img, int spot)
+        private static string CheckChain(byte[] img, int spot, Lazy<CommandRateHook.Info> hook)
         {
             int blk = spot & ~0xFFFF;
             int next;
@@ -280,7 +282,7 @@ namespace NF2BiosTool.Core
                 next = blk | ((spot + 6 + (short)ReadU16(img, spot + 4)) & 0xFFFF);
             else if (img[spot] == 0xE9)
             {
-                var cr = CommandRateHook.Detect(img);
+                var cr = hook.Value;
                 var site = cr.State == CommandRateHook.HookState.Applied ? cr.Sites.FirstOrDefault(x => x.Offset == spot) : null;
                 if (site == null) return string.Format("spot {0:X}h jumps somewhere unknown (not the Command Rate hook)", spot);
                 next = site.Next;
@@ -314,12 +316,12 @@ namespace NF2BiosTool.Core
         /// jmp end" in the spot's 64 KB block, where end is the code a few bytes after the spot that restores SS and SP and
         /// returns. Empty unless each spot has exactly one.
         /// </summary>
-        private static List<Site> EndSites(byte[] plain, List<int> spots)
+        private static List<Site> EndSites(byte[] plain, List<int> spots, Lazy<CommandRateHook.Info> hook)
         {
             var list = new List<Site>();
             foreach (int spot in spots)
             {
-                int blk = spot & ~0xFFFF, hit = -1, cs = SpotSegment(plain, spot);
+                int blk = spot & ~0xFFFF, hit = -1, cs = SpotSegment(plain, spot, hook);
                 if (cs < 0) return new List<Site>();
                 for (int i = spot; i + ExitLength <= blk + 0x10000; i++)
                 {

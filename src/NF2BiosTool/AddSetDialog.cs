@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,12 +15,11 @@ namespace NF2BiosTool
     /// </summary>
     public sealed class AddSetDialog : ThemedWindow
     {
-        private sealed class Row : SetupItemCells, INotifyPropertyChanged
+        private sealed class Row : SetupItemCells
         {
             private bool ticked = true, active = true;
             private string result;
 
-            public event PropertyChangedEventHandler PropertyChanged;
             /// <summary>The user changed the tick box.</summary>
             public Action<Row> Changed;
 
@@ -44,7 +42,6 @@ namespace NF2BiosTool
 
             /// <summary>Changes the tick without reporting it.</summary>
             public void Set(bool value) { ticked = value; Raise(nameof(Ticked)); }
-            private void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
         }
 
         private readonly SetPreview preview;

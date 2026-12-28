@@ -405,6 +405,7 @@ namespace NF2BiosTool
                         item?.IsExtensionTab==true ? 0 : folder.Extension.IndexOf(item));
                     return false;
                 }
+                if (IsRowEdit(command)) return EditExtensionRows(folder,item,command,selection);
                 return OpenExtensionEditor(launch.Page,owner,folder,item,command,selection);
             }
             catch (Exception ex) { Dialogs.Error(owner,"Setup extension",ex.Message); return false; }
@@ -595,15 +596,7 @@ namespace NF2BiosTool
                 name.Text=set.Name;
                 if (item!=null && (!item.Placeholder || item.ExtensionLabelLine) && item.Extension==null)
                 {
-                    indices=(selection ?? new[]{item}).Select(row=>{
-                        int ordinal=folder.Extension.IndexOf(row);
-                        int index=set.Settings.FindIndex(x=>x.ExtensionPage==current && ordinal--==0);
-                        if (index<0 || (row.Placeholder && !row.ExtensionLabelLine) || row.Extension!=null ||
-                            set.Settings[index].Item.Name.TrimEnd()!=row.Name ||
-                            set.Settings[index].Item.CmosIndex!=row.CmosIndex || set.Settings[index].Item.CmosMask!=row.Mask)
-                            throw new InvalidOperationException("The selected setting changed. Reopen the preview.");
-                        return index;
-                    }).OrderBy(x=>x).ToArray();
+                    indices=RowIndices(set,folder,selection ?? new[]{item});
                     selectedIndex=indices.First();
                 }
             }
@@ -1137,27 +1130,6 @@ namespace NF2BiosTool
                                     choices[k].ShowsCurrent=picker.Checked[k];
                                 }
                         }
-                        if (i>=0 && (command.StartsWith("Gap") || command.StartsWith("Indent")))
-                        {
-                            bool enable=command.EndsWith("On") || (!command.EndsWith("Off") &&
-                                (command=="Gap" ? set.Settings[i].BlankLineAbove : set.Settings[i].SubItem)!=true);
-                            if (command.StartsWith("Gap")) command="Gap";
-                            foreach (int k in indices)
-                                if (command=="Gap") set.Settings[k].BlankLineAbove=enable;
-                                else set.Settings[k].SubItem=enable;
-                            changed=true;
-                        }
-                        if (i>=0 && command.StartsWith("Status") && command!="Status")
-                        {
-                            var newStatus=(TweaksMenu.ItemStatus)Enum.Parse(typeof(TweaksMenu.ItemStatus),command.Substring(6));
-                            foreach (int k in indices)
-                            {
-                                var x=set.Settings[k];
-                                var want=newStatus==TweaksMenu.ItemStatus.Normal || (x.IsLabelLine && newStatus==TweaksMenu.ItemStatus.ShowOnly) ? (TweaksMenu.ItemStatus?)null : newStatus;
-                                changed|=x.Status!=want;
-                                x.Status=want;
-                            }
-                        }
                         if (command=="Status" && i>=0) changed=StatusType(win,set.Settings[i]);
                         if (command=="Options" && i>=0) changed=OptionsShown(win,set.Settings[i]);
                         if (command=="Defaults" && i>=0) changed=SettingDefaults(win,set.Settings[i]);
@@ -1240,22 +1212,6 @@ namespace NF2BiosTool
                                 "Remove all "+indices.Length+" selected settings and their associated writes?"))
                         { set.RemoveSettings(indices.Select(k => set.Settings[k])); changed=true; }
                         if (command=="Remove" && item?.Extension!=null) changed=RemoveLink(item.ExtensionPath);
-                        if ((command=="Up" || command=="Down") && i>=0)
-                        {
-                            int step=command=="Up" ? -1 : 1;
-                            // Visit the leading edge first. A blocked group at a boundary stays in order.
-                            int blocked=-1;
-                            var relink=set.KeepParents();
-                            foreach (int k in step<0 ? indices.AsEnumerable() : indices.Reverse())
-                            {
-                                int j=k+step;
-                                while (j>=0 && j<set.Settings.Count && set.Settings[j].ExtensionPage!=current) j+=step;
-                                if (j<0 || j>=set.Settings.Count || j==blocked) { blocked=k; continue; }
-                                var temp=set.Settings[k]; set.Settings[k]=set.Settings[j]; set.Settings[j]=temp;
-                                changed=true;
-                            }
-                            relink();
-                        }
                         if (command=="ApplyPending") changed=pendingExtension!=null;
                         if (!changed) { win.Close(); return; }
                         Refresh(list.SelectedIndex);

@@ -339,7 +339,7 @@ static class ImageRegression
         }
         if (args[0] == "tabs")       // tabs, then any Award images: other names for the setup tabs, stock ones and converted menus
         {
-            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestTabNames(File.ReadAllBytes(file), Path.GetFileName(file)); TestTabOrder(File.ReadAllBytes(file), Path.GetFileName(file)); TestSelectionBar(File.ReadAllBytes(file), Path.GetFileName(file)); }
+            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestTabNames(File.ReadAllBytes(file), Path.GetFileName(file)); TestTabOrder(File.ReadAllBytes(file), Path.GetFileName(file)); TestSelectionBar(File.ReadAllBytes(file), Path.GetFileName(file)); TestTabsLook(File.ReadAllBytes(file), Path.GetFileName(file)); }
             return;
         }
         if (args[0] == "hidden")     // hidden, then any Award images: the items the BIOS hides at boot
@@ -445,6 +445,7 @@ static class ImageRegression
         var hooked = a.Build(null);
         TestHookCompatibility(b, hooked);
         TestBiosInfo(b);
+        TestSetupColorPreset(b);
         TestOptionRoms(b);
         TestSharedOptions(b);
         TestNumberConversion(b);
@@ -471,6 +472,7 @@ static class ImageRegression
             TestAwardScreen(b);
             TestClassicTabsExtension(b, "NF7");
             TestSelectionBar(b, "NF7");
+            TestTabsLook(b, "NF7");
             TestBootHidden(b, "NF7", 14);
             TestSplash(b, Path.Combine(args[1], "..", "..", "src", "NF2BiosTool", "Assets", "splash-generic.bmp"), true);
             TestNftWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
@@ -1260,6 +1262,64 @@ static class ImageRegression
             Check(refused && Enumerable.Range(0, 3).All(m => d[m].SequenceEqual(same[m])), board + " leaves other items alone");
         }
         finally { LayoutFormat.Current = format; }
+    }
+
+    /// <summary>Converted setups have the frame, title, tab bar and key lines of the ASUS ones: palette role and line character of each cell.</summary>
+    static void TestTabsLook(byte[] original, string board)
+    {
+        var before = LayoutFormat.Current;
+        try
+        {
+            byte[][] d = SetupModules(AwardBios.Load(original));
+            LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+            var stock = d.Select(x => x.ToArray()).ToArray();
+            string reason;
+            if (ClassicTabs.Plan(d[0], d[1], d[2], out reason) == null) return;
+            ToTabs(d);
+            // a palette that tells the roles apart
+            int colors = BiosInfo.SetupColorsAt(d[0], d[2]);
+            for (int i = 0; i < 8; i++) d[0][colors + i] = (byte)(i << 4 | 8 + i);
+            var model = SetupScreen.Load(d[0], d[1], d[2]);
+            var live = AwardSetupScreen.Load(AwardBios.Load(WithSetupModules(original, d)));
+            var preview = new SetupScreenUi();
+            preview.SetModel(model, false);
+            Func<SetupText, bool, string> wrong = (s, tab) =>
+            {
+                for (int r = 0; r < 25; r++)
+                    for (int c = 0; c < 80; c++)
+                    {
+                        bool line = r == 2 || r == 22 || r > 2 && r < 22 && (c == 0 || c == 54 || c == 79) || r == 4 && c > 54;
+                        int role = r == 0 || r > 22 ? 3 : r == 1 ? 4 : 0;
+                        if (r != 1 && !line && role == 0) continue;
+                        int is_ = (int)s.Bg[r, c];
+                        string at = r + "," + c + " " + is_ + " " + s.Ch[r, c];
+                        if (is_ != role && !(r == 1 && tab && is_ == 7)) return at;
+                        char ch = !line ? '\0' : r == 2 ? c == 0 ? '┌' : c == 54 ? '┬' : c == 79 ? '┐' : '─' : r == 22 ? c == 0 ? '└' : c == 54 ? '┴' : c == 79 ? '┘' : '─' :
+                            r == 4 && c == 54 ? '├' : r == 4 && c == 79 ? '┤' : r == 4 && c > 54 ? '─' : '│';
+                        if (line && s.Ch[r, c] != ch) return at;
+                    }
+                return Enumerable.Range(0, 80).Any(c => (int)s.Bg[1, c] == 7) == tab ? null : "active tab";
+            };
+            string bad = null;
+            for (int i = 0; i <= model.Tabs.Count && bad == null; i++)
+            {
+                bad = wrong(live.Draw(), true) ?? wrong(preview.Draw(), true);
+                // the lines of Help and of a question come and go
+                live.Press(0x3B00);
+                live.Press(0x011B);
+                bad = bad ?? wrong(live.Draw(), true);
+                live.Press(AwardSetupScreen.KeyRight);
+                preview.Key(UiKey.Right);
+            }
+            Check(bad == null, board + " tabs with the frame, title and tab bar of the ASUS setups " + bad);
+            // tabs of this version stay what they are
+            byte[] again = d[2].ToArray();
+            ClassicTabs.Update(d[0], ref again);
+            Check(again.SequenceEqual(d[2]), board + " tabs of this version need no update");
+            ToMenu(d);
+            Check(d[2].SequenceEqual(stock[2]), board + " classic frame comes back");
+        }
+        finally { LayoutFormat.Current = before; }
     }
 
     static void TestSelectionBar(byte[] original, string board)
@@ -2649,6 +2709,36 @@ static class ImageRegression
                     name + " compatible in both orders");
             }
         }
+    }
+
+    static void TestSetupColorPreset(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        var sys = bios.SystemModule.GetData();
+        var ext = bios.Modules.First(m => m.TypeId == 0x407F).GetData();
+        int at = BiosInfo.SetupColorsAt(sys, ext);
+        Check(sys.Skip(at).Take(8).SequenceEqual(BiosInfo.ClassicSetupColors), "Classic colors are the stock NF7 ones");
+        string path = Path.GetTempFileName();
+        try
+        {
+            foreach (var colors in new[] { BiosInfo.ClassicSetupColors, BiosInfo.TabbedSetupColors })
+            {
+                SetupColorPreset.Save(path, colors);
+                Check(SetupColorPreset.Load(path).SequenceEqual(colors), "A color preset reads back unchanged");
+            }
+            string good = File.ReadAllText(path);
+            foreach (string bad in new[] { "", "not xml", "<TweakSet/>", good.Replace("version=\"1\"", "version=\"2\""),
+                good.Replace("\"Help\"", "\"Normal\""), good.Replace("text=\"White\"", "text=\"Pink\""),
+                good.Replace("background=\"Cyan\"", "background=\"Yellow\""), good.Replace("text=\"White\"", "") })
+            {
+                File.WriteAllText(path, bad);
+                bool refused = false;
+                try { SetupColorPreset.Load(path); }
+                catch (InvalidDataException) { refused = true; }
+                Check(bad != good && refused, "A wrong color preset is refused");
+            }
+        }
+        finally { File.Delete(path); }
     }
 
     static void TestBiosInfo(byte[] stock)

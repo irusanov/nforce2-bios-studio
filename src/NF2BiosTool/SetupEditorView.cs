@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -284,22 +285,24 @@ namespace NF2BiosTool
             try { settings = actions.Settings != null ? actions.Settings() : new HashSet<int>(); } catch (Exception) { settings = new HashSet<int>(); }
             try { customPages = actions.CustomPages != null ? actions.CustomPages() : new HashSet<int>(); } catch (Exception) { customPages = new HashSet<int>(); }
             filling = true;
-            tree.Items.Clear();
-            if (model != null)
+            if (model == null) tree.Items.Clear();
+            else
             {
+                var nodes = new List<TreeViewItem>();
                 if (page < 0 || !model.Pages().Any(p => p.Key == page)) page = model.MainPage;
                 var seen = new HashSet<int>();
                 if (model.Tabbed)
                 {
                     // tabbed setup (ASUS): one root per tab, in tab order
                     foreach (var tab in model.Tabs)
-                        if (!seen.Contains(tab.Page)) tree.Items.Add(Node(tab.Page, "Tab: " + tab.Label, seen));
+                        if (!seen.Contains(tab.Page)) nodes.Add(Node(tab.Page, "Tab: " + tab.Label, seen));
                 }
-                else tree.Items.Add(Node(model.MainPage, "Main menu", seen));
+                else nodes.Add(Node(model.MainPage, "Main menu", seen));
                 // pages nothing on the tree opens (orphans, custom pages whose entry is hidden)
                 foreach (var p in model.Pages().Where(p => p.Key != 0 && !seen.Contains(p.Key)))
-                    tree.Items.Add(Node(p.Key, p.Value, seen));
-                if (model.Items.Any(i => i.Page == 0)) tree.Items.Add(Node(0, "Hidden items", seen));
+                    nodes.Add(Node(p.Key, p.Value, seen));
+                if (model.Items.Any(i => i.Page == 0)) nodes.Add(Node(0, "Hidden items", seen));
+                ShowNodes(nodes);
                 var previous=folder;
                 folder=null;
                 string path=previous?.ExtensionPath;
@@ -312,6 +315,38 @@ namespace NF2BiosTool
             }
             filling = false;
             ShowRows(keep);
+        }
+
+        /// <summary>Most edits leave the pages as they are: then the shown nodes stay and take over what changed, which is much quicker.</summary>
+        private void ShowNodes(List<TreeViewItem> nodes)
+        {
+            if (SameNodes(tree.Items, nodes)) { UpdateNodes(tree.Items, nodes); return; }
+            tree.Items.Clear();
+            foreach (var n in nodes) tree.Items.Add(n);
+        }
+
+        private static bool SameNodes(IList shown, IList nodes)
+        {
+            if (shown.Count != nodes.Count) return false;
+            for (int k = 0; k < nodes.Count; k++)
+            {
+                TreeViewItem a = (TreeViewItem)shown[k], b = (TreeViewItem)nodes[k];
+                var entry = b.Tag as ScreenItem;
+                if (entry != null ? (a.Tag as ScreenItem)?.ExtensionPath != entry.ExtensionPath : !Equals(a.Tag, b.Tag)) return false;
+                if (!SameNodes(a.Items, b.Items)) return false;
+            }
+            return true;
+        }
+
+        private static void UpdateNodes(IList shown, IList nodes)
+        {
+            for (int k = 0; k < nodes.Count; k++)
+            {
+                TreeViewItem a = (TreeViewItem)shown[k], b = (TreeViewItem)nodes[k];
+                a.Tag = b.Tag;
+                if (!Equals(a.Header, b.Header)) a.Header = b.Header;
+                UpdateNodes(a.Items, b.Items);
+            }
         }
 
         private TreeViewItem Node(int p, string title, HashSet<int> seen)
@@ -337,7 +372,7 @@ namespace NF2BiosTool
             child.Selected+=(sender,args)=>{
                 if (filling || args.OriginalSource!=child) return;
                 page=host;
-                folder=entry;
+                folder=(ScreenItem)child.Tag;   // as the last Reload read it
                 filling=true;
                 search.Text="";
                 filling=false;
@@ -459,12 +494,37 @@ namespace NF2BiosTool
             filling = true;
             columns.First.Header = InExtension ? "#" : "F000";
             columns.Page.Visibility = rows.Select(r => r.PageText).Distinct().Count() > 1 ? Visibility.Visible : Visibility.Collapsed;
-            grid.ItemsSource = rows;
-            grid.SelectedItems.Clear();
-            foreach (var r in rows.Where(r => keep.Contains(r.Offset))) grid.SelectedItems.Add(r);
+            rows = Show(rows);
+            var select = rows.Where(r => keep.Contains(r.Offset)).ToList();
+            if (!select.SequenceEqual(grid.SelectedItems.OfType<SetupEditorRow>()))
+            {
+                grid.SelectedItems.Clear();
+                foreach (var r in select) grid.SelectedItems.Add(r);
+            }
             if (InExtension && grid.SelectedItems.Count==0 && rows.Count>0) grid.SelectedIndex=0;
             filling = false;
             ShowPanel();
+        }
+
+        private string shownRows;   // the page or search the rows of the table belong to
+
+        /// <summary>
+        /// Puts the rows in the table and returns the ones it holds. The same number of rows of the same page are written
+        /// into those already there: only the cells that differ are drawn again, and the table stays where it is.
+        /// </summary>
+        private List<SetupEditorRow> Show(List<SetupEditorRow> rows)
+        {
+            string what = InExtension ? "extension " + folder.ExtensionPath : search.Text.Trim().Length > 0 ? "search " + search.Text.Trim() : "page " + page;
+            var there = grid.ItemsSource as List<SetupEditorRow>;
+            bool same = there != null && what == shownRows && there.Count == rows.Count && grid.Items.SortDescriptions.Count == 0;
+            shownRows = what;
+            if (!same) { grid.ItemsSource = rows; return rows; }
+            for (int k = 0; k < rows.Count; k++)
+            {
+                there[k].Item = rows[k].Item;
+                there[k].CopyCells(rows[k]);
+            }
+            return there;
         }
 
         private bool Matches(ScreenItem i, string q)

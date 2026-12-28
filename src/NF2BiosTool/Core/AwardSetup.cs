@@ -378,6 +378,7 @@ namespace NF2BiosTool.Core
             int end = Math.Min(system.Length, 0x20000) - 24;
             for (int p = 0; p < end; p++)
             {
+                if (system[p] != 0xBF) continue;
                 // mov di,imm8 00 / call rel16, four times in a row
                 bool hit = true;
                 for (int k = 0; k < 4 && hit; k++)
@@ -445,7 +446,7 @@ namespace NF2BiosTool.Core
                     item.TextsInSystemBios = LayoutFormat.Current.TextsInSystemBios(systemBios, o);
                     item.Name = strings.Get(item.NameWord, item.TextsInSystemBios);
                     // the parts of the date and time have only codes for a label
-                    if (item.Name.Length < 3 || item.Name.StartsWith("(string "))
+                    if (item.Name.Length < 3 || item.Name.StartsWith("(string ", StringComparison.Ordinal))
                     {
                         string part = TweaksMenu.CodeLabel("", item.CmosIndex, item.CmosMask);
                         if (part.Contains(": ")) item.Name = part;
@@ -527,16 +528,17 @@ namespace NF2BiosTool.Core
 
         private static List<KeyValuePair<int, int>> TryRangeTable(byte[] sb, int o)
         {
-            var ranges = new List<KeyValuePair<int, int>>();
+            // tried at every offset of the segment, so nothing is allocated until a range is found
+            List<KeyValuePair<int, int>> ranges = null;
             int p = o;
             while (p + 2 <= 0x10000)
             {
                 int a = Word(sb, F000 + p);
-                if (a == 0xFFFF) return ranges;
+                if (a == 0xFFFF) return ranges ?? new List<KeyValuePair<int, int>>();
                 if (a == 0)
                 {
                     // separators only between ranges
-                    if (ranges.Count == 0) return null;
+                    if (ranges == null) return null;
                     p += 2;
                     continue;
                 }
@@ -544,6 +546,7 @@ namespace NF2BiosTool.Core
                 int b = Word(sb, F000 + p + 2);
                 if (b < a || (b - a) % SetupItem.RecordSize != 0 || b - a > 0x2000) return null;
                 if (b > a && !LooksLikeRecord(sb, F000 + a)) return null;
+                if (ranges == null) ranges = new List<KeyValuePair<int, int>>();
                 ranges.Add(new KeyValuePair<int, int>(a, b));
                 if (ranges.Count > 64) return null;
                 p += 4;
@@ -574,8 +577,7 @@ namespace NF2BiosTool.Core
         // number independently of the BIOS revision, date and POST title.
         internal static bool An7SelectorConflict(byte[] system, int index, int mask) =>
             index == 0x47 && (mask & 0x80) != 0 &&
-            BiosInfo.Read(system, null).Any(field => field.Key == "id" &&
-                field.Value.Split('-').Contains("6A61BA1DC", StringComparer.OrdinalIgnoreCase));
+            BiosInfo.ReadId(system)?.Value.Split('-').Contains("6A61BA1DC", StringComparer.OrdinalIgnoreCase) == true;
 
         private void BuildMap(byte[] system)
         {

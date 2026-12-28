@@ -738,6 +738,7 @@ namespace NF2BiosTool.Core
                     return value;
             }
             if (port == 0x5504 && busAddress >> 1 == Sensors >> 1 && (busRegister == 5 || busRegister > 0x40 && busRegister < 0x47)) return 0; // no alarms, the case is closed
+            if (port == 0x44EC) return 0x40;               // a pin of the ASUS boards, low = no full-screen logo
             if (port >= 0x4000 && port < 0x4500) return 0;
             return size == 8 ? 0xFF : size == 16 ? 0xFFFF : 0xFFFFFFFF;
         }

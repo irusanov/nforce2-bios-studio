@@ -1,0 +1,11 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<SetupColors version="1">
+  <Color role="Normal" text="White" background="Black" />
+  <Color role="Highlight" text="White" background="Black" />
+  <Color role="Selection" text="White" background="Red" />
+  <Color role="Warning" text="Cyan" background="Black" />
+  <Color role="Menu bar" text="Light gray" background="Black" />
+  <Color role="Help" text="Light gray" background="Black" />
+  <Color role="Read-only" text="Light gray" background="Black" />
+  <Color role="Active tab" text="Yellow" background="Red" />
+</SetupColors>
