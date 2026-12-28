@@ -29,9 +29,12 @@ namespace NF2BiosTool.Core
             public readonly int[] Code;
             public readonly int At;
             public readonly byte[] Stock, Kept;
+            /// <summary>The code can be there this many times. Then every copy is edited.</summary>
+            public readonly int Copies;
 
-            public Edit(Where module, string code, int at, string stock, string kept)
+            public Edit(Where module, string code, int at, string stock, string kept, int copies = 1)
             {
+                Copies = copies;
                 Module = module;
                 Code = code.Split(' ').Select(x => x == "??" ? Any : Convert.ToInt32(x, 16)).ToArray();
                 At = at;
@@ -51,20 +54,21 @@ namespace NF2BiosTool.Core
                 return true;
             }
 
-            /// <summary>Offset of the edited bytes, -1 if the code is missing or there more than once.</summary>
-            public int Find(byte[] data, out bool kept)
+            /// <summary>Offsets of the edited bytes, none if the code is missing or there too often. kept = all of them have the changed code.</summary>
+            public List<int> Find(byte[] data, out bool kept)
             {
-                int found = -1;
-                kept = false;
+                var found = new List<int>();
+                kept = true;
                 // The boot block is in the last 64 KB
                 for (int p = Module == Where.Boot && data != null ? Math.Max(0, data.Length - 0x10000) : 0; data != null && p + Code.Length <= data.Length; p++)
                 {
                     bool now = Matches(data, p, Kept);
                     if (!now && !Matches(data, p, Stock)) continue;
-                    if (found >= 0) return -1;
-                    found = p + At;
-                    kept = now;
+                    found.Add(p + At);
+                    kept &= now;
                 }
+                if (found.Count > Copies) found.Clear();
+                kept &= found.Count > 0;
                 return found;
             }
         }
@@ -91,8 +95,8 @@ namespace NF2BiosTool.Core
             new Board { NoDefault = true, Edits = new[] { new Edit(Where.Extension, AbitItem + " B4 40 77 02 32 E4 8A 86 15 03 24 BF 0A C4 88 86 15 03 58 8D 36", 8,
                 "50 66 B8 01 00 00 00 0F A2 24 F0 3C 50 77 11 58 3C 10 75 04 B0 0F EB 09 3C 12 75 05 B0 10 EB 01 58 50 3C 0F",
                 "66 B9 15 00 01 C0 0F 32 66 C1 E8 10 24 08 C0 E0 03 80 E4 0F 0A C4 8A A6 15 03 80 E4 B0 0A C4 88 86 15 03 C3"), AbitCheck } },
-            // ASUS: CMOS 55h / test al,10h / jne menu / clock chip 6Eh register 2
-            new Board { Edits = new[] { new Edit(Where.Boot, "B0 55 BC ?? ?? E9 ?? ?? ?? ?? A8 10 75 53 B3 6E B0 02 BF", 12, "75 53", "90 90") } },
+            // ASUS: CMOS 55h / test al,10h / jne menu / clock chip 6Eh register 2. Older A7N8X and A7N8X-X BIOSes (up to 1005) have it twice
+            new Board { Edits = new[] { new Edit(Where.Boot, "B0 55 BC ?? ?? E9 ?? ?? ?? ?? A8 10 75 53 B3 6E B0 02 BF", 12, "75 53", "90 90", 2) } },
             // MSI: and ax,0Fh / je default / mov si,table
             new Board { Edits = new[] { new Edit(Where.Boot, "83 E0 0F 74 65 BE ?? ?? 03 F0 2E 8A 24 B3 36 B0 24", 3, "74", "EB") } },
             // EPoX: cmp al,0 / jne set / stc / jmp si
@@ -109,7 +113,7 @@ namespace NF2BiosTool.Core
         private static Board Find(byte[] sys, byte[] ext, byte[] image)
         {
             bool kept;
-            return Boards.FirstOrDefault(b => b.Edits.All(e => e.Find(Data(e, sys, ext, image), out kept) >= 0));
+            return Boards.FirstOrDefault(b => b.Edits.All(e => e.Find(Data(e, sys, ext, image), out kept).Count > 0));
         }
 
         /// <summary>The code that sets the pins is known. sys, ext = the system BIOS and awardext.rom, image = the whole image (for the boot block).</summary>
@@ -149,8 +153,7 @@ namespace NF2BiosTool.Core
             {
                 bool kept;
                 byte[] data = Data(edit, sys, ext, image);
-                int at = edit.Find(data, out kept);
-                (keep ? edit.Kept : edit.Stock).CopyTo(data, at);
+                foreach (int at in edit.Find(data, out kept)) (keep ? edit.Kept : edit.Stock).CopyTo(data, at);
             }
         }
     }

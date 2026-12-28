@@ -969,6 +969,13 @@ startup, before Setup opens and before the OS loads, also on a locked CPU. On an
   starts from the pins. The patch turns that part off: every CPU starts with its stock multiplier and is then switched. Each board family needs its
   own few bytes for that, listed in `Core/MultiplierPins.cs`.
 - On "Default" or "Auto" the CPU keeps its own multiplier. ASUS boards have a separate item for it: "CPU Frequency Multiple Setting" must be on Menu.
+- ASUS A7N8X boards use the same multiplier codes (FIDs) as Abit but keep only four of the five bits, because the board drives only four of the CPU's
+  multiplier pins. So their list ends at 12.5x. The patch switches the CPU itself and doesn't need the pins, so the tool also makes that list longer: 30 multipliers from 5x
+  to 24x. "CPU Frequency Multiple" gets the fifth bit (CMOS 55h, 1Fh), "CPU Frequency Multiple Setting" moves to the next free one (20h), and on Auto the
+  item shows the CPU's startup multiplier correctly above 12.5x too. After flashing, choose the multiplier again: a setting saved by the old BIOS is read as Auto.
+  If an image already has the patch with the short list, the card shows *Update available*. *Don't set from Setup* and *Remove patch* bring the short list back;
+  load the Setup defaults after flashing that, because the same CMOS bits then mean something else. If the list can't be made longer, for example because no CMOS bits are free,
+  it stays at 12.5x and everything else works as before. The code is in `Core/MultiplierList.cs`. Simulated on 31 A7N8X, A7N8X-X and A7N8X-E images, not flashed yet.
   Abit boards have no such option, so the CPU follows the setting from the first start on, x7.5 on the AN7 after loading the defaults.
 - On these Abit boards the check that compares the "CPU Operating Speed" with the measured one is off, because the measured one is the startup speed.
 - Other BIOSes, such as the NF7-S2G's, get an item "CPU Multiplier" (Auto, 5x to 24x) on the first Setup page with room. It can be moved or renamed. If it is

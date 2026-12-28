@@ -16,12 +16,12 @@ namespace NF2BiosTool.Core
         private const string Help = "Sets the multiplier while the PC starts, also on locked CPUs. Auto keeps the CPU's own. Set a Vcore that suits it first.";
         private const int VisibleRows = 18;     // lines of a page before it scrolls
 
-        private static readonly string[] Multipliers =
+        internal static readonly string[] Multipliers =
         {
             "x5.0", "x5.5", "x6.0", "x6.5", "x7.0", "x7.5", "x8.0", "x8.5", "x9.0", "x9.5", "x10.0", "x10.5", "x11.0", "x11.5", "x12.0", "x12.5",
             "x13.0", "x13.5", "x14.0", "x15.0", "x16.0", "x16.5", "x17.0", "x18.0", "x19.0", "x20.0", "x21.0", "x22.0", "x23.0", "x24.0"
         };
-        private static readonly byte[] Fids =
+        internal static readonly byte[] Fids =
         {
             0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x00, 0x01, 0x02, 0x03,
             0x14, 0x15, 0x16, 0x18, 0x1A, 0x1B, 0x1C, 0x1D, 0x11, 0x13, 0x17, 0x19, 0x1E, 0x1F
@@ -53,7 +53,7 @@ namespace NF2BiosTool.Core
                 // The half steps tell it from memory timings, which are plain numbers
                 if (options.Where((o, i) => fids[i] != MultiplierSmi.NoFid && o.Contains(".5")).Count() < 5) continue;
 
-                int first = item.Min, mask = item.CmosMask;
+                int first = item.Min, mask = item.CmosMask, from = 0;
                 if (!fids.Contains(MultiplierSmi.NoFid) && !MultiplierPins.NoDefault(sys, ext, image))
                 {
                     // Every option is a multiplier: it only counts while the item before it is not on Auto (ASUS)
@@ -61,9 +61,14 @@ namespace NF2BiosTool.Core
                     if (gate == null) continue;
                     first += gate.CmosMask / (item.CmosMask & -item.CmosMask);
                     mask |= gate.CmosMask;
+                    if (first == MultiplierSmi.LongFrom)      // the longer list of MultiplierList
+                    {
+                        from = first;
+                        first = 0;
+                    }
                     if (first + options.Count > MultiplierSmi.MaxOptions) continue;
                 }
-                var choice = new MultiplierSmi.SetupChoice { Index = item.CmosIndex, Mask = mask };
+                var choice = new MultiplierSmi.SetupChoice { Index = item.CmosIndex, Mask = mask, From = from };
                 fids.CopyTo(choice.Fids, first);
                 // Without a multiplier above 12.5x the board only sets the lower four pins: on some CPUs "5.0x" then means 13x
                 if (fids.All(f => f == MultiplierSmi.NoFid || f < 0x10)) choice.Same = 0x0F;
@@ -112,7 +117,7 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>"x11.5", "X 11", "11.5x", "11.5" or "12.5x/13.0x" (the first one) -> FID. Other texts and multipliers below 5x: NoFid.</summary>
-        private static byte Fid(string option)
+        internal static byte Fid(string option)
         {
             string text = option.Split('/')[0].Trim().ToLowerInvariant().Trim('x', ' ');
             if (text.EndsWith(".5") || text.EndsWith(".0")) text = "x" + text;

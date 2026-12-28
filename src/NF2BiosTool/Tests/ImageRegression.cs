@@ -347,6 +347,11 @@ static class ImageRegression
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestBootHidden(File.ReadAllBytes(file), Path.GetFileName(file)); }
             return;
         }
+        if (args[0] == "asusmultiplier") // asusmultiplier, then ASUS A7N8X images: the longer multiplier list
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestMultiplierList(File.ReadAllBytes(file)); }
+            return;
+        }
         if (args[0] == "bpl")        // bpl, Library/BPL, then Award images: BPLs converted to another F000 address
         {
             TestBplAddresses(args[1], args.Skip(2).ToArray());
@@ -508,6 +513,7 @@ static class ImageRegression
         {
             var asus = File.ReadAllBytes(args[3]);
             TestTabbedAward(asus);
+            TestMultiplierList(asus);
             TestTabChanges(asus, Path.Combine(args[1], ".."));
             TestTabRemoval(asus);
             TestTabNames(asus, "ASUS");
@@ -2575,6 +2581,48 @@ static class ImageRegression
             check("CPU Multiplier stays on its CMOS bits when the extension is rebuilt");
         }
         finally { TweaksMenu.PageModuleSource = source; UpperCmos.Current = upper; }
+    }
+
+    /// <summary>The multiplier list of ASUS boards made longer (12.5x to 24x), read back by the patch, and restored.</summary>
+    static void TestMultiplierList(byte[] stock)
+    {
+        var source = TweaksMenu.PageModuleSource;
+        var upper = UpperCmos.Current;
+        var layout = LayoutFormat.Current;
+        try
+        {
+            var bios = AwardBios.Load(stock);
+            Func<ushort, AwardModule> module = id => bios.Modules.Single(m => m.TypeId == id);
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            UpperCmos.Current = UpperCmos.Detect(bios.SystemModule.GetData());
+            LayoutFormat.Current = LayoutFormat.FromAwardext(module(0x407F).GetData());
+            byte[] sys = bios.SystemModule.GetData(), lang = module(0x4029).GetData(), ext = module(0x407F).GetData(), smm = module(MultiplierSmi.SmmModuleId).GetData();
+            byte[] oldSys = (byte[])sys.Clone(), oldLang = (byte[])lang.Clone(), oldExt = (byte[])ext.Clone();
+            Func<AwardSetup> cmos = () => AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios));
+            Func<MultiplierSmi.SetupChoice> native = () => MultiplierItem.Native(sys, lang, ext, bios.BootImage(), cmos());
+
+            var narrow = native();
+            string why = MultiplierList.Check(sys, lang, ext, cmos());
+            Check(narrow != null && narrow.From == 0 && why == null, "ASUS multiplier list can be made longer" + (why == null ? "" : ": " + why));
+            MultiplierList.Extend(sys, ref lang, ext, cmos());
+            int length = lang.Length;
+            var choice = native();
+            Check(MultiplierList.IsLong(sys, ext) && choice != null && choice.From == MultiplierSmi.LongFrom && choice.Index == narrow.Index && MultiplierList.Check(sys, lang, ext, cmos()) != null &&
+                choice.Fids.Take(30).Distinct().Count() == 30 && choice.Fids[0] == 0x04 && choice.Fids[15] == 0x03 && choice.Fids[19] == 0x18, "ASUS multiplier list from 5x to 24x");
+
+            choice.Tasks = MultiplierPost.Install(sys, MultiplierSmi.Detect(smm, null, true).Port, choice.MarkIndex, choice.Mark);
+            choice.Mhz = MultiplierPost.ClockAt(sys);
+            var read = MultiplierSmi.Detect(MultiplierSmi.ApplySetup(smm, true, choice), null, true);
+            Check(read.State == MultiplierSmi.State.Applied && read.Setup != null && read.Setup.SameAs(choice), "ASUS multiplier patch reads the longer list");
+
+            MultiplierPost.Remove(sys, choice.Tasks);
+            MultiplierList.Restore(sys, ref lang, ext);
+            var back = native();
+            Check(sys.SequenceEqual(oldSys) && ext.SequenceEqual(oldExt) && back != null && back.SameAs(narrow), "ASUS multiplier list restored");
+            MultiplierList.Extend(sys, ref lang, ext, cmos());
+            Check(lang.Length == length, "ASUS multiplier list made longer again without new texts");
+        }
+        finally { TweaksMenu.PageModuleSource = source; UpperCmos.Current = upper; LayoutFormat.Current = layout; }
     }
 
     // Two official images with the same build at different addresses must turn into each other byte for byte.

@@ -51,6 +51,7 @@ namespace NF2BiosTool.Core
         private const byte SwitchCommand = 0xB0, OneByteCommand = 0x60, AcpiOnCommand = 0xA1;
         internal const byte PostCommand = 0xB1;
         internal const int MaxOptions = 48;
+        internal const int LongFrom = 0x20;
         internal const byte NoFid = 0xFF;
 
         // Room between the end of the module and the stack top: the handler builds the 960-byte microcode update 100h below the stack
@@ -75,6 +76,8 @@ namespace NF2BiosTool.Core
             public int First, Check;
             /// <summary>FID for each option, NoFid = keep the startup multiplier.</summary>
             public byte[] Fids = Enumerable.Repeat(NoFid, MaxOptions).ToArray();
+            /// <summary>The option value Fids starts with: 0, or LongFrom for a list whose "Menu" bit is above five bits (MultiplierList). Smaller values keep the startup multiplier.</summary>
+            public int From;
             /// <summary>FID bits to compare with the startup FID.</summary>
             public int Same = 0x1F;
             /// <summary>The item is the tool's own "CPU Multiplier", which also holds the mark.</summary>
@@ -88,7 +91,7 @@ namespace NF2BiosTool.Core
             public bool SameAs(SetupChoice other)
             {
                 return Index == other.Index && Mask == other.Mask && MarkIndex == other.MarkIndex && Mark == other.Mark && First == other.First &&
-                       Check == other.Check && Same == other.Same && Fids.SequenceEqual(other.Fids);
+                       Check == other.Check && Same == other.Same && From == other.From && Fids.SequenceEqual(other.Fids);
             }
         }
 
@@ -170,7 +173,7 @@ namespace NF2BiosTool.Core
         {
             var info = Detect(smm, null, isNForce2);
             if (info.State == State.Unsupported) throw new InvalidOperationException(info.ToString());
-            if (choice.Mask <= 0 || choice.Mask > 0xFF || choice.Mark == 0 || (choice.Mark & (choice.Mark - 1)) != 0 || choice.Fids.Length != MaxOptions ||
+            if (choice.Mask <= 0 || choice.Mask > 0xFF || choice.Mark == 0 || (choice.Mark & (choice.Mark - 1)) != 0 || choice.Fids.Length != MaxOptions || (choice.From != 0 && choice.From != LongFrom) ||
                 (choice.OwnItem && (choice.Mask & choice.Mark) != 0) || choice.MarkIndex < choice.First || choice.MarkIndex >= choice.Check || choice.Check > 0xFE)
                 throw new ArgumentException("The multiplier patch needs a CMOS bit in a byte with a checksum.");
             byte[] stock = Strip(smm) ?? smm;
@@ -188,7 +191,10 @@ namespace NF2BiosTool.Core
                 if (smm[at.Table + i * 3] != PostCommand) continue;
                 int p = Word(smm, at.Table + i * 3 + 1) - PostEntry + Code.Length;
                 if (p < 0 || p + PostEntry - Code.Length > smm.Length) return null;
-                return ReadChoice(smm, p, p + PostMhzAt - Code.Length);
+                var choice = ReadChoice(smm, p, p + PostMhzAt - Code.Length);
+                int limit = p + PostLimitAt - Code.Length;
+                if (choice != null && limit + 4 <= smm.Length && smm[limit] == 0x3C && smm[limit + 1] == LongFrom && smm[limit + 2] == 0x0F && smm[limit + 3] == 0x82) choice.From = LongFrom;
+                return choice;
             }
             return null;
         }
@@ -305,6 +311,14 @@ namespace NF2BiosTool.Core
                 foreach (int i in SetupOriginAt) SetWord(d, code + i, Word(d, code + i) + code);
                 foreach (int i in SetupPortAt) SetWord(d, code + i, Word(d, code + i) + (at.Port & 0xFF00));
                 WriteChoice(d, p, setup, code + PostMhzAt);
+                if (setup.From != 0)
+                {
+                    // cmp al,options / jae out / movzx si,al / mov bl,cs:[si+fids]
+                    int limit = code + PostLimitAt;
+                    d[limit + 1] = (byte)setup.From;
+                    d[limit + 3] = 0x82;                                    // jb
+                    SetWord(d, limit + 12, Word(d, limit + 12) - setup.From);
+                }
             }
 
             if (acpiOn >= 0)

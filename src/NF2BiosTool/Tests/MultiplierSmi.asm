@@ -553,6 +553,7 @@ postcmd:
         and al, [cs:p_mask]
         mov cl, [cs:p_shift]
         shr al, cl
+.limit:                           ; for a list that starts at option 20h, MultiplierSmi.cs makes this cmp al,20h / jb .out and moves p_fids below back by 20h
         cmp al, p_end - p_fids
         jae .out
         movzx si, al

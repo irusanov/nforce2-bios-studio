@@ -56,7 +56,7 @@ def labels(tail, *names):
             listing = f.read()
     entry = {}
     for name in names:
-        after = re.split(r"(?m)^ *\d+ +%s:" % name, listing)[1]
+        after = re.split(r"(?m)^ *\d+ +%s:" % re.escape(name), listing)[1]
         entry[name] = int(re.search(r"(?m)^ *\d+ ([0-9A-F]{8}) ", after).group(1), 16)
     return entry
 
@@ -66,7 +66,7 @@ def main():
     code, origin, ports = relocatable(split, "SETUP")
     ami, ami_origin, ami_ports = relocatable(split, "AMI")
     both, both_origin, both_ports = relocatable(split, "SETUP AMI")
-    entry = labels("SETUP", "fidcmd", "fidchg", "acpion", "v_acpi", "setup_tail", "p_tasks", "postcmd", "v_mhz")
+    entry = labels("SETUP", "fidcmd", "fidchg", "acpion", "v_acpi", "setup_tail", "p_tasks", "postcmd", ".limit", "v_mhz")
     entry.update(labels("AMI", "a_next", "amientry", "a_acpi", "a_ret"))
     both_entry = labels("SETUP AMI", "setup_tail", "p_tasks", "postcmd", "v_mhz", "a_next", "amientry", "a_acpi", "a_ret")
     assert both_entry["setup_tail"] == split
@@ -83,7 +83,7 @@ def main():
                 "namespace NF2BiosTool.Core\n{\n    public static partial class MultiplierSmi\n    {\n"
                 "        private const int SwitchEntry = 0x%X, OneByteEntry = 0x%X, AcpiOnEntry = 0x%X, AcpiOnNext = 0x%X;\n" %
                 (entry["fidchg"], entry["fidcmd"], entry["acpion"], entry["v_acpi"]) +
-                "        private const int PostEntry = 0x%X, PostTasksAt = 0x%X, PostMhzAt = 0x%X;\n" % (entry["postcmd"], entry["p_tasks"], entry["v_mhz"]) +
+                "        private const int PostEntry = 0x%X, PostTasksAt = 0x%X, PostMhzAt = 0x%X, PostLimitAt = 0x%X;\n" % (entry["postcmd"], entry["p_tasks"], entry["v_mhz"], entry[".limit"]) +
                 "        private const int AmiNextAt = 0x%X, AmiEntry = 0x%X, AmiReturn = 0x%X, AmiAcpiOnAt = 0x%X;\n" %
                 (entry["a_next"], entry["amientry"], entry["a_ret"], entry["a_acpi"] + 1) +
                 "        private const int AmiSetupTasksAt = 0x%X, AmiSetupMhzAt = 0x%X, AmiSetupNextAt = 0x%X, AmiSetupEntry = 0x%X, AmiSetupReturn = 0x%X, AmiSetupAcpiOnAt = 0x%X;\n" %

@@ -3963,7 +3963,38 @@ namespace NF2BiosTool
                 MultiplierButton.Content = "Update multiplier patch";
                 MultiplierButton.IsEnabled = true;
             }
+            else if (info.State == MultiplierSmi.State.Applied && info.Setup != null && !info.Setup.OwnItem && MultiplierListProblem(award) == null)
+            {
+                MultiplierCard.State = "Update available: the multiplier list in Setup can go up to 24x instead of 12.5x. After flashing, choose the multiplier again. " + MultiplierCard.State;
+                MultiplierCard.Status = PatchStatus.Update;
+                MultiplierButton.Content = "Update multiplier patch";
+                MultiplierButton.IsEnabled = true;
+            }
             if (why != null) MultiplierCard.State += " Setting the multiplier from Setup is not available: " + why;
+        }
+
+        /// <summary>Null if the BIOS's own multiplier list can be made longer (ASUS), otherwise the reason why not.</summary>
+        private string MultiplierListProblem(AwardBios award)
+        {
+            return MultiplierList.Check(SafeData(award.SystemModule), SafeData(LanguageModule(award)), SafeData(ExtModule(award)), setup,
+                pendingExtension == null ? null : pendingExtension.Settings);
+        }
+
+        /// <summary>
+        /// Makes the BIOS's own multiplier list longer. Replaces the text module and awardext.rom; the system BIOS stays a copy, sys, for ReplaceMultiplier.
+        /// Returns the choice for the longer list. previous = the installed one.
+        /// </summary>
+        private MultiplierSmi.SetupChoice ExtendMultiplierList(AwardBios award, byte[] sys, MultiplierSmi.SetupChoice previous)
+        {
+            AwardModule langModule = LanguageModule(award), extModule = ExtModule(award);
+            byte[] lang = langModule.GetData(), ext = extModule.GetData();
+            var staged = pendingExtension == null ? null : pendingExtension.Settings;
+            MultiplierList.Extend(sys, ref lang, ext, setup, staged);
+            var choice = MultiplierItem.Native(sys, lang, ext, award.BootImage(), AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(award)), staged, previous);
+            if (choice == null) throw new InvalidOperationException("The longer multiplier list could not be read back.");
+            bios.ReplaceModule(langModule, lang, null);
+            bios.ReplaceModule(extModule, ext, null);
+            return choice;
         }
 
         private static AwardModule ExtModule(AwardBios award) { return award.Modules.FirstOrDefault(m => m.TypeId == 0x407F); }
@@ -4062,11 +4093,12 @@ namespace NF2BiosTool
         }
 
         /// <summary>Restores what ReplaceMultiplier can change.</summary>
-        private static Action MultiplierUndo(AwardBios award)
+        private Action MultiplierUndo(AwardBios award)
         {
             var undo = SmmModule(award).SaveState() + award.SystemModule.SaveState() + award.SaveBootState();
-            var ext = ExtModule(award);
-            return ext == null ? undo : undo + ext.SaveState();
+            foreach (var module in new[] { ExtModule(award), LanguageModule(award) })
+                if (module != null) undo += module.SaveState();
+            return undo;
         }
 
         private void MultiplierSetupButton_Click(object sender, RoutedEventArgs e)
@@ -4143,21 +4175,24 @@ namespace NF2BiosTool
             // Where the BIOS's own item can be off, the CPU then keeps its multiplier. ASUS has a separate item for that
             string off = options.FirstOrDefault(o => o.Trim().EndsWith("Default") || o.Trim() == "Auto");
             bool menu = (choice.Mask & ~item.CmosMask) != 0;
-            string counts = menu ? "It only counts while 'CPU Frequency Multiple Setting', the item before it, is on Menu. On Auto the CPU keeps its own multiplier."
+            bool longer = MultiplierListProblem(award) == null;
+            string counts = menu ? "It only counts while the item before it, 'CPU Frequency Multiple Setting' on a stock BIOS, is on Menu. On Auto the CPU keeps its own multiplier."
                 : off != null ? "On '" + off.Trim() + "' the CPU keeps its own multiplier."
                 : "It counts from the first start on: the CPU then runs at whatever '" + name + "' is set to, also after loading the defaults ('" + standard + "').";
             if (!Dialogs.Confirm(this, "Set the multiplier from Setup",
                     "'" + name + "' in Setup will also work on a multiplier-locked CPU. The BIOS switches to it during startup, before Setup opens and before Windows. " +
                     "The board no longer sets the CPU's multiplier pins from it. An unlocked CPU also starts with its stock multiplier and is then switched." + nl + nl +
                     counts + nl + nl +
+                    (longer ? "The BIOS's own list ends at 12.5x. It gets the multipliers up to 24x too. After flashing, set the multiplier again: an old setting is read as Auto." + nl + nl : "") +
                     "If a start hangs right after the switch, the next one keeps the CPU's own multiplier, so you can pick another value in Setup. A multiplier that only fails later has to be changed in Setup." + nl + nl +
                     MultiplierTested, "Add", "Cancel")) return;
             Action undo = MultiplierUndo(award);
             try
             {
+                if (longer) choice = ExtendMultiplierList(award, sys, null);
                 ReplaceMultiplier(award, smm, sys, info, choice);
                 if (!FitMultiplier(award, smm, ref undo)) return;
-                Log(string.Format("Multiplier patch now takes the multiplier from '{0}' (CMOS {1:X2}h/{2:X2}h, mark {3:X2}h/{4:X2}h)", name, choice.Index, choice.Mask, choice.MarkIndex, choice.Mark));
+                Log(string.Format("Multiplier patch now takes the multiplier from '{0}' (CMOS {1:X2}h/{2:X2}h, mark {3:X2}h/{4:X2}h)", name, choice.Index, choice.Mask, choice.MarkIndex, choice.Mark) + (longer ? ", list extended to 24x" : ""));
             }
             catch (Exception ex)
             {
@@ -4176,11 +4211,25 @@ namespace NF2BiosTool
             if (!info.Setup.OwnItem)
             {
                 var smm = SmmModule(award);
-                var undo = MultiplierUndo(award);
+                Action undo = MultiplierUndo(award);
                 try
                 {
-                    ReplaceMultiplier(award, smm, award.SystemModule.GetData(), info, null);
-                    Log("Multiplier patch: no longer takes the multiplier from Setup at startup");
+                    byte[] sys = award.SystemModule.GetData();
+                    bool shorter = MultiplierList.IsLong(sys, SafeData(ExtModule(award)));
+                    if (shorter)
+                    {
+                        // Without the patch the BIOS's own code reads the item again, which only knows its own list
+                        AwardModule langModule = LanguageModule(award), extModule = ExtModule(award);
+                        byte[] lang = langModule.GetData(), ext = extModule.GetData();
+                        MultiplierList.Restore(sys, ref lang, ext);
+                        bios.ReplaceModule(langModule, lang, null);
+                        bios.ReplaceModule(extModule, ext, null);
+                    }
+                    ReplaceMultiplier(award, smm, sys, info, null);
+                    if (!FitMultiplier(award, smm, ref undo, "multiplier list")) return true;
+                    Log("Multiplier patch: no longer takes the multiplier from Setup at startup" + (shorter ? ", the list ends at 12.5x again" : ""));
+                    if (shorter)
+                        Dialogs.Show(this, "The multiplier list in Setup is back to the BIOS's own one, up to 12.5x. It reads the saved setting differently, so load the Setup defaults after flashing.", "Multiplier patch");
                 }
                 catch (Exception ex)
                 {
@@ -4277,9 +4326,11 @@ namespace NF2BiosTool
                 Action back = MultiplierUndo(award);
                 try
                 {
-                    ReplaceMultiplier(award, module, award.SystemModule.GetData(), info, info.Setup);
+                    byte[] sys = award.SystemModule.GetData();
+                    bool longer = !info.Setup.OwnItem && MultiplierListProblem(award) == null;
+                    ReplaceMultiplier(award, module, sys, info, longer ? ExtendMultiplierList(award, sys, info.Setup) : info.Setup);
                     if (!FitMultiplier(award, module, ref back)) return;
-                    Log("Multiplier patch updated, it still takes the multiplier from Setup");
+                    Log("Multiplier patch updated, it still takes the multiplier from Setup" + (longer ? ". The list now goes up to 24x" : ""));
                 }
                 catch (Exception ex)
                 {
