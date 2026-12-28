@@ -68,6 +68,8 @@ namespace NF2BiosTool
         public Func<int, bool> CurrentValues { get; set; }
         public Func<int, bool> AddPageUnder { get; set; }
         public Func<bool> AddTab { get; set; }
+        /// <summary>Asks for another name for the tab of this page.</summary>
+        public Func<int, bool> RenameTab { get; set; }
         public Func<int, bool> RemovePage { get; set; }
         public Func<bool> MakeRoom { get; set; }
     }
@@ -1039,6 +1041,7 @@ namespace NF2BiosTool
             add("Add label line...", room && p != 0 && !model.IsMenu(p) && actions.Item.AddLabel != null, () => actions.Item.AddLabel(p, -1, Owner));
             add("Add page here ([Press Enter] entry on this page)...", !slotsOnly && p != 0 && actions.AddPageUnder != null, () => actions.AddPageUnder(p));
             add("Add setup tab...", model.StockTabs && room && actions.AddTab != null, actions.AddTab);
+            add("Rename tab...", model.Tabs.Any(t => t.Page == p) && actions.RenameTab != null, () => actions.RenameTab(p));
             add("Current values...", !slotsOnly && holds && actions.CurrentValues != null, () => actions.CurrentValues(p));
             add("Export page's settings as set...", holds && actions.ExportPage != null, () => actions.ExportPage(p));
             add(model.Tabs.Any(t => t.Page == p) ? "Remove setup tab..." : "Remove page...", custom && actions.RemovePage != null, () => actions.RemovePage(p));

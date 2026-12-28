@@ -166,6 +166,44 @@ namespace NF2BiosTool.Core
 
         private int End { get; set; }
 
+        internal int MaxLabel(int page) { return BarWidth - 2 - Tabs.Where(t => t.Page != page).Sum(t => t.Label.Length + 2); }
+
+        /// <summary>
+        /// Gives one tab another name. The labels lie between the tab table and the undo data, so only those two move; the code stays.
+        /// With something else behind the block, its end keeps its place and the labels must fit where they are.
+        /// </summary>
+        internal static void Rename(ref byte[] ext, int page, string label)
+        {
+            var tabs = Read(ext);
+            int table = W(ext, tabs.start + HeaderAt), end = W(ext, tabs.start + HeaderAt + 2), undo = W(ext, tabs.start + HeaderAt + 4);
+            tabs.Tabs.First(t => t.Page == page).Label = label;
+            var data = ext.Take(end).ToList();
+            foreach (var tab in tabs.Tabs)
+            {
+                data[table + 1] = (byte)data.Count;
+                data[table + 2] = (byte)(data.Count >> 8);
+                table += 3;
+                data.AddRange(Encoding.ASCII.GetBytes(tab.Label));
+                data.Add(0);
+            }
+            if (tabs.End < ext.Length)
+            {
+                if (data.Count > undo)
+                    throw new InvalidOperationException(string.Format("Something was added to awardext.rom after the tabs, so the names can't get longer in all. " +
+                        "Shorten this one or another tab by {0} characters first.", data.Count - undo));
+                data.AddRange(new byte[undo - data.Count]);
+            }
+            int moved = data.Count;
+            data.AddRange(ext.Skip(undo));
+            if (data.Count > 0xFFF0) throw new InvalidOperationException("awardext.rom has no room for a longer name.");
+            var result = data.ToArray();
+            PutW(result, tabs.start + HeaderAt + 4, moved);
+            var check = Read(result);
+            if (check == null || !check.Tabs.Select(t => t.ToString()).SequenceEqual(tabs.Tabs.Select(t => t.ToString())))
+                throw new InvalidOperationException("The tab code could not be read back.");
+            ext = result;
+        }
+
         private static byte[] Block(Engine engine, int origin, ClassicTabs tabs)
         {
             var code = (byte[])Code.Clone();

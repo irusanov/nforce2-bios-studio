@@ -337,6 +337,11 @@ static class ImageRegression
             foreach (string file in args.Skip(2)) { Console.WriteLine(file); TestBoard(File.ReadAllBytes(file)); }
             return;
         }
+        if (args[0] == "tabs")       // tabs, then any Award images: other names for the setup tabs, stock ones and converted menus
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestTabNames(File.ReadAllBytes(file), Path.GetFileName(file)); }
+            return;
+        }
         if (args[0] == "bpl")        // bpl, Library/BPL, then Award images: BPLs converted to another F000 address
         {
             TestBplAddresses(args[1], args.Skip(2).ToArray());
@@ -443,6 +448,7 @@ static class ImageRegression
         TestRefresh(b, "NF7", 4809, 4, 4834, false);
         TestPageAllocation(b, "NF7", 1);
         TestClassicTabs(b, "NF7");
+        TestTabNames(b, "NF7");
         if (args.Length > 1)
         {
             // As the app does: late hook settings reopen as table ROMs with the Library template's code
@@ -494,6 +500,7 @@ static class ImageRegression
             TestTabbedAward(asus);
             TestTabChanges(asus, Path.Combine(args[1], ".."));
             TestTabRemoval(asus);
+            TestTabNames(asus, "ASUS");
         }
     }
 
@@ -1150,6 +1157,111 @@ static class ImageRegression
             }
             Check(slots == 6 && added().Length == 1, "ASUS abandoned tab slots are reused");
         }
+    }
+
+    /// <summary>
+    /// Another name for every tab, one after the other: the longest that fits, then a short one. The board's own Setup must draw
+    /// them, the other tabs and all records stay the same, and a converted menu still goes back byte for byte.
+    /// </summary>
+    static void TestTabNames(byte[] original, string board)
+    {
+        var before = LayoutFormat.Current;
+        try
+        {
+            using (new TweaksMenu.PageSelectionEdit())
+            {
+                var stock = SetupModules(AwardBios.Load(original));
+                var d = SetupModules(AwardBios.Load(original));
+                LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+                bool classic = SetupTabs.Detect(d[0], d[1], d[2]).Count == 0;
+                if (classic) ToTabs(d);
+                var start = d.Select(x => x.ToArray()).ToArray();
+                Action<int, string> rename = (page, name) =>
+                {
+                    Check(SetupTabs.Rename(d[0], ref d[1], ref d[2], page, name), board + " tab " + page + " named " + name);
+                    LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+                };
+                Func<List<SetupTab>> tabs = () => SetupScreen.Load(d[0], d[1], d[2]).Tabs;
+                var pages = tabs().Select(t => t.Page).ToList();
+                var names = tabs().Select(t => t.Label).ToList();
+                Func<string, bool> refused = name =>
+                {
+                    var copy = d.Select(x => x.ToArray()).ToArray();
+                    try { SetupTabs.Rename(copy[0], ref copy[1], ref copy[2], pages[0], name); return false; }
+                    catch (ArgumentException) { return SameModules(copy, d); }
+                };
+                Action<string> drawn = what =>
+                {
+                    var screen = AwardSetupScreen.Load(AwardBios.Load(WithSetupModules(original, d)));
+                    string row = ScreenText(screen).Split('\n')[1];
+                    int at = 0;
+                    foreach (string name in names)
+                    {
+                        at = at < 0 ? -1 : row.IndexOf(" " + name, at);
+                        if (at >= 0) at += name.Length;
+                    }
+                    Check(at > 0 && screen.Error == null && ScreenText(screen).Split('\n')[2].Trim().Length > 0, board + " " + what + " in the board's own Setup: " + row.Trim());
+                };
+                drawn("tabs");
+                int first = pages[0], max = SetupTabs.MaxLabel(d[0], d[1], d[2], first);
+                Check(max >= names[0].Length && refused(new string('M', max + 1)) && refused(" ") && refused("Caf\u00e9") &&
+                    !SetupTabs.Rename(d[0], ref d[1], ref d[2], first, names[0]) && SameModules(d, start), board + " tab names that can't be used");
+                rename(first, new string('M', max));
+                names[0] = new string('M', max);
+                Check(tabs().Select(t => t.Label).SequenceEqual(names), board + " longest tab name");
+                drawn("longest tab name");
+                for (int i = 0; i < pages.Count; i++) { names[i] = "Tab" + (char)('A' + i); rename(pages[i], names[i]); }
+                for (int i = 0; i < pages.Count; i++) { names[i] = "New " + (char)('A' + i); rename(pages[i], names[i]); }
+                Check(tabs().Select(t => t.Label).SequenceEqual(names) && tabs().Select(t => t.Page).SequenceEqual(pages), board + " every tab renamed");
+                drawn("new tab names");
+
+                Func<byte[], byte[], List<string>> texts = (sys, lang) => AwardSetup.Parse(sys, lang).Items.Select(i =>
+                {
+                    var t = TweaksMenu.ReadItemTextAt(sys, lang, i.Offset);
+                    return i.Offset + "|" + i.Layout + "|" + t.Name + "|" + t.Help + "|" + string.Join(",", t.Options);
+                }).ToList();
+                Check(texts(d[0], d[1]).SequenceEqual(texts(start[0], start[1])), board + " records and texts as before");
+                if (classic)
+                {
+                    Check(d[0].SequenceEqual(start[0]) && d[1].SequenceEqual(start[1]), board + " new names change awardext.rom only");
+                    // with something behind the block its end stays where it is
+                    var tail = d[2].Concat(new byte[] { 1, 2, 3 }).ToArray();
+                    byte[] longer = tail, shorter = tail;
+                    Check(Refused(() => SetupTabs.Rename(d[0], ref d[1], ref longer, pages[1], "A longer name")) && longer.SequenceEqual(tail),
+                        board + " longer name refused when something is behind the tabs");
+                    SetupTabs.Rename(d[0], ref d[1], ref shorter, pages[1], "Few");
+                    SetupTabs.Rename(d[0], ref d[1], ref shorter, pages[1], "Five5");
+                    Check(shorter.Length == tail.Length && shorter.Skip(d[2].Length).SequenceEqual(new byte[] { 1, 2, 3 }) &&
+                        ClassicTabs.Read(shorter).Tabs[1].Label == "Five5", board + " shorter name keeps what is behind the tabs");
+                    d[2] = shorter.Take(d[2].Length).ToArray();
+                    ToMenu(d);
+                    Check(SameModules(d, stock), board + " classic menu back after new names, byte for byte");
+                    return;
+                }
+
+                // added tabs: found and removable whatever the others are called, and their own name can change too
+                TweaksMenu.Relocate(d[0], d[2]);
+                int added = 0;
+                try
+                {
+                    for (; added < 4; added++)
+                    {
+                        int page = SetupTabs.Add(d[0], ref d[1], "T" + added);
+                        rename(page, "Own" + added);
+                    }
+                }
+                catch (InvalidOperationException) { }
+                var own = SetupTabs.Detect(d[0], d[1], d[2]).Where(t => t.Added).ToList();
+                Check(added > 0 && own.Count == added && own.All(t => t.Label.StartsWith("Own")), board + " " + added + " added tabs renamed");
+                int item = TweaksMenu.AddLabelLine(d[0], ref d[1], pages[0], "Goes again");
+                foreach (var tab in own) TweaksMenu.RemovePage(d[0], ref d[1], d[2], tab.Page);
+                TweaksMenu.CompactStrings(d[0], ref d[1], d[2]);
+                Check(tabs().Select(t => t.Label).SequenceEqual(names) && SetupTabs.Detect(d[0], d[1], d[2]).All(t => !t.Added) &&
+                    AwardSetup.Parse(d[0], d[1]).Items.Any(i => (i.Name ?? "").Trim() == "Goes again"), board + " new names stay when added tabs go");
+                if (AwardBios.Load(original).FreeSpace > 1024) drawn("tab names after a cleanup");   // room for the moved records
+            }
+        }
+        finally { LayoutFormat.Current = before; }
     }
 
     static void TestTabbedAward(byte[] original)

@@ -681,6 +681,11 @@ bits). To add a set to the first page, use *Add set to page...* afterwards. To r
 on another menu move it (F3). On tabbed setups (ASUS) *Add setup tab...* adds a tab instead (experimental), and
 *Remove setup tab...* on that tab takes it out again. The BIOS's own tabs can't be removed.
 
+*Rename tab...* (*Page* menu, or right-click the tab in the page list) gives any tab another name, also the BIOS's own ones, and doesn't need
+*Make room*. All tabs share one row of the screen, so the dialog says how many characters are left for this one. The name is a new
+text in `_EN_CODE.BIN`; the page, its settings and the other tabs stay as they are. Checked in an emulator with the setup code of two
+A7N8X images, not on a board.
+
 Each page has its own settings, and one table programs the registers for all pages (entries are dropped only when no page uses
 them). *Remove page...* deletes the page's settings, their register writes, its label lines and its entry; stock items moved onto
 it must be moved off first.
@@ -1038,6 +1043,9 @@ A7N8X, and back. Only run in an emulator so far, with the BIOS's own setup code,
 - Settings, CMOS bits, values, defaults and the pages below stay as they are. A Setup extension opens from its tab as before.
 - *Back to classic menu...* takes the patch out. Without edits in between, the image has the same modules as before. Edits made while the
   tabs were on stay. The main menu can't hold settings, so settings put on the *Exit* tab have to be moved first.
+- *Rename tab...* in the Setup editor (*Page* menu, or right-click the tab in the page list) changes the short names. They are only in the
+  added code: going back to the classic menu drops them, and converting again starts with the automatic names. If another patch put
+  code behind the tabs in awardext.rom (ROMSIP profiles on EPoX), the names can't get longer in all than they are.
 - The Setup editor and the Setup preview show the tabs. *Add setup tab...* and removing a page that is a tab don't work on converted
   setups: go back to the classic menu, add or remove the page there and convert again.
 - It needs about 400 bytes of the image. Checked with Abit NF7 and AN7, DFI LANParty and EPoX 8RDA images. BIOSes whose

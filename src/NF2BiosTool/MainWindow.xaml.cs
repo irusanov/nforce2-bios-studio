@@ -3021,6 +3021,7 @@ namespace NF2BiosTool
                 RemovePage = page => OnCustomPage(page, () => TweaksRemovePageButton_Click(null, null), false),
                 AddPageUnder = host => AddPageUnder(host),
                 AddTab = AddSetupTab,
+                RenameTab = RenameSetupTab,
                 MakeRoom = () => { RefreshTweaks(); TweaksRoomButton_Click(null, null); return true; },
             }));
         }
@@ -3124,6 +3125,63 @@ namespace NF2BiosTool
                 return true;
             }
             catch (Exception ex) { ShowError("Add setup tab", ex); return false; }
+        }
+
+        /// <summary>Gives a tab of the setup another name, on boards that came with tabs and on converted ones.</summary>
+        private bool RenameSetupTab(int page)
+        {
+            const string Title = "Rename tab";
+            AwardModule sm, lm;
+            byte[] ext;
+            if (!SetupModules(out sm, out lm, out ext)) return false;
+            string label, old;
+            try
+            {
+                byte[] sys = sm.GetData(), lang = lm.GetData();
+                old = SetupTabs.Detect(sys, lang, ext).First(t => t.Page == page).Label;
+                int max = Math.Max(old.Length, SetupTabs.MaxLabel(sys, lang, ext, page));
+                var dialog = new PickDialog(Title, string.Format("New name for the tab {0}. All tabs share one row of the screen, which leaves {1} characters for this one.", old, max),
+                    new PickDialog.Choice[0], "Rename", "Name", old, max) { Owner = this };
+                if (dialog.ShowDialog() != true) return false;
+                label = SetupTabs.CheckLabel(dialog.TextResult);
+                if (label == old) return false;
+            }
+            catch (Exception ex) { ShowError(Title, ex); return false; }
+
+            Func<bool> rename = () =>
+            {
+                var award = (AwardBios)bios;
+                var undo = award.SaveEditState();
+                try
+                {
+                    var extModule = ExtModule(award);
+                    var langModule = LanguageModule(award);
+                    byte[] sys = award.SystemModule.GetData(), lang = langModule.GetData(), code = extModule.GetData();
+                    byte[] langBefore = lang, codeBefore = code;
+                    if (!SetupTabs.Rename(sys, ref lang, ref code, page, label)) return false;
+                    bool converted = !ReferenceEquals(code, codeBefore);
+                    if (converted) award.ReplaceModule(extModule, code, null);
+                    else
+                    {
+                        award.ReplaceModule(award.SystemModule, sys, null);
+                        if (!lang.SequenceEqual(langBefore)) award.ReplaceModule(langModule, lang, null);
+                    }
+                    // with the Setup extension taken off, the free space says nothing yet
+                    if (!liftedExtension && !FitMultiplier(award, converted ? extModule : langModule, ref undo, "new tab name")) { RefreshAll(); return false; }
+                    Log(string.Format("Setup tab on page {0}: '{1}' -> '{2}'", page, old, label));
+                    RefreshAll();
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    undo();
+                    RefreshAll();
+                    ShowError(Title, ex);
+                    return false;
+                }
+            };
+            // only the names of the BIOS's own tabs are in _EN_CODE.BIN, where the extension's texts are last
+            return ClassicTabs.Read(ext) != null ? rename() : AroundExtension(rename);
         }
 
         private bool AddPageUnder(int host)
