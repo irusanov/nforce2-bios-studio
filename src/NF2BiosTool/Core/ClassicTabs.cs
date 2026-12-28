@@ -33,9 +33,15 @@ namespace NF2BiosTool.Core
         /// <summary>The added page for the main menu's other lines, 0 when it had none.</summary>
         public int ExitPage { get; private set; }
         public List<SetupTab> Tabs { get; } = new List<SetupTab>();
-        /// <summary>False for tabs made before the selected line got a bar across the page. Converting again adds it. (For a short time
-        /// there was a sixth patch of five bytes that marked the label.)</summary>
+        /// <summary>
+        /// The tab code draws the bar of the selected line itself. False for tabs made before that (for a short time there was a
+        /// sixth patch of five bytes that marked the label), and when the setup had the bar already: it is a block of its own
+        /// then, behind the tabs. SelectionBar switches it on and off.
+        /// </summary>
         public bool HasBar { get { return patches.Count > 5 && patches[5].Old.Length == 3; } }
+        internal int BarSite { get { return patches[5].At; } }
+        internal byte[] BarOld { get { return patches[5].Old; } }
+        internal int BarEntry { get { return start + BarJump; } }
         private int start, length;
         private readonly List<Patch> patches = new List<Patch>();
         private readonly List<Moved> moved = new List<Moved>();
@@ -189,6 +195,13 @@ namespace NF2BiosTool.Core
         /// </summary>
         internal static void Rename(ref byte[] ext, int page, string label)
         {
+            bool bar = SelectionBar.Detach(ref ext);
+            RenameTab(ref ext, page, label);
+            if (bar) SelectionBar.Set(ref ext, true);
+        }
+
+        private static void RenameTab(ref byte[] ext, int page, string label)
+        {
             var tabs = Read(ext);
             int table = W(ext, tabs.start + HeaderAt), end = W(ext, tabs.start + HeaderAt + 2), undo = W(ext, tabs.start + HeaderAt + 4);
             tabs.Tabs.First(t => t.Page == page).Label = label;
@@ -309,6 +322,17 @@ namespace NF2BiosTool.Core
         /// <summary>Changes the setup to tabs. ext grows; sys changes in place. LayoutFormat.Current must be read from ext again.</summary>
         public static ClassicTabs Apply(byte[] sys, byte[] lang, ref byte[] ext)
         {
+            // a bar the setup has already stays what it is, behind the tabs
+            var work = ext;
+            bool bar = SelectionBar.Detach(ref work);
+            var tabs = AddTabs(sys, lang, ref work, !bar);
+            if (bar) SelectionBar.Set(ref work, true);
+            ext = work;
+            return tabs;
+        }
+
+        private static ClassicTabs AddTabs(byte[] sys, byte[] lang, ref byte[] ext, bool withBar)
+        {
             Engine engine;
             List<SetupItem> exit;
             string reason;
@@ -332,7 +356,7 @@ namespace NF2BiosTool.Core
             Lead(engine.First, 3, true, FirstJump);
             Lead(engine.Arrows, 3, false, ArrowsJump);
             Lead(engine.Escape, 6, true, EscJump);
-            Lead(engine.Line, 3, true, BarJump);
+            if (withBar) Lead(engine.Line, 3, true, BarJump);
 
             var format = LayoutFormat.FromAwardext(ext);
             var records = new byte[sys.Length];
@@ -399,11 +423,23 @@ namespace NF2BiosTool.Core
         /// </summary>
         public static List<string> Remove(byte[] sys, byte[] lang, ref byte[] ext)
         {
+            var work = ext;
+            bool bar = SelectionBar.Detach(ref work);
+            var log = RemoveTabs(sys, lang, ref work);
+            if (bar) SelectionBar.Set(ref work, true);
+            ext = work;
+            return log;
+        }
+
+        private static List<string> RemoveTabs(byte[] sys, byte[] lang, ref byte[] ext)
+        {
             var tabs = Read(ext);
             if (tabs == null) throw new InvalidOperationException("This setup was not converted to tabs by this tool.");
             if (tabs.End != ext.Length) throw new InvalidOperationException("Something was added to awardext.rom after the tabs. Remove that first.");
             foreach (var p in tabs.patches)
             {
+                // the bar was switched off
+                if (tabs.HasBar && p == tabs.patches[5] && ext.Skip(p.At).Take(p.Old.Length).SequenceEqual(p.Old)) continue;
                 int target = p.At + 3 + W(ext, p.At + 1) & 0xFFFF;
                 if ((ext[p.At] != 0xE8 && ext[p.At] != 0xE9) || target < tabs.start || target > tabs.start + BarJump)
                     throw new InvalidOperationException(string.Format("awardext.rom was changed at {0:X4}h after the tabs were added.", p.At));

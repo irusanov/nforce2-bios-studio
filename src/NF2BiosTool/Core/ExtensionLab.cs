@@ -462,7 +462,7 @@ namespace NF2BiosTool.Core
                     calls.Clear(); pushed.Clear(); loads.Clear();
                     if (attempt == 5)
                     {
-                        // a converted classic setup: the host page's selected line has a bar, so this page draws one too
+                        // a setup with the highlight bar: the host page's selected line has a bar, so this page draws one too
                         for (int c = 1; c <= 51; c++) parentScreen[21 * 160 + 2 * c + 1] = palette[2];
                         u.Write(0xb8000, parentScreen);
                     }

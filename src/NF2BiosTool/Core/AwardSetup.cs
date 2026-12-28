@@ -67,6 +67,8 @@ namespace NF2BiosTool.Core
         internal KeyValuePair<int, int>[] TabTables { get; private set; } = new KeyValuePair<int, int>[0];
         /// <summary>The tabs this tool added to a setup with the classic main menu, or null.</summary>
         internal ClassicTabs ClassicTabs { get; private set; }
+        /// <summary>The selected line of a page has a bar across it (SelectionBar).</summary>
+        internal bool SelectionBar { get; private set; }
 
         /// <summary>
         /// Reads the format from the setup engine in awardext.rom: the page build loop does
@@ -79,8 +81,9 @@ namespace NF2BiosTool.Core
             var tables = SetupTabs.Tables(ext).ToArray();
             var classic = ClassicTabs.Read(ext);
             var texts = ReadTextRanges(ext);
-            return tables.Length == 0 && classic == null && texts.Count == 0 ? format :
-                new LayoutFormat(format.PageBits, format.RowBits) { TabTables = tables, ClassicTabs = classic, textRanges = texts };
+            bool bar = Core.SelectionBar.IsOn(ext);
+            return tables.Length == 0 && classic == null && texts.Count == 0 && !bar ? format :
+                new LayoutFormat(format.PageBits, format.RowBits) { TabTables = tables, ClassicTabs = classic, SelectionBar = bar, textRanges = texts };
         }
 
         // Record ranges with a handler of their own: start, end, segment and offset of the handler, and for a handler in

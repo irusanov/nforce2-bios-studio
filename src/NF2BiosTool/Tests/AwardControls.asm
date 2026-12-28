@@ -1140,8 +1140,9 @@ rowdone:
  je bar
  ret
 
-; The selected row at DI (column 3) gets the bar of a converted classic setup (ClassicTabs.asm: columns 1-51 in the
-; selection colour) when the host page has one: its own selected line, the one that opened this page, shows it.
+; The selected row at DI (column 3) gets the highlight bar (SelectionBar.inc: columns 1-51 in the selection colour) when
+; the host page has one: its own selected line, the one that opened this page, shows it. Only a bar reaches column 1 or, in
+; the right half of the classic main menu, column 78.
 bar:
  pusha
  mov si,dx
@@ -1150,10 +1151,9 @@ bar:
  mov cx,19
 barhost:
  cmp [si],al
- jne barnext
- cmp [si+100],al
  je barfound
-barnext:
+ cmp [si+154],al
+ je barfound
  add si,160
  loop barhost
  popa

@@ -1041,11 +1041,8 @@ A7N8X, and back. Only run in an emulator so far, with the BIOS's own setup code,
   The other lines of the menu (defaults, password, save, exit) move to a last tab, *Exit*. Setup starts on the first tab.
 - To have other tabs, rearrange the main menu first and convert then. If you moved all of those lines to a page of your own, no *Exit* tab
   is added and your page is the tab.
-- The selected line has a bar across the page, up to the scroll bar in front of the Item Help, in the *Selection* color. The BIOS itself only
-  marks the value, and nothing on lines without one. Date and time rows have several fields, so only the field is marked there. The pages
-  of a Setup extension have the bar too when the setup is converted; without the tabs they mark the value as before. The card shows a note
-  when the image was converted before the bar was added (go back to the classic menu and convert again), or when the extension was built
-  before that (*Manage set...*, *Validate and apply* once).
+- The tabs bring the [highlight bar](#highlight-bar-experimental) along. Clear its box to go without it. Without the bar nothing marks
+  the lines of the *Exit* tab, because the BIOS only marks values.
 - Left and Right switch tabs. Esc on a tab asks to quit, on a page below it goes back. The other keys work as before.
 - Settings, CMOS bits, values, defaults and the pages below stay as they are. A Setup extension opens from its tab as before.
 - *Back to classic menu...* takes the patch out. Without edits in between, the image has the same modules as before. Edits made while the
@@ -1062,6 +1059,24 @@ How it works: these BIOSes have the setup engine of the tabbed ASUS ones, but th
 that switches tabs is empty. The patch adds that routine, a tab bar and a tab table at the end of awardext.rom (`Tests/ClassicTabs.asm`)
 and leads six places of the engine to them. The main menu stays in the BIOS and is not shown. The lines on *Exit* only get
 another page and row in their records. The added block also holds the replaced bytes and old rows for the way back.
+
+### Highlight bar (experimental)
+
+*BIOS patches* page, card *Highlight bar*. Marks the whole selected line in the BIOS setup. Only run in an emulator so far.
+
+- The bar goes from the left border to the scroll bar in front of the Item Help, 51 columns, in the *Selection* color. The BIOS itself
+  marks only the value; ASUS also changes the color of the text.
+- For Award BIOSes with the classic main menu, for their tabs ([Setup with tabs](#setup-with-tabs-experimental)) and for the tabbed setup
+  of ASUS. AMI BIOSes have another setup program and are not supported.
+- Date and time rows have several fields, so only the field is marked there. On the classic main menu, which has two
+  halves, the bar fills the half of the selected line. Images that got the bar before this was added: clear the box and tick it again.
+- The pages of a Setup extension follow the box. An extension built before the bar existed needs *Manage set...*, *Validate and apply*
+  once; the card says so.
+- Clearing the box takes the code out again. Converting to tabs and back keeps a bar that was there before.
+
+How it works: one call in the setup engine in awardext.rom, the one that draws the value of a line, leads to a routine of 174 bytes at the
+end of the module (`Tests/SelectionBar.asm`). It draws the value and then colors the row. Converted setups have the same routine in the
+code of the tabs, so there only the call changes.
 
 ### Early and Late register writes (experimental)
 Every setting with register writes is either **Early** or **Late**; neither needs an ISA option ROM. New settings are
@@ -1348,6 +1363,7 @@ Setup editor.
 | | Plop USB boot | [Plop Boot Manager](#usb-boot-plop-boot-manager) |
 | | Splash screen | [Splash screen](#splash-screen-experimental) |
 | | Setup with tabs | [Setup with tabs](#setup-with-tabs-experimental) |
+| | Highlight bar | [Highlight bar](#highlight-bar-experimental) |
 | | Settings option ROM | *Save ROM...* saves a copy of the ROM that programs your settings, *Test in emulator...* runs it |
 | Board-specific patches | Chipset voltage, DDR voltage, CPU Vcore range | [Voltage extensions](#voltage-extensions) |
 | | POST memory frequency | [POST memory frequency](#post-memory-frequency) |

@@ -47,7 +47,7 @@ namespace NF2BiosTool.Core
         public bool ExtensionTabbed { get; internal set; }
         /// <summary>Installed with the Award-style renderer: Award layout and keys, values kept on Esc.</summary>
         public bool ExtensionAward { get; internal set; }
-        /// <summary>The installed renderer draws the bar of a converted classic setup (SetupScreen.SelectionBar).</summary>
+        /// <summary>The installed renderer draws the bar when the page that opened it has it (SetupScreen.SelectionBar).</summary>
         public bool ExtensionBar { get; internal set; }
         public bool IsExtensionTab { get; internal set; }
         public bool Placeholder { get; internal set; }
@@ -130,8 +130,8 @@ namespace NF2BiosTool.Core
         public bool ClassicTabs { get; private set; }
         /// <summary>A setup that came with tabs: grey ASUS colours, and extensions with tabs by default.</summary>
         public bool StockTabs { get { return Tabbed && !ClassicTabs; } }
-        /// <summary>The selected line has a bar across the page, which the tab code draws; other setups mark the value only.</summary>
-        public bool SelectionBar { get { return ClassicTabs && Format.ClassicTabs.HasBar; } }
+        /// <summary>The selected line has a bar across the page (the SelectionBar patch); otherwise the BIOS marks the value only.</summary>
+        public bool SelectionBar { get { return Format.SelectionBar; } }
         /// <summary>The classic blue main menu page (entries only); never true on a tabbed setup.</summary>
         public bool IsMenu(int page) { return !Tabbed && page == MainPage; }
         /// <summary>Title line at the top of every screen.</summary>

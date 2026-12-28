@@ -339,7 +339,7 @@ static class ImageRegression
         }
         if (args[0] == "tabs")       // tabs, then any Award images: other names for the setup tabs, stock ones and converted menus
         {
-            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestTabNames(File.ReadAllBytes(file), Path.GetFileName(file)); }
+            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestTabNames(File.ReadAllBytes(file), Path.GetFileName(file)); TestSelectionBar(File.ReadAllBytes(file), Path.GetFileName(file)); }
             return;
         }
         if (args[0] == "bpl")        // bpl, Library/BPL, then Award images: BPLs converted to another F000 address
@@ -464,6 +464,7 @@ static class ImageRegression
             TestRomsipHookRoom(b);
             TestAwardScreen(b);
             TestClassicTabsExtension(b, "NF7");
+            TestSelectionBar(b, "NF7");
             TestSplash(b, Path.Combine(args[1], "..", "..", "src", "NF2BiosTool", "Assets", "splash-generic.bmp"), true);
             TestNftWrites(b, Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             TestSetupChanges(b, Path.Combine(args[1], ".."));
@@ -501,6 +502,7 @@ static class ImageRegression
             TestTabChanges(asus, Path.Combine(args[1], ".."));
             TestTabRemoval(asus);
             TestTabNames(asus, "ASUS");
+            TestSelectionBar(asus, "ASUS");
         }
     }
 
@@ -855,7 +857,7 @@ static class ImageRegression
         ui.Draw();
         var first = ui.SelectedLine().Item;
         ui.Click(23, 2, true);
-        if (ui.OnMain) ui.Click(3, 39, true);
+        if (ui.OnMain) ui.Click(3, 40, true);
         Check(ui.Page == screen.MainPage && !ui.PopupOpen && ui.SelectedLine().Item == first,
             board + " navigation ignores double-clicks outside menu entries");
         if (!screen.Tabbed)
@@ -1189,6 +1191,97 @@ static class ImageRegression
             }
             Check(slots == 6 && added().Length == 1, "ASUS abandoned tab slots are reused");
         }
+    }
+
+    /// <summary>
+    /// The highlight bar on a stock setup: only the colours of the selected row change in the board's own Setup, the preview shows
+    /// the same row, and switching it off, also around a conversion to tabs, gives back the bytes from before.
+    /// </summary>
+    static void TestSelectionBar(byte[] original, string board)
+    {
+        var before = LayoutFormat.Current;
+        try
+        {
+            var stock = SetupModules(AwardBios.Load(original));
+            var d = stock.Select(x => x.ToArray()).ToArray();
+            Action<bool> set = on => { SelectionBar.Set(ref d[2], on); LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]); };
+            Check(SelectionBar.Check(d[2]) == null && !SelectionBar.IsOn(d[2]), board + " can have the highlight bar");
+            set(true);
+            var with = d.Select(x => x.ToArray()).ToArray();
+            var model = SetupScreen.Load(d[0], d[1], d[2]);
+            Check(model.SelectionBar && d[0].SequenceEqual(stock[0]) && d[1].SequenceEqual(stock[1]), board + " highlight bar changes awardext.rom only");
+            AwardSetupScreen plain = AwardSetupScreen.Load(AwardBios.Load(original)), live = AwardSetupScreen.Load(AwardBios.Load(WithSetupModules(original, d)));
+            int bars = 0;
+            bool same = true;
+            var preview = new SetupScreenUi();
+            preview.SetModel(model, false);
+            if (!model.Tabbed)
+            {
+                // the classic main menu: the half of the selected line, all lines on both sides and back
+                Func<SetupText, List<int>> marked = s => Enumerable.Range(0, 15 * 80).Where(i => s.Bg[2 + i / 80, i % 80].Equals((UiColor)(model.Palette[2] >> 4 & 7))).ToList();
+                int lines = model.Lines(model.MainPage).Count, left = 0, right = 0;
+                bool menu = true;
+                for (int k = 0; k < 2 * lines + 2; k++)
+                {
+                    SetupText a = live.Draw(), b = preview.Draw();
+                    var cells = marked(a);
+                    int first = cells.Count == 0 ? 0 : cells[0] % 80;
+                    if (first == 1) left++; else right++;
+                    if (!(first == 1 && cells.Count == 39 || first == 41 && cells.Count == 38) || cells.Last() - cells[0] != cells.Count - 1 || !marked(b).SequenceEqual(cells)) menu = false;
+                    for (int r = 0; r < 25; r++)
+                        for (int c = 0; c < 80; c++) if (!cells.Contains((r - 2) * 80 + c) && !a.Bg[r, c].Equals(a.Bg[0, 0])) menu = false;
+                    bool side = k == lines / 2;
+                    live.Press(side ? AwardSetupScreen.KeyRight : AwardSetupScreen.KeyDown);
+                    preview.Key(side ? UiKey.Right : UiKey.Down);
+                }
+                Check(menu && left > 1 && right > 1, board + " highlight bar on both halves of the main menu (" + left + " + " + right + ")");
+                live = AwardSetupScreen.Load(AwardBios.Load(WithSetupModules(original, d)));
+            }
+            // through the pages, a value change and an option list
+            foreach (char key in "DEDDD+DEXDDUXDEDDDDXD>DDDEDDDXDD")
+            {
+                ushort code = (ushort)(key == 'D' ? 0x5000 : key == 'U' ? 0x4800 : key == 'E' ? 0x1C0D : key == 'X' ? 0x011B : key == '>' ? 0x4D00 : 0x4E2B);
+                plain.Press(code);
+                live.Press(code);
+                SetupText a = plain.Draw(), b = live.Draw();
+                var rows = new HashSet<int>();
+                for (int r = 0; r < 25; r++)
+                    for (int c = 0; c < 80; c++)
+                    {
+                        // the clock runs on
+                        if (a.Ch[r, c] != b.Ch[r, c] && !char.IsDigit(a.Ch[r, c]) && !char.IsDigit(b.Ch[r, c])) same = false;
+                        if (a.Bg[r, c].Equals(b.Bg[r, c]) && a.Fg[r, c].Equals(b.Fg[r, c])) continue;
+                        // the main menu has a line down the middle
+                        bool half = a.Ch[2, 40] == '\u2502';
+                        if (c < 1 || c > (half ? 78 : 51) || half && c == 40 || r < 3 || r > 21) same = false;
+                        rows.Add(r);
+                    }
+                if (rows.Count > 1) same = false;
+                bars += rows.Count;
+            }
+            Check(same && bars > 10 && live.Error == null, board + " highlight bar in the board's own Setup (" + bars + " screens), nothing else changes");
+            string reason;
+            if (ClassicTabs.Plan(d[0], d[1], d[2], out reason) != null)
+            {
+                ToTabs(d);
+                Check(SelectionBar.IsOn(d[2]) && !ClassicTabs.Read(d[2]).HasBar, board + " tabs keep the bar that was there");
+                ToMenu(d);
+                Check(SameModules(d, with), board + " the bar stays when the menu comes back");
+                set(false);
+                ToTabs(d);
+                var tabs = d[2].ToArray();
+                Check(SelectionBar.IsOn(d[2]), board + " tabs bring the bar along");
+                set(false);
+                Check(!SelectionBar.IsOn(d[2]) && !SetupScreen.Load(d[0], d[1], d[2]).SelectionBar, board + " tabs without the bar");
+                set(true);
+                Check(d[2].SequenceEqual(tabs), board + " the bar of the tabs is back");
+                set(false);
+                ToMenu(d);
+            }
+            else set(false);
+            Check(SameModules(d, stock), board + " without the bar everything is as before");
+        }
+        finally { LayoutFormat.Current = before; }
     }
 
     /// <summary>

@@ -793,6 +793,11 @@
                                         </WrapPanel>
                                     </StackPanel>
                                 </local:PatchCard>
+                                <local:PatchCard x:Name="SelectionBarCard" Header="Highlight bar"
+                                    Summary="Marks the whole selected line in the BIOS setup, not only its value. Experimental."
+                                    Details="For Award BIOSes with the classic main menu and for the tabbed setup of ASUS.&#10;&#10;The BIOS itself marks only the value of the selected line. ASUS also changes the color of its text. With this patch a bar in the Selection color goes from the left border to the scroll bar in front of the Item Help. Date and time rows have several fields, so only the field is marked there. On the classic main menu, which has two halves, the bar fills the half of the selected line.&#10;&#10;'Setup with tabs' brings the bar along; clear the box to go without it. The pages of a Setup extension follow this setting.&#10;&#10;Clearing the box takes the code out of awardext.rom again. Only run in an emulator so far.">
+                                    <CheckBox x:Name="SelectionBarCheck" Content="Highlight the whole selected line" Click="SelectionBarCheck_Click" IsEnabled="False" />
+                                </local:PatchCard>
                                 <local:PatchCard x:Name="SettingsRomCard" Header="Settings option ROM"
                                     Summary="The ROM that programs your custom settings at boot."
                                     Details="Settings with register writes need code that programs the chipset at boot. The tool keeps it in the image and updates it when you edit settings on the Setup editor tab. Here you can save a copy to a file or test it in the emulator.">

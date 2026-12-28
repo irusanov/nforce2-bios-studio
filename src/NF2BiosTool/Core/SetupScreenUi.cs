@@ -391,38 +391,42 @@ namespace NF2BiosTool.Core
             return s;
         }
 
+        /// <summary>First row of the main menu's lines: the BIOS centres up to 7 with a blank row between them.</summary>
+        private static int MenuTop(int left) => left <= 7 ? 10 - left : 3;
+
         private void DrawMain(SetupText s)
         {
             var entries = model.Lines(Current.Page);
             Clamp(entries.Count);
             int left = (entries.Count + 1) / 2;
             int step = left <= 7 ? 2 : 1;
-            int listEnd = 3 + Math.Max(0, left - 1) * step;
-            int sep = Math.Min(19, listEnd + 2);
+            int top = MenuTop(left);
+            int sep = left <= 7 ? 17 : Math.Min(19, top + left + 1);
 
             s.Fill(0, 0, 24, 79, Normal);
             s.Center(0, 0, 79, model.Header, TitleColor);
             s.Box(1, 0, sep + 5, 79, FrameColor, true);
             s.Fill(2, 1, sep + 4, 78, Normal);
-            s.Put(1, 39, "╤", FrameColor);
-            for (int r = 2; r < sep; r++) s.Put(r, 39, "│", FrameColor);
+            s.Put(1, 40, "╤", FrameColor);
+            for (int r = 2; r < sep; r++) s.Put(r, 40, "│", FrameColor);
             s.Put(sep, 0, "╟" + new string('─', 78) + "╢", FrameColor);
-            s.Put(sep, 39, "┴", FrameColor);
+            s.Put(sep, 40, "┴", FrameColor);
             s.Put(sep + 3, 0, "╟" + new string('─', 78) + "╢", FrameColor);
             for (int k = 0; k < entries.Count; k++)
             {
                 var it = entries[k].Item;
-                int col = k < left ? 2 : 41;
-                int row = 3 + (k < left ? k : k - left) * step;
+                int col = k < left ? 3 : 43;
+                int row = top + (k < left ? k : k - left) * step;
                 if (row >= sep) continue;
                 string text = (it.OpensPage || it.Extension != null ? "► " : "  ") + SetupText.FromBios(entries[k].Label);
                 bool sel = k == Current.Sel && popup != Popup.Options;
-                if (sel) s.Put(row, col, " " + text, Selection, 36);
-                else s.Put(row, col, " " + text, Highlight, 36);
+                // the BIOS marks the text only, the bar (SelectionBar) fills this half of the menu
+                s.Put(row, col, text, sel ? Selection : Highlight, 35);
+                if (sel && model.SelectionBar) s.Paint(row, k < left ? 1 : 41, k < left ? 39 : 78, Selection);
             }
 
             s.Put(sep + 1, 2, "Esc : Quit", Normal);
-            s.Put(sep + 1, 41, "\u2191 \u2193 \u2192 \u2190   : Select Item", Normal);
+            s.Put(sep + 1, 42, "\u2191 \u2193 \u2192 \u2190   : Select Item", Normal);
             s.Put(sep + 2, 2, "F10 : Save & Exit Setup", Normal);
             var cur = SelectedLine();
             s.Center(sep + 4, 1, 78, cur != null ? SetupText.FromBios(FirstLine(cur.Item.Help)) : "", Highlight);
@@ -760,8 +764,9 @@ namespace NF2BiosTool.Core
             {
                 case UiKey.Up: l.Sel = l.Sel > 0 ? l.Sel - 1 : n - 1; break;
                 case UiKey.Down: l.Sel = l.Sel < n - 1 ? l.Sel + 1 : 0; break;
-                case UiKey.Right: if (l.Sel < left && l.Sel + left < n) l.Sel += left; break;
-                case UiKey.Left: if (l.Sel >= left) l.Sel -= left; break;
+                // both go to the other half
+                case UiKey.Right:
+                case UiKey.Left: if (l.Sel >= left) l.Sel -= left; else if (l.Sel + left < n) l.Sel += left; break;
                 case UiKey.Enter: Enter(entries.Count > 0 ? entries[l.Sel] : null); break;
                 case UiKey.Escape: Confirm("Quit Without Saving", () => Status("Quit without saving: nothing to do in the emulator.")); break;
                 case UiKey.F10: Confirm("SAVE to CMOS and EXIT", () => Status("The emulator keeps its values only in this window.")); break;
@@ -1015,10 +1020,9 @@ namespace NF2BiosTool.Core
             if (OnMain)
             {
                 var entries = model.Lines(Current.Page);
-                int left = (entries.Count + 1) / 2, step = left <= 7 ? 2 : 1;
-                int col = c >= 40 ? 41 : 2;
-                if (r < 3 || r >= 19 || (r - 3) % step != 0 || c < col || c >= col + 36) return;
-                int k = (r - 3) / step + (c >= 40 ? left : 0);
+                int left = (entries.Count + 1) / 2, step = left <= 7 ? 2 : 1, top = MenuTop(left);
+                if (r < top || r >= 19 || (r - top) % step != 0 || c < 1 || c == 40 || c > 78) return;
+                int k = (r - top) / step + (c > 40 ? left : 0);
                 if (k >= entries.Count || (c < 40 && k >= left)) return;
                 Current.Sel = k;
             }

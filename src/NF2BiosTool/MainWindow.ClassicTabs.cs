@@ -23,8 +23,7 @@ namespace NF2BiosTool
                 var tabs = ClassicTabs.Read(ext);
                 if (tabs != null)
                 {
-                    ClassicTabsCard.State = "Tabs: " + TabNames(tabs) + "." + (tabs.HasBar ? ExtensionBarNote() :
-                        " Made by an earlier version, without the highlight bar across the selected line. Go back to the classic menu and convert again to add it.");
+                    ClassicTabsCard.State = "Tabs: " + TabNames(tabs) + ".";
                     ClassicTabsButton.Content = "Back to classic menu...";
                 }
                 else
@@ -39,14 +38,6 @@ namespace NF2BiosTool
                 ClassicTabsButton.IsEnabled = true;
             }
             catch (Exception ex) { ClassicTabsCard.State = ex.Message; }
-        }
-
-        /// <summary>An extension built before the bar existed draws its pages without it.</summary>
-        private string ExtensionBarNote()
-        {
-            var old = LoadSetupScreen(false).Items.FirstOrDefault(i => i.Extension != null && !i.ExtensionBar);
-            return old == null ? "" : " The extension \"" + old.Name.Trim() + "\" was built by an earlier version and marks only the value on its pages. " +
-                "Run Manage set, Validate and apply once to give it the highlight bar.";
         }
 
         private static string TabNames(ClassicTabs tabs) { return string.Join(", ", tabs.Tabs.Select(t => t.Label)); }
