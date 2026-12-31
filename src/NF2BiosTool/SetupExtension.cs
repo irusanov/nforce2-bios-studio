@@ -52,21 +52,10 @@ namespace NF2BiosTool
             var layoutChoice = launcher == null ? (ExtensionLayout)pick.Result[1] : launcher.Layout;
             string path = launcher == null ? "" : paths[pick.Result[0]];
             string title = pick.TextResult?.Trim();
-            var progress = new ThemedWindow { Owner = this, Title = "Move to extension", Width = 430,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.Height,
-                Content = new TextBlock { Text = "Validating Setup, CMOS and boot hooks…", Margin = new Thickness(22) } };
-            ExtensionLab.Result result = null;
-            Exception failure = null;
-            progress.Closing += (s,e) => e.Cancel = result == null && failure == null;
-            progress.Loaded += async (s,e) =>
-            {
-                try { result = await System.Threading.Tasks.Task.Run(() =>
-                    AwardBios.MoveToExtension(snapshot, selected, host, title, layoutChoice, path, template)); }
-                catch (Exception ex) { failure = ex; }
-                progress.Close();
-            };
-            progress.ShowDialog();
-            if (failure != null) throw new InvalidOperationException(failure.Message, failure);
+            ExtensionLab.Result result;
+            try { result = BusyWindow.Run("Move to extension", "Validating Setup, CMOS and boot hooks...", () =>
+                AwardBios.MoveToExtension(snapshot, selected, host, title, layoutChoice, path, template)); }
+            catch (Exception ex) { throw new InvalidOperationException(ex.Message, ex); }
             if (!Dialogs.Confirm(this, "Move to extension", "Validation passed. Move the selected records to the extension on page " +
                 result.Host + "? The change stays in memory until you save.", "Move")) return false;
             if (bios != award || !BusyWindow.Run("Move to extension", "Checking the image...", () => award.Build(null)).SequenceEqual(snapshot))
@@ -1002,6 +991,7 @@ namespace NF2BiosTool
             });
             Button(footer,"Cancel",() => win.Close());
             var apply = new Button { Content = "Validate and apply", Margin = new Thickness(0,8,0,0) };
+            apply.SetResourceReference(StyleProperty,"PrimaryButton");
             footer.Children.Add(apply);
             bool busy = false;
             win.Closing += (s,e) => e.Cancel = busy;
@@ -1241,16 +1231,16 @@ namespace NF2BiosTool
             var panel=new StackPanel { Margin=new Thickness(12) };
             panel.Children.Add(new TextBlock { Text="A text line on the extension page, drawn like a show-only line. The cursor skips it; it has no CMOS value and no register writes.",
                 TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,0,0,8) });
-            panel.Children.Add(new TextBlock { Text="Label" });
+            panel.Children.Add(new TextBlock { Text="Label", FontWeight=FontWeights.SemiBold, Margin=new Thickness(0,0,0,2) });
             var name=new TextBox { Text=label ?? "", MaxLength=41, FontFamily=Theme.MonoFont };
             panel.Children.Add(name);
-            panel.Children.Add(new TextBlock { Text="Help (Item Help panel)", Margin=new Thickness(0,8,0,0) });
+            panel.Children.Add(new TextBlock { Text="Help (Item Help panel)", FontWeight=FontWeights.SemiBold, Margin=new Thickness(0,8,0,2) });
             var helpBox=new TextBox { Text=(help ?? "").Replace("\n",Environment.NewLine), AcceptsReturn=true, TextWrapping=TextWrapping.Wrap, Height=70,
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto, FontFamily=Theme.MonoFont };
             panel.Children.Add(helpBox);
             var buttons=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Right, Margin=new Thickness(0,10,0,0) };
             var ok=new Button { Content=label==null ? "Add" : "OK", Width=80, IsDefault=true, Margin=new Thickness(0,0,6,0) };
-            var cancel=new Button { Content="Cancel", Width=80, IsCancel=true };
+            var cancel=new Button { Content="Cancel", Width=80, IsCancel=true, Margin=new Thickness(0) };
             Tuple<string,string> result=null;
             ok.Click+=(s,e)=>{
                 string text=name.Text.Trim();

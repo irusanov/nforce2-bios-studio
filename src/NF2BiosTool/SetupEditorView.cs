@@ -216,7 +216,7 @@ namespace NF2BiosTool
             applyPending.Click += (s, e) => ApplyStaged();
             discardPending.Click += (s, e) =>
             {
-                if (MessageBox.Show(Owner, "Discard the extension changes that are not applied yet?", "Setup extension", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+                if (Dialogs.Confirm(Owner, "Discard extension changes", "Discard the extension changes that are not applied yet?", "Discard", "Cancel", true))
                     this.actions.DiscardExtension?.Invoke();
             };
             DockPanel.SetDock(discardPending, Dock.Right);

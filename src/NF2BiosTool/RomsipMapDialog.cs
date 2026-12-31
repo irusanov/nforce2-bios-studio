@@ -101,6 +101,7 @@ namespace NF2BiosTool
             }
             var one = CommandUi.DropDown("One table or pair for all", oneMenu);
             one.ToolTip = "Soft-L12 style: every group gets the same pair, so only CPU Interface matters";
+            one.Margin = new Thickness(0);
             fill.Children.Add(byRole);
             fill.Children.Add(byPos);
             fill.Children.Add(repeat);
@@ -120,6 +121,7 @@ namespace NF2BiosTool
             stage.Margin = new Thickness(0, 0, 6, 0);
             var apply = CommandUi.Button("Apply to image", () => Finish(false), null, true);
             apply.IsDefault = true;
+            apply.Margin = new Thickness(0);
             buttons.Children.Add(cancel);
             buttons.Children.Add(stage);
             buttons.Children.Add(apply);

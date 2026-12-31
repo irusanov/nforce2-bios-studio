@@ -91,7 +91,9 @@ namespace NF2BiosTool
             Title = "Stock current value";
             Width = 470;
             SizeToContent = SizeToContent.Height;
+            ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            ShowInTaskbar = false;
             var panel = new StackPanel { Margin = new Thickness(16) };
             Content = panel;
             void Note(string label) => panel.Children.Add(new TextBlock {
@@ -125,7 +127,8 @@ namespace NF2BiosTool
             panel.Children.Add(hex);
             var cas = new CheckBox { Content = "Decode CAS latency (2.0, 2.5, 3.0)" };
             panel.Children.Add(cas);
-            Note("Choose a timing to fill in its PCI field or enter a known readable field manually. Editing a preset switches back to Manual.");
+            panel.Children.Add(new TextBlock { Text = "Choose a timing to fill in its PCI field or enter a known readable field manually. Editing a preset switches back to Manual.",
+                TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("TextMuted"), Margin = new Thickness(0, 6, 0, 0) });
             bool filling = false;
             preset.SelectionChanged += (sender, args) =>
             {
@@ -157,7 +160,7 @@ namespace NF2BiosTool
                 cas.IsChecked = l?.Format == 0x83 && l.PciAddress == 0x800001B0 && l.Shift == 4 && l.Mask == 7;
             };
             target.SelectedIndex = 0;
-            var ok = new Button { Content = "Set reading", IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right };
+            var ok = new Button { Content = "Set reading", IsDefault = true, Margin = new Thickness(0, 0, 6, 0) };
             ok.Click += (sender, args) =>
             {
                 try
@@ -171,7 +174,10 @@ namespace NF2BiosTool
                 }
                 catch (ArgumentException ex) { Dialogs.Error(this, Title, ex.Message, null); }
             };
-            panel.Children.Add(ok);
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+            buttons.Children.Add(ok);
+            buttons.Children.Add(new Button { Content = "Cancel", MinWidth = 80, IsCancel = true, Margin = new Thickness(0) });
+            panel.Children.Add(buttons);
         }
     }
 
