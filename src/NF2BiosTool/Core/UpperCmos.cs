@@ -28,6 +28,9 @@ namespace NF2BiosTool.Core
     /// Code and data go into the E000 FFh padding of the system BIOS ("$NFC" block). A native BIOS with only a few bytes of
     /// padding (EPoX 8RDA4729) gets the checksum code there and the data at 7FE0h. The BIOS clears or overwrites E000:0-7FFF
     /// while it starts, so no code can go there, but only this tool reads the data, from the image.
+    /// Newer DFI BIOSes (N24LDB24) save the CMOS like the NF7 but have little padding as well: there only short calls go into it,
+    /// the loops and the data into the zeros below F000:8000, which stay as they are during startup and setup. The FFh bytes at
+    /// F000:5F5F of that BIOS are no room: it fills them while it starts.
     /// </summary>
     public static class UpperCmos
     {
@@ -40,6 +43,7 @@ namespace NF2BiosTool.Core
         public const int DefaultCheck = 0xEE;      // data 90h-EDh, checksum EEh (high) / EFh (low)
         public const int MinBytes = 8;
         private const int LowData = 0x7FE0, LowDataLength = 0x20;
+        private const int FarEnd = 0x18000, FarMargin = 0x10;     // the zeros below F000:8000
         private const byte DataVersion = 1;
         private static readonly byte[] Signature = Encoding.ASCII.GetBytes("$NFC");
 
@@ -67,6 +71,9 @@ namespace NF2BiosTool.Core
             internal int FreeStart = -1, FreeEnd = -1;
 
             public bool Supported { get { return Reason == null; } }
+            /// <summary>Offset of the loops in the F000 half when only short calls to them fit into the E000 padding, or -1. The data follows them.</summary>
+            public int FarAt = -1;
+            internal int FarLength;
             /// <summary>Setup keeps its upper-bank items in real CMOS: the BIOS does that itself, or the tool's code does.</summary>
             public bool Loaded { get { return Native || (Supported && Applied); } }
             // Keep First intact when opening an older image: existing checksum
@@ -253,10 +260,27 @@ namespace NF2BiosTool.Core
                     info.DataAt = LowData;
                     return info;
                 }
+                if (!info.Native)
+                {
+                    int far = FarStart(info);
+                    if (e + 4 + BuildCode(info, 0, far).Code.Length <= info.FreeEnd && sys.Skip(far - FarMargin).Take(FarEnd - far + FarMargin).All(b => b == 0))
+                    {
+                        info.FreeStart = e + 4;
+                        info.FarAt = far;
+                        return info;
+                    }
+                }
                 info.Reason = "no free space at the end of the E000 half";
                 return info;
             }
             return info;
+        }
+
+        /// <summary>Where the loops start so that they and the data end below F000:8000.</summary>
+        private static int FarStart(Info info)
+        {
+            var patches = SiteBytes(info, 0).Select(x => new Patch { Offset = x.Key, Original = x.Value }).ToList();
+            return (FarEnd - FarMargin - BuildCode(info, 0, FarEnd).Far.Length - Data(info, 0, patches).Length) & ~15;
         }
 
         /// <summary>
@@ -320,9 +344,10 @@ namespace NF2BiosTool.Core
 
         private static bool ReadBlock(byte[] sys, Info info)
         {
-            for (int d = LowData; d + 16 <= 0x10000; d++)
+            for (int d = LowData; d + 16 <= FarEnd; d++)
             {
-                if (d > LowData && d < 0x8000) continue;
+                if (d > LowData && d < 0x8000 || d > 0xFFF0 && d < FarEnd - 0x200) continue;
+                bool far = d >= 0x10000;
                 if (!Matches(sys, d, Signature)) continue;
                 try
                 {
@@ -336,10 +361,10 @@ namespace NF2BiosTool.Core
                     for (int i = 0; i < n; i++)
                     {
                         int off = W(sys, p) | sys[p + 2] << 16, len = sys[p + 3];
-                        patches.Add(new Patch { Offset = off, Original = sys.Skip(p + 4).Take(len).ToArray() });
+                        patches.Add(new Patch { Offset = off, Original = sys.Skip(p + 4).Take(len).Select(x => far ? (byte)~x : x).ToArray() });
                         p += 4 + len;
                     }
-                    if (native != info.Native || (d == LowData ? !native || code < 0x8000 : code >= d)) continue;
+                    if (native != info.Native || (d == LowData ? !native || code < 0x8000 : far ? native || code < 0x8000 : code >= d)) continue;
                     var probe = new Info
                     {
                         Native = native, First = first, Check = check, LoadSite = info.LoadSite, LoadPush = info.LoadPush, SaveSite = info.SaveSite,
@@ -353,14 +378,11 @@ namespace NF2BiosTool.Core
                         if (pt.Offset == info.SumSite) probe.SumEnd = (pt.Offset + 3 + (short)W(pt.Original, 1)) & 0xFFFF;
                     }
                     if (probe.SumEnd < 0) continue;
-                    byte[] built = Build(probe, code, patches), data = null;
-                    if (d == LowData)
-                    {
-                        data = built.Skip(BuildCode(probe, code).Code.Length).ToArray();
-                        built = built.Take(built.Length - data.Length).ToArray();
-                        if (!Matches(sys, d, data)) continue;
-                    }
-                    if (!Matches(sys, code, built)) continue;
+                    if (far) probe.FarAt = d - BuildCode(probe, code, 0x10000).Far.Length;
+                    var layout = BuildCode(probe, code, probe.FarAt);
+                    byte[] built = layout.Code, data = Data(probe, code, patches);
+                    if (d != LowData && !far) built = built.Concat(data).ToArray();
+                    if (!Matches(sys, d, data) || !Matches(sys, code, built) || far && !Matches(sys, probe.FarAt, layout.Far)) continue;
                     var sites = SiteBytes(probe, code);
                     if (sites.Any(s => !Matches(sys, s.Key, s.Value))) continue;
 
@@ -369,7 +391,9 @@ namespace NF2BiosTool.Core
                     info.Check = check;
                     info.Block = code;
                     info.BlockLength = built.Length;
-                    info.DataAt = data == null ? -1 : d;
+                    info.DataAt = d == LowData ? d : -1;
+                    info.FarAt = probe.FarAt;
+                    info.FarLength = far ? layout.Far.Length + data.Length : 0;
                     info.Patches = patches;
                     info.LoadPush = probe.LoadPush;
                     info.SaveCall = probe.SaveCall;
@@ -395,24 +419,30 @@ namespace NF2BiosTool.Core
             int code = info.FreeStart;
             var sitesProbe = SiteBytes(info, code);
             var patches = sitesProbe.Select(s => new Patch { Offset = s.Key, Original = sys.Skip(s.Key).Take(s.Value.Length).ToArray() }).ToList();
-            byte[] built = Build(info, code, patches), data = null;
+            var layout = BuildCode(info, code, info.FarAt);
+            byte[] built = layout.Code, data = Data(info, code, patches);
             if (info.DataAt >= 0)
             {
-                data = built.Skip(BuildCode(info, code).Code.Length).ToArray();
-                built = built.Take(built.Length - data.Length).ToArray();
                 if (data.Length > LowDataLength) throw new InvalidOperationException("Upper CMOS bank: the data does not fit.");
             }
+            else if (info.FarAt >= 0)
+            {
+                data = layout.Far.Concat(data).ToArray();
+                if (info.FarAt + data.Length > FarEnd) throw new InvalidOperationException("Upper CMOS bank: the code does not fit below F000:8000.");
+            }
+            else { built = built.Concat(data).ToArray(); data = null; }
             if (code + built.Length > info.FreeEnd) throw new InvalidOperationException("Upper CMOS bank: the code does not fit in the E000 padding.");
 
             byte[] original = (byte[])sys.Clone();
             Buffer.BlockCopy(built, 0, sys, code, built.Length);
-            if (data != null) Buffer.BlockCopy(data, 0, sys, info.DataAt, data.Length);
+            if (data != null) Buffer.BlockCopy(data, 0, sys, info.FarAt >= 0 ? info.FarAt : info.DataAt, data.Length);
             foreach (var s in sitesProbe) Buffer.BlockCopy(s.Value, 0, sys, s.Key, s.Value.Length);
 
             var log = new List<string>
             {
-                string.Format("Upper CMOS bank: {0:X2}h-{1:X2}h, checksum {2:X2}h/{3:X2}h, code at E000:{4:X4} ({5} bytes){6}",
-                    info.First, info.Last, info.Check, info.Check + 1, code, built.Length, info.Native ? ", load/save are the BIOS's own" : "")
+                string.Format("Upper CMOS bank: {0:X2}h-{1:X2}h, checksum {2:X2}h/{3:X2}h, code at E000:{4:X4} ({5} bytes){6}{7}",
+                    info.First, info.Last, info.Check, info.Check + 1, code, built.Length, info.Native ? ", load/save are the BIOS's own" : "",
+                    info.FarAt >= 0 ? string.Format(" and F000:{0:X4} ({1} bytes)", info.FarAt & 0xFFFF, data.Length) : "")
             };
             info.Block = code;
             string error = Check(sys, info, log);
@@ -432,6 +462,7 @@ namespace NF2BiosTool.Core
             foreach (var p in info.Patches) Buffer.BlockCopy(p.Original, 0, sys, p.Offset, p.Original.Length);
             for (int i = 0; i < info.BlockLength; i++) sys[info.Block + i] = 0xFF;
             if (info.DataAt >= 0) Array.Clear(sys, info.DataAt, LowDataLength);
+            if (info.FarAt >= 0) Array.Clear(sys, info.FarAt, info.FarLength);
             return new List<string> { string.Format("Upper CMOS bank removed (code at E000:{0:X4} cleared)", info.Block) };
         }
 
@@ -440,10 +471,68 @@ namespace NF2BiosTool.Core
         {
             public int Load = -1, Save = -1, Sum;
             public byte[] Code;
+            public byte[] Far;       // the loops in the F000 half, null when they are in Code
         }
 
-        private static Layout BuildCode(Info info, int at)
+        // Short calls in the E000 half, the loops in the F000 half (far = their offset in the system BIOS)
+        private static Layout BuildFar(Info info, int at, int far)
         {
+            var b = new List<byte>();
+            var f = new List<byte>();
+            var l = new Layout();
+            Action call = () => { b.Add(0x9A); b.AddRange(U16((far + f.Count) & 0xFFFF)); b.AddRange(U16(0xF000)); };   // call far F000:the next loop
+            Action<byte[]> loop = body =>
+            {
+                f.Add(0xBE); f.AddRange(U16(info.First));                          // mov si,First
+                int start = f.Count;
+                f.AddRange(body);
+                f.AddRange(new byte[] { 0x81, 0xFE }); f.AddRange(U16(info.Check + 2));   // cmp si,Check+2
+                f.Add(0x72); f.Add((byte)(start - (f.Count + 1)));                 // jb start
+            };
+
+            l.Load = at + b.Count;
+            call();
+            b.Add(0x5E);                                                           // pop si (return address)
+            b.Add(0x68); b.AddRange(U16(info.LoadPush));                           // push imm (the replaced instruction)
+            b.Add(0x56);                                                           // push si
+            b.AddRange(new byte[] { 0xBE, 0x80, 0x00, 0xC3 });                     // mov si,80h (as the stock loop leaves it) / ret
+            f.Add(0x50);                                                           // push ax
+            loop(new byte[] { 0x8B, 0xC6, 0xE6, 0x72, 0xE3, 0x00, 0xE3, 0x00, 0xE4, 0x73, 0xE3, 0x00, 0xE3, 0x00, 0x88, 0x02, 0x46 });   // as in BuildCode
+            f.AddRange(new byte[] { 0x58, 0xCB });                                 // pop ax / retf
+
+            l.Save = at + b.Count;
+            b.Add(0xE8); b.AddRange(U16(info.SaveCall - (at + b.Count + 2)));      // call write_range
+            call();
+            b.Add(0xC3);
+            loop(new byte[] { 0x8B, 0xC6, 0xE6, 0x72, 0xE3, 0x00, 0xE3, 0x00, 0x8A, 0x02, 0xE6, 0x73, 0xE3, 0x00, 0xE3, 0x00, 0x46 });
+            f.Add(0xCB);
+
+            // carry = wrong sum; the stock failure path wants SI on the stack
+            l.Sum = at + b.Count;
+            b.Add(0x56);                                                           // push si
+            call();
+            b.AddRange(new byte[] { 0x72, 0x04, 0x5E });                           // jc fail / pop si
+            b.Add(0xE9); b.AddRange(U16(info.SumEnd - (at + b.Count + 2)));        // jmp end
+            b.Add(0xE9); b.AddRange(U16(info.SumFail - (at + b.Count + 2)));       // fail: jmp stock failure path
+            f.AddRange(new byte[] { 0x33, 0xDB, 0x32, 0xE4 });                     // xor bx,bx / xor ah,ah
+            f.Add(0xBE); f.AddRange(U16(info.First));                              // mov si,First
+            int sum = f.Count;
+            f.AddRange(new byte[] { 0x8A, 0x02, 0x03, 0xD8, 0x46 });               // mov al,[bp+si] / add bx,ax / inc si
+            f.AddRange(new byte[] { 0x81, 0xFE }); f.AddRange(U16(info.Check));    // cmp si,Check
+            f.Add(0x72); f.Add((byte)(sum - (f.Count + 1)));                       // jb
+            f.AddRange(new byte[] { 0x0B, 0xFF, 0x74, 0x0B });                     // or di,di / je store
+            f.AddRange(new byte[] { 0x38, 0x3A, 0x75, 0x05, 0x38, 0x5A, 0x01, 0x74, 0x07 }); // cmp [bp+si],bh / jne fail / cmp [bp+si+1],bl / je ok
+            f.AddRange(new byte[] { 0xF9, 0xCB });                                 // fail: stc / retf
+            f.AddRange(new byte[] { 0x88, 0x3A, 0x88, 0x5A, 0x01 });               // store: mov [bp+si],bh / mov [bp+si+1],bl
+            f.AddRange(new byte[] { 0xF8, 0xCB });                                 // ok: clc / retf
+            l.Code = b.ToArray();
+            l.Far = f.ToArray();
+            return l;
+        }
+
+        private static Layout BuildCode(Info info, int at, int far = -1)
+        {
+            if (far >= 0) return BuildFar(info, at, far);
             var b = new List<byte>();
             var l = new Layout();
             if (!info.Native)
@@ -493,11 +582,9 @@ namespace NF2BiosTool.Core
             return l;
         }
 
-        private static byte[] Build(Info info, int at, List<Patch> patches)
+        private static byte[] Data(Info info, int at, List<Patch> patches)
         {
-            var l = BuildCode(info, at);
-            var b = new List<byte>(l.Code);
-            b.AddRange(Signature);
+            var b = new List<byte>(Signature);
             b.Add(DataVersion);
             b.Add((byte)info.First);
             b.Add((byte)info.Check);
@@ -509,7 +596,8 @@ namespace NF2BiosTool.Core
                 b.AddRange(U16(p.Offset));
                 b.Add((byte)(p.Offset >> 16));
                 b.Add((byte)p.Original.Length);
-                b.AddRange(p.Original);
+                // inverted in the F000 half, where the search for the previous-values code would find its copy
+                b.AddRange(info.FarAt >= 0 ? p.Original.Select(x => (byte)~x) : p.Original);
             }
             return b.ToArray();
         }
@@ -517,7 +605,7 @@ namespace NF2BiosTool.Core
         // What each patched site holds with the code at 'at'
         private static List<KeyValuePair<int, byte[]>> SiteBytes(Info info, int at)
         {
-            var l = BuildCode(info, at);
+            var l = BuildCode(info, at, info.FarAt);
             var r = new List<KeyValuePair<int, byte[]>>();
             if (!info.Native)
             {
@@ -618,9 +706,7 @@ namespace NF2BiosTool.Core
         private static X86Cpu NewCpu(byte[] sys, ushort seg, Bus bus, Random rnd)
         {
             var cpu = new X86Cpu { Bus = bus };
-            byte[] blk = new byte[0x10000];
-            Buffer.BlockCopy(sys, seg == 0xE000 ? 0 : 0x10000, blk, 0, 0x10000);
-            cpu.Load(seg, 0, blk);
+            cpu.Load(0xE000, 0, sys.Take(0x20000).ToArray());
             for (int r = 0; r < 8; r++) cpu.R[r] = (uint)rnd.Next(0x10000);
             cpu.S[X86Cpu.CS] = seg;
             cpu.S[X86Cpu.SS] = StackSeg;
@@ -632,9 +718,10 @@ namespace NF2BiosTool.Core
 
         private static bool RunTo(X86Cpu cpu, params int[] stops)
         {
+            ushort cs = cpu.S[X86Cpu.CS];
             for (int n = 0; n < 100000; n++)
             {
-                if (stops.Contains((int)(cpu.Ip & 0xFFFF))) return true;
+                if (cpu.S[X86Cpu.CS] == cs && stops.Contains((int)(cpu.Ip & 0xFFFF))) return true;
                 cpu.Step();
             }
             return false;
@@ -646,7 +733,6 @@ namespace NF2BiosTool.Core
         private static string Check(byte[] sys, Info info, List<string> log)
         {
             var rnd = new Random(7);
-            var l = BuildCode(info, info.Block);
             int cases = 0;
             string fail = null;
             Action<string> bad = s => { if (fail == null) fail = s; };

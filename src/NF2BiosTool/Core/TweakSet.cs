@@ -889,7 +889,17 @@ namespace NF2BiosTool.Core
         public List<string> MoveClashing(AwardSetup setup, Func<SetupItem, bool> own, bool extension = false)
             => AllocateFields(setup,own,extension,false);
 
-        private List<string> AllocateFields(AwardSetup setup, Func<SetupItem, bool> own, bool extension, bool repack)
+        /// <summary>
+        /// Moves the settings saved with an upper CMOS byte this BIOS can't give them (no upper bank, not enabled, another range)
+        /// to free bits. The rest of the set keeps its bits, clashing or not. All or nothing, one line per moved setting.
+        /// </summary>
+        public List<string> MoveUnavailable(AwardSetup setup, Func<SetupItem, bool> own)
+            => AllocateFields(setup, own, false, false, true);
+
+        private static bool IsUnavailable(AwardSetup setup, TweakSetting s) =>
+            s.Item.CmosIndex >= AwardSetup.CmosSize && (setup.Upper == null || !setup.Upper.CanAllocate(s.Item.CmosIndex));
+
+        private List<string> AllocateFields(AwardSetup setup, Func<SetupItem, bool> own, bool extension, bool repack, bool unavailableOnly = false)
         {
             var log = new List<string>();
             var taken = new int[0x100];
@@ -907,8 +917,7 @@ namespace NF2BiosTool.Core
             var moving = new List<TweakSetting>();
             foreach (var s in Settings.Where(x => !x.IsLabelLine))
             {
-                bool outside = s.Item.CmosIndex >= 0x80 && (setup.Upper == null || !setup.Upper.CanAllocate(s.Item.CmosIndex));
-                if (repack || outside || clashes(s.Item.CmosIndex, s.Item.CmosMask)) moving.Add(s);
+                if (repack || IsUnavailable(setup, s) || !unavailableOnly && clashes(s.Item.CmosIndex, s.Item.CmosMask)) moving.Add(s);
                 else taken[s.Item.CmosIndex] |= s.Item.CmosMask;
             }
 

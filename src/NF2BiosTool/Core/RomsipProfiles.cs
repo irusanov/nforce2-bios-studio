@@ -24,7 +24,9 @@ namespace NF2BiosTool.Core
     ///    hold the selected profile, or once when returning from a committed profile to Auto.
     /// The profiles live in the zero padding of the top flash bank (records "$RSR" + label + table, 120h bytes each, never
     /// adjacent tables), read with the BIOS's own flash read routine. The code and data block "$RSP" sits in the FFh
-    /// padding at the end of the E000 half, like the upper CMOS block.
+    /// padding at the end of the E000 half, like the upper CMOS block. Where that is too small (DFI N24LDB24) it goes into the
+    /// zeros below E000:8000h: both hooks run before Award can give that space to option ROMs (the flash update early in POST,
+    /// Save &amp; Exit from Setup), as the current values on the Setup pages do.
     ///
     /// With settings that target the ROMSIP table the block is written in another form, see RomsipOverrides.cs.
     /// </summary>
@@ -37,6 +39,7 @@ namespace NF2BiosTool.Core
         private static readonly byte[] BlockSig = Encoding.ASCII.GetBytes("$RSP");
         private static readonly byte[] RecordSig = Encoding.ASCII.GetBytes("$RSR");
         private const byte Version = 3;
+        private const int UpperHalf = 0x8000, LowerMin = 0x1000, LowerMargin = 0x40;     // the zeros below E000:8000h
 
         public enum HookState { Unsupported, Ready, Applied }
 
@@ -136,7 +139,7 @@ namespace NF2BiosTool.Core
         private static int FindBlock(byte[] sys)
         {
             if (sys != null && sys.Length >= 0x10000)
-                for (int b = 0x10000 - DSiteList; b >= 0x8000; b -= 16)
+                for (int b = 0x10000 - DSiteList; b >= LowerMin; b -= 16)
                     if (sys[b] == BlockSig[0] && Matches(sys, b, BlockSig) &&
                         sys[b + DCount] > 0 && sys[b + DCount] <= MaxProfiles &&
                         sys[b + DSites] > 0 && sys[b + DSites] <= 4 &&
@@ -238,7 +241,7 @@ namespace NF2BiosTool.Core
             while (e > 0x8000 && sys[e - 1] == 0xFF) e--;
             info.PadStart = (e + 0x10 + 15) & ~15;
             info.PadEnd = 0x10000 - 0x10;
-            if (hole >= 0)
+            if (hole >= UpperHalf)
             {
                 int end = hole;
                 while (end < info.PadEnd && sys[end] == 0xFF) end++;
@@ -271,10 +274,11 @@ namespace NF2BiosTool.Core
                 info.State = HookState.Unsupported;
                 info.Reason = "no free room in the top flash bank for the profiles";
             }
-            if (info.State == HookState.Ready && info.PadEnd - info.PadStart < CodeSize(1, info.Copies.Count))
+            if (info.State == HookState.Ready && info.PadEnd - info.PadStart < CodeSize(1, info.Copies.Count) &&
+                !UseLowerRoom(sys, info, CodeSize(1, info.Copies.Count)))
             {
                 info.State = HookState.Unsupported;
-                info.Reason = "no free room at the end of the E000 half for the hook code";
+                info.Reason = "no free room in the E000 half for the hook code";
             }
             return info;
         }
@@ -308,6 +312,29 @@ namespace NF2BiosTool.Core
                 int start = (used + 0x10 + 15) & ~15;
                 if (end - start > info.PadEnd - info.PadStart) { info.PadStart = start; info.PadEnd = end; }
             }
+        }
+
+        /// <summary>
+        /// Takes the zeros below E000:8000h as room for the hook code when it has at least that many bytes there. It goes to the start
+        /// of the largest run, so what is left stays in one piece for the current values and the list of the late writes.
+        /// </summary>
+        private static bool UseLowerRoom(byte[] sys, Info info, int size)
+        {
+            int from = -1, to = -1;
+            for (int i = LowerMin; i < UpperHalf; i++)
+            {
+                if (sys[i] != 0) continue;
+                int start = i;
+                while (i < UpperHalf && sys[i] == 0) i++;
+                if (i - start > to - from) { from = start; to = i; }
+            }
+            if (from < 0) return false;
+            from = (from + LowerMargin + 15) & ~15;
+            to -= LowerMargin;
+            if (to - from < size) return false;
+            info.PadStart = from;
+            info.PadEnd = to;
+            return true;
         }
 
         private static CopyPoint ParseCopy(byte[] sys, int copy, bool hooked)
@@ -368,7 +395,7 @@ namespace NF2BiosTool.Core
         {
             // The copy hook's code follows the data; find the block by its signature before it
             int b = -1;
-            for (int d = codeAddr - DSiteList; d >= Math.Max(0x8000, codeAddr - 0x300); d--)
+            for (int d = codeAddr - DSiteList; d >= Math.Max(LowerMin, codeAddr - 0x300); d--)
                 if (Matches(sys, d, BlockSig)) { b = d; break; }
             if (b < 0 || (sys[b + 4] > OverrideVersion || sys[b + 4] < 1)) return false;
             info.Format = sys[b + 4];
@@ -483,6 +510,8 @@ namespace NF2BiosTool.Core
                     if (HasOverrides(overrides)) UseOverrides(sys, info, overrides);
                     log.Add("Moved the switch of the splash screen to make room for the ROMSIP profiles.");
                 }
+                int needed = Build(info, info.PadStart, profiles, cmosIndex, cmosMask, shift, raw, image).Length;
+                if (info.PadStart + needed > info.PadEnd) UseLowerRoom(sys, info, needed);
                 for (int k = 0; k < profiles.Count; k++)
                 {
                     int r = raw + k * RecordSize;
@@ -499,7 +528,7 @@ namespace NF2BiosTool.Core
                 int block = info.PadStart;
                 byte[] code = Build(info, block, profiles, cmosIndex, cmosMask, shift, raw, image);
                 if (block + code.Length > info.PadEnd) throw new InvalidOperationException(string.Format(
-                    "ROMSIP profiles: the {0} bytes of hook code do not fit in the E000 padding ({1} bytes free).{2}", code.Length, info.PadEnd - block,
+                    "ROMSIP profiles: the {0} bytes of hook code do not fit in the E000 half ({1} bytes free).{2}", code.Length, info.PadEnd - block,
                     info.Overrides == null ? "" : " Remove some of the settings that change the ROMSIP table."));
                 Buffer.BlockCopy(code, 0, sys, block, code.Length);
                 int field = HookOffsets(profiles.Count, info.Copies.Count);
@@ -552,7 +581,7 @@ namespace NF2BiosTool.Core
             if (info.Epox != null) return RemoveEpox(image);
             Buffer.BlockCopy(info.OriginalCheck, 0, sys, info.CheckSite, 3);
             foreach (var cp in info.Copies) Buffer.BlockCopy(cp.Original, 0, sys, cp.Site, 7);
-            for (int i = 0; i < info.BlockLength; i++) sys[info.Block + i] = 0xFF;
+            for (int i = 0; i < info.BlockLength; i++) sys[info.Block + i] = (byte)(info.Block < UpperHalf ? 0 : 0xFF);
             Array.Clear(image, info.RawBase, info.Profiles.Count * RecordSize);
             return new List<string> { string.Format("ROMSIP profiles removed ({0} table(s) at {1:X}h cleared, code at E000:{2:X4} cleared)", info.Profiles.Count, info.RawBase, info.Block) };
         }

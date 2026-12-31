@@ -1831,25 +1831,34 @@ namespace NF2BiosTool
             for (int k = 0; k < 8; k++)
             {
                 string path = "Bits[" + k + "]";
-                var border = new FrameworkElementFactory(typeof(Border));
+                var border = new FrameworkElementFactory(typeof(Border), "Chip");
                 // one chip per bit: token fill + outline + letter (S/E/M/R), so the state is never colour alone
-                border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding(path + ".Brush"));
-                border.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding(path + ".Border"));
                 border.SetBinding(ToolTipProperty, new System.Windows.Data.Binding(path + ".Tip"));
                 border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
                 border.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
                 border.SetValue(Border.MarginProperty, new Thickness(2, 3, 2, 3));
                 border.SetValue(Border.MinHeightProperty, 18.0);
 
-                var text = new FrameworkElementFactory(typeof(TextBlock));
+                var text = new FrameworkElementFactory(typeof(TextBlock), "Letter");
                 text.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(path + ".Text"));
-                text.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding(path + ".Fore"));
                 text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Center);
                 text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
                 text.SetValue(TextBlock.FontSizeProperty, 10.0);
                 text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
                 text.SetValue(TextBlock.FontFamilyProperty, FindResource("MonoFont"));
                 border.AppendChild(text);
+
+                // the chip's colours are theme resources, so a theme switch recolours the map that is already filled
+                var chip = new DataTemplate { VisualTree = border };
+                foreach (string token in new[] { "BitFree", "BitNative", "BitExt", "BitShared", "BitReserved" })
+                {
+                    var paint = new DataTrigger { Binding = new System.Windows.Data.Binding(path + ".Token"), Value = token };
+                    paint.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(token + "BgBrush"), "Chip"));
+                    paint.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(token + "BorderBrush"), "Chip"));
+                    paint.Setters.Add(new Setter(TextBlock.ForegroundProperty,
+                        new DynamicResourceExtension(token + (token == "BitFree" ? "BorderBrush" : "TextBrush")), "Letter"));
+                    chip.Triggers.Add(paint);
+                }
 
                 var cellStyle = new Style(typeof(DataGridCell), (Style)FindResource(typeof(DataGridCell)));
                 cellStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
@@ -1863,7 +1872,7 @@ namespace NF2BiosTool
                     CanUserResize = false,
                     CellStyle = cellStyle,
                     HeaderStyle = headStyle,
-                    CellTemplate = new DataTemplate { VisualTree = border },
+                    CellTemplate = chip,
                 });
             }
         }
@@ -5362,15 +5371,17 @@ namespace NF2BiosTool
 
         /// <summary>
         /// Asks what to do when the set's CMOS bits clash with the BIOS: move the clashing settings to free bits (their
-        /// register writes go with them), keep the slots, or cancel. False = cancel.
+        /// register writes go with them), keep the slots, or cancel. False = cancel. Settings on an upper CMOS byte this BIOS
+        /// can't give them move without asking, as they can't stay there.
         /// </summary>
         private bool ResolveClashes(TweakSet set, byte[] sys, byte[] lang, string title, string cancelText, List<string> log, ApplyMode mode = ApplyMode.Merge, bool allowSharing = true)
         {
             var setup2 = AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios as AwardBios));
             var targets = set.TargetOffsets(sys, lang, mode);
             Func<SetupItem, bool> own = i => targets.Contains(i.Offset);
+            var moved = set.MoveUnavailable(setup2, own);
             var conflicts = set.Conflicts(setup2, own);
-            if (conflicts.Count == 0) return true;
+            if (conflicts.Count == 0) { log.AddRange(moved); return true; }
             var choices = new List<DialogChoice>
             {
                 new DialogChoice("Move them to free bits", MessageBoxResult.Yes) { Description = "The clashing settings move to free CMOS bits. Their register writes follow them.", IsDefault = true }
@@ -5382,6 +5393,7 @@ namespace NF2BiosTool
             var answer = Dialogs.Ask(this, DialogKind.Warning, title,
                 "The set's CMOS bits clash with this BIOS." + Environment.NewLine + string.Join(Environment.NewLine, conflicts.Take(12)), cancelText, choices.ToArray());
             if (answer != MessageBoxResult.Yes && answer != MessageBoxResult.No) return false;
+            log.AddRange(moved);
             if (answer == MessageBoxResult.Yes) log.AddRange(set.MoveClashing(setup2, own));
             return true;
         }

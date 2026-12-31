@@ -36,7 +36,9 @@ It also shows current values on a page, with made-up registers and the ROMSIP ta
 
 `ImageRegression.exe bpl "..\..\Library\BPL" <images>` checks the BPL address conversion only. Pass at least two images with the same BPL build at different addresses, such as 8RD33A17.BIN and 8rda4729.bin (3.09 at F000:0000 and F000:3000): they must convert into each other byte for byte. It also puts every BPL of the folder into each 256 KB image and reopens it.
 
-`ImageRegression.exe boards "..\..\Library\BPL" <images>` checks what differs between boards, on any Award images: saving with a wrong copy of the modules checksum, half ROMSIP tables, the upper CMOS bytes the BIOS itself writes, the early register writes and the Command Rate hook on 256 KB images, and a Setup extension with one setting. Parts an image doesn't have are skipped and named.
+`ImageRegression.exe boards "..\..\Library\BPL" <images>` checks what differs between boards, on any Award images: saving with a wrong copy of the modules checksum, half ROMSIP tables, the upper CMOS bytes the BIOS itself writes, the early register writes and the Command Rate hook on 256 KB images, early writes after a DFI BIOS's own timing code, the ROMSIP profile hook in the space below E000:8000, and a Setup extension with one setting. Parts an image doesn't have are skipped and named.
+
+`ImageRegression.exe setslots "..\..\Library\BPL" <images>` imports a setting saved with an upper CMOS byte the board can't give it, on any Award images with a free page: it must land on free bits, leave the other settings alone and be in the saved image.
 
 `ImageRegression.exe changelog <original> <edited images>` checks the changelog (`Core/Changelog.cs`), Award or AMI: differences are found both ways, an image against itself has none, an edit that is not saved yet is listed, and the images and the setup state stay as they were.
 

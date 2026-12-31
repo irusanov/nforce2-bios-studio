@@ -1,5 +1,4 @@
 using System.IO;
-using System.Windows.Media;
 using NF2BiosTool.Core;
 
 namespace NF2BiosTool
@@ -79,10 +78,9 @@ namespace NF2BiosTool
     public sealed class CmosBitCell
     {
         public string Text { get; set; }
-        /// <summary>Chip fill, outline and letter colour: design-system bit tokens (live, follow the theme).</summary>
-        public Brush Brush { get; set; }
-        public Brush Border { get; set; }
-        public Brush Fore { get; set; }
+        /// <summary>Design-system bit token of the chip (BitFree, BitNative, BitExt, BitShared, BitReserved). The map's cell
+        /// template turns it into theme resources: a brush kept here would hold the old colours after a theme switch.</summary>
+        public string Token { get; set; }
         public string Tip { get; set; }
 
         public static CmosBitCell From(int index, int bit, CmosBitInfo info)
@@ -95,7 +93,7 @@ namespace NF2BiosTool
                 case CmosBitState.Shared:
                     bool extension = info.Items.Count == 1 && info.Items[0].IsExtension;
                     cell.Text = info.State == CmosBitState.Shared ? "M" : extension ? "E" : "S";
-                    cell.Paint(info.State == CmosBitState.Shared ? "BitShared" : extension ? "BitExt" : "BitNative");
+                    cell.Token = info.State == CmosBitState.Shared ? "BitShared" : extension ? "BitExt" : "BitNative";
                     var names = new System.Collections.Generic.List<string>();
                     foreach (var it in info.Items) names.Add(it.IsExtension
                         ? it.Name + " (extension " + it.ExtensionPath + ")"
@@ -106,23 +104,16 @@ namespace NF2BiosTool
                     break;
                 case CmosBitState.Reserved:
                     cell.Text = "R";
-                    cell.Paint("BitReserved");
+                    cell.Token = "BitReserved";
                     cell.Tip = head + info.ReservedReason;
                     break;
                 default:
                     cell.Text = "";
-                    cell.Paint("BitFree");
+                    cell.Token = "BitFree";
                     cell.Tip = head + "free (no setup item)";
                     break;
             }
             return cell;
-        }
-
-        private void Paint(string token)
-        {
-            Brush = Theme.Brush(token + "Bg");
-            Border = Theme.Brush(token + "Border");
-            Fore = token == "BitFree" ? Border : Theme.Brush(token + "Text");
         }
     }
 

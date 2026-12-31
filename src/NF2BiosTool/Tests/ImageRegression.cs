@@ -160,6 +160,59 @@ static class ImageRegression
     /// What differs between boards, for any Award image: a wrong copy of the modules checksum, half ROMSIP tables, the bytes the BIOS keeps
     /// in the upper CMOS bank, the two memory init hooks on 256 KB images, and one setting in a Setup extension. Parts an image doesn't have are skipped.
     /// </summary>
+    static void TestUnavailableSlots(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        byte[] sys = bios.SystemModule.GetData(), ext = bios.Modules.Single(m => m.TypeId == 0x407F).GetData();
+        byte[] lang = bios.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+        UpperCmos.BootUse = UpperCmos.FindBootUse(stock);
+        UpperCmos.Current = AwardSetup.Parse(sys, null).Upper;
+        TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+        using (new TweaksMenu.PageSelectionEdit())
+        {
+            bool relocate = !TweaksMenu.Detect(sys, lang).Relocated;
+            if (relocate) TweaksMenu.Relocate(sys, ext);
+            var state = TweaksMenu.Detect(sys, lang);
+            if (!state.SubmenuPresent)
+                TweaksMenu.AddSubmenu(sys, ref lang, state.Pages.Where(p => (p.Title ?? "").Contains("Chipset")).Select(p => p.Id).DefaultIfEmpty(4).First(), "Tweaks");
+            var setup = AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios));
+            Console.WriteLine(setup.Upper.Describe());
+
+            TweakSetting Make(string name, int index, int mask)
+            {
+                var s = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = name, Help = "", CmosIndex = index, CmosMask = mask } };
+                s.Item.Options.AddRange(Enumerable.Range(0, 4).Select(i => "Option " + i));
+                s.Writes.Add(new NftAction { PciAddress = 0x80000190, WriteMask = 3, Multiplier = 1 });
+                return s;
+            }
+            // EFh is never open to settings; the first setting holds free bits, the last one sits on a BIOS item's bits
+            var free = (from i in Enumerable.Range(0x40, 0x3A) from shift in Enumerable.Range(0, 7)
+                        where (setup.MaskOf(i, CmosBitState.Free) >> shift & 3) == 3 select new { Index = i, Mask = 3 << shift }).ToList();
+            if (free.Count == 0) throw new InvalidOperationException("No free run of 2 bits in 40h-79h.");
+            int taken = free[0].Index, takenMask = free[0].Mask;
+            var busy = Enumerable.Range(0x40, 0x3A).First(i => setup.Bits[i, 0].Items.Count > 0 && setup.Bits[i, 1].Items.Count > 0);
+            var set = new TweakSet { Name = "Upper", Settings = { Make("Lower one", taken, takenMask), Make("Upper one", 0xEF, 3), Make("Busy one", busy, 3) } };
+            var moves = set.MoveUnavailable(setup, i => false);
+            var upperOne = set.Settings[1].Item;
+            Check(moves.Count == 1 && UpperCmos.IsUsable(upperOne.CmosIndex) && !(upperOne.CmosIndex == taken && (upperOne.CmosMask & takenMask) != 0) &&
+                  (setup.MaskOf(upperOne.CmosIndex, CmosBitState.Free) & upperOne.CmosMask) == upperOne.CmosMask, "Setting without an upper CMOS byte moves to free bits");
+            Check(set.Settings[0].Item.CmosIndex == taken && set.Settings[2].Item.CmosIndex == busy, "The other settings keep their bits");
+            Check(set.MoveUnavailable(setup, i => false).Count == 0, "Nothing left to move");
+
+            set.Settings.RemoveAt(2);
+            set.Settings.RemoveAt(0);
+            Check(set.Conflicts(setup, i => false).Count == 0, "Moved setting has no clash");
+            var rom = NftRom.Parse(AwardBios.TableRomTemplate);
+            set.ApplyTo(sys, ref lang, rom, ApplyMode.Merge, ext);
+            TweakSet.PruneRom(sys, lang, rom);
+            bios.CommitTweaks(set, sys, lang, ext, rom, relocate);
+            var again = AwardBios.Load(bios.Build(null));
+            var item = AwardSetup.Parse(again.SystemModule.GetData(), again.Modules.Single(m => m.TypeId == 0x4029).GetData()).Items.Single(i => i.Name == "Upper one");
+            Check(item.CmosIndex == upperOne.CmosIndex && item.CmosMask == upperOne.CmosMask, "Moved setting is in the saved image");
+        }
+    }
+
     static void TestBoard(byte[] stock)
     {
         var bios = AwardBios.Load(stock);
@@ -189,6 +242,8 @@ static class ImageRegression
             Check(bios.SystemModule.GetData().SequenceEqual(sys), "Half ROMSIP tables restored");
         }
 
+        if (bios.RomsipProfilesInfo.State == RomsipProfiles.HookState.Ready && bios.RomsipProfilesInfo.Copies.Count > 0) TestRomsipLowerRoom(stock);
+
         UpperCmos.BootUse = UpperCmos.FindBootUse(stock);
         var stockSetup = AwardSetup.Parse(sys, lang);
         var used = stockSetup.UpperItemBytes();
@@ -203,11 +258,13 @@ static class ImageRegression
             UpperCmos.Apply(bank, used);
             var info = UpperCmos.Detect(bank, used);
             Check(info.Applied && info.CodeUse < 0, string.Format("Upper CMOS {0:X2}h-{1:X2}h leaves the BIOS's own bytes alone", info.AllocationFirst, info.Check - 1));
+            if (info.FarAt >= 0) Check(info.FarAt > 0x17000 && info.FarAt < 0x18000, "Upper CMOS loops below F000:8000");
             UpperCmos.Remove(bank);
             Check(bank.SequenceEqual(sys), "Upper CMOS removed");
         }
 
         if (stock.Length == 0x40000) TestSmallHooks(stock);
+        else TestEarlyAfterNative(stock);
 
         UpperCmos.Current = AwardSetup.Parse(sys, null).Upper;
         TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
@@ -276,6 +333,74 @@ static class ImageRegression
             if (st.BlanksOnly) Check(sys.SequenceEqual(AwardBios.Load(stock).SystemModule.GetData()), "System BIOS as before the extension");
         }
         finally { TweaksMenu.PageModuleSource = source; }
+    }
+
+    /// <summary>
+    /// The BIOSes with their own timing code after memory init (DFI): that code runs to the end of memory init with and without early writes.
+    /// They must come once, last, and change nothing else.
+    /// </summary>
+    static void TestEarlyAfterNative(byte[] stock)
+    {
+        var starts = CommandRateHook.FindSpots(stock);
+        var spots = EarlyHook.HookSpots(stock);
+        if (starts.Count != 2 || starts.SequenceEqual(spots)) return;
+        var bios = AwardBios.Load(stock);
+        Check(bios.EarlyHookInfo.State == EarlyHook.HookState.Ready && bios.EarlyHookInfo.Ends.Count == 2, "Early writes are possible after the BIOS's own timing code");
+        const uint Timing = 0x80000194u, Other = 0x80000460u;
+        var fields = new List<NftField>();
+        var rom = bios.FindLegacyRomModule() is AwardModule table ? NftRom.Parse(table.GetData()) : null;
+        var bytes = Enumerable.Range(0x43, 0x37).Where(i => rom == null || !rom.Fields.Any(f => f.CmosIndex == i || f.CmosIndex + 1 == i)).ToList();
+        int first = bytes[0], second = bytes[1];
+        foreach (var x in new[] { new { Index = first, Address = Timing, Mask = 0x70000000u, Factor = 0x10000000u }, new { Index = second, Address = Other, Mask = 0xFFu, Factor = 0x11u } })
+        {
+            var f = new NftField { CmosIndex = (byte)x.Index, CmosMask = 0x07, Early = true };
+            f.Actions.Add(new NftAction { PciAddress = x.Address, WriteMask = x.Mask, Multiplier = x.Factor });
+            fields.Add(f);
+        }
+        bios.SetEarlyWrites(fields);
+        byte[] built = bios.Build(null);
+        bios = AwardBios.Load(built);
+        Check(bios.EarlyHookInfo.State == EarlyHook.HookState.Applied && bios.EarlyHookInfo.Sites.All(x => x.AtEnd), "Early writes sit at the end of memory init");
+        foreach (var end in bios.EarlyHookInfo.Sites)
+        {
+            int start = starts.Single(x => (x & ~0xFFFF) == (end.Offset & ~0xFFFF)), exit = end.Offset + 7 + BitConverter.ToInt16(end.Original, 5);
+            for (int variant = 0; variant < 24; variant++)
+            {
+                Func<byte[], KeyValuePair<OrderBus, X86Cpu>> run = image =>
+                {
+                    var rnd = new Random(variant);
+                    var bus = new OrderBus();
+                    for (int i = 0x10; i < 0x100; i++) bus.Cmos[i] = (byte)(variant < 2 ? 0 : rnd.Next(256));
+                    foreach (uint a in new[] { 0x80000184u, Timing, 0x80000198u, 0x800001F8u, Other, 0x800001A0u }) bus.Pci[a] = (uint)rnd.Next();
+                    bus.Cmos[first] = 5;
+                    bus.Cmos[second] = 3;
+                    if (variant % 4 != 3) UpperCmos.SetChecksum(bus.Cmos, EarlyHook.LowerFirst, EarlyHook.LowerCheck);
+                    if (variant % 2 == 0) UpperCmos.SetChecksum(bus.Cmos, 0x10, 0x2E);
+                    var cpu = new X86Cpu { Bus = bus, ExitSegment = end.Cs, ExitOffset = exit + 0x80000 - (end.Cs << 4), SegmentLimitSwitch = true, Coprocessor = true };
+                    cpu.Load(0xE000, 0, image.Skip(0x60000).Take(0x10000).ToArray());
+                    cpu.Load(0xF000, 0, image.Skip(0x70000).Take(0x10000).ToArray());
+                    cpu.S[X86Cpu.CS] = cpu.S[X86Cpu.SS] = end.Cs;
+                    cpu.Ip = (uint)(start + 0x80000 - (end.Cs << 4));
+                    for (int n = 0; n < 5000000 && !cpu.Exited; n++) cpu.Step();
+                    if (!cpu.Exited) throw new Exception("Boot code did not reach the end of memory init: " + cpu.S[X86Cpu.CS].ToString("X4") + ":" + cpu.Ip.ToString("X4"));
+                    return new KeyValuePair<OrderBus, X86Cpu>(bus, cpu);
+                };
+                var plain = run(stock);
+                var hooked = run(built);
+                var expected = plain.Key.Pci.ToDictionary(x => x.Key, x => x.Value);
+                if (variant % 4 != 3)
+                {
+                    expected[Timing] = expected[Timing] & ~0x70000000u | 0x50000000u;
+                    expected[Other] = expected[Other] & ~0xFFu | 0x33u;
+                }
+                if (!expected.OrderBy(x => x.Key).SequenceEqual(hooked.Key.Pci.OrderBy(x => x.Key)) || !plain.Key.Cmos.SequenceEqual(hooked.Key.Cmos) ||
+                    !new[] { 1, 3, 4, 5, 7 }.All(i => plain.Value.R[i] == hooked.Value.R[i]))
+                    throw new Exception("Early writes after the native timing code: case " + variant + " at " + start.ToString("X") + "h differs: " + string.Join(" ", expected.Where(x => hooked.Key.Pci[x.Key] != x.Value).Select(x => x.Key.ToString("X8") + " " + x.Value.ToString("X8") + "/" + hooked.Key.Pci[x.Key].ToString("X8")).Concat(Enumerable.Range(0, 8).Where(i => plain.Value.R[i] != hooked.Value.R[i]).Select(i => "register " + i))));
+            }
+        }
+        Check(true, "The BIOS's timing code runs as before, the early writes come last");
+        bios.SetEarlyWrites(new NftField[0]);
+        Check(bios.Build(null).SequenceEqual(AwardBios.Load(stock).Build(null)), "Early writes removed");
     }
 
     /// <summary>Early register writes and the Command Rate hook together on a 256 KB image, and both taken out again.</summary>
@@ -389,6 +514,18 @@ static class ImageRegression
         {
             AwardBios.TableRomTemplate = File.ReadAllBytes(Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             foreach (string file in args.Skip(2)) { Console.WriteLine(file); TestBoard(File.ReadAllBytes(file)); }
+            return;
+        }
+        if (args[0] == "setslots")   // setslots, Library/BPL, then Award images: a set saved with an upper CMOS byte the board can't give it
+        {
+            AwardBios.TableRomTemplate = File.ReadAllBytes(Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
+            foreach (string file in args.Skip(2))
+            {
+                Console.WriteLine(file);
+                try { TestUnavailableSlots(File.ReadAllBytes(file)); }
+                catch (InvalidOperationException e) when (e.Message.Contains("room") || e.Message.Contains("space") || e.Message.Contains("remaining item area") || e.Message.StartsWith("No free"))
+                { Console.WriteLine("Skipped, no room for another page or setting: " + e.Message); }
+            }
             return;
         }
         if (args[0] == "tabs")       // tabs, then any Award images: other names for the setup tabs, stock ones and converted menus
@@ -538,6 +675,7 @@ static class ImageRegression
             TestExtensionLabel(b);
             TestCompactedOptions(b);
             TestRomsipHookRoom(b);
+            TestRomsipLowerRoom(b);
             TestRomsipBesideSplash(b);
             TestAwardScreen(b);
             TestClassicTabsExtension(b, "NF7");
@@ -685,6 +823,45 @@ static class ImageRegression
             sys.Skip(after).SequenceEqual(sys0.Skip(after)), "The ROMSIP hook shrinks in place when other code follows it");
         RomsipProfiles.SetOverrides(sys, ext, image, list);
         Check(sys.SequenceEqual(sys0) && image.SequenceEqual(image0), "The ROMSIP hook grows back into the same room");
+    }
+
+    /// <summary>
+    /// Without room at the end of the E000 half the ROMSIP profile hook goes into the zeros below E000:8000h: with table settings, next to the
+    /// late writes, taken out again, and through a saved image.
+    /// </summary>
+    static void TestRomsipLowerRoom(byte[] original)
+    {
+        var bios = AwardBios.Load(original);
+        byte[] sys = bios.SystemModule.GetData(), ext = bios.Modules.Single(m => m.TypeId == 0x407F).GetData(), image = (byte[])original.Clone();
+        var list = new byte[] { 16, 0x4F, 1, 0, 0, 0x14, 0, 0, 0xFF, 0, 0, 0, 1, 0, 0, 0, 0 };
+        var profile = new[] { new RomsipProfiles.Profile { Label = "One", Table = bios.GetRomsipTables()[0] } };
+        var free = RomsipProfiles.Detect(sys, image);
+        if (free.PadStart >= 0x8000) for (int i = free.PadStart; i < free.PadEnd - 0x100; i++) sys[i] = 0xCC;    // 256 bytes are left for the late write
+        byte[] sys0 = (byte[])sys.Clone(), image0 = (byte[])image.Clone();
+        Check(RomsipProfiles.Detect(sys, image).State == RomsipProfiles.HookState.Ready, "ROMSIP profiles have room below E000:8000");
+        RomsipProfiles.Apply(sys, ext, image, profile, 0x4E, 1, false, null);
+        var plain = RomsipProfiles.Detect(sys, image);
+        RomsipProfiles.SetOverrides(sys, ext, image, list);
+        var info = RomsipProfiles.Detect(sys, image);
+        int index, mask;
+        Check(plain.Block < 0x8000 && info.Block == plain.Block && info.State == RomsipProfiles.HookState.Applied && info.Overrides != null &&
+            RomsipProfiles.ManualField(sys, out index, out mask) && index == 0x4E && mask == 1, string.Format("ROMSIP hook with a table setting at E000:{0:X4}", info.Block));
+        if (LateHook.Detect(sys).State == LateHook.HookState.Ready)
+        {
+            byte[] before = (byte[])sys.Clone();
+            var late = new NftField { CmosIndex = 0x4F, CmosMask = 2 };
+            late.Actions.Add(new NftAction { PciAddress = 0x80000190, WriteMask = 1, Multiplier = 1 });
+            bool room = true;
+            try { LateHook.Apply(sys, new[] { late }); } catch (LateHook.CapacityException) { room = false; }
+            if (room)
+            {
+                Check(RomsipProfiles.Verify(sys, ext, image, null) == null && LateHook.Detect(sys).Fields.Count == 1, "Late write beside it");
+                LateHook.Remove(sys);
+            }
+            Check(sys.SequenceEqual(before), "Late write removed");
+        }
+        RomsipProfiles.Remove(sys, image);
+        Check(sys.SequenceEqual(sys0) && image.SequenceEqual(image0), "ROMSIP hook below E000:8000 removed");
     }
 
     /// <summary>ROMSIP profiles taken out and put back with the splash screen switch behind them, as every edit of the profiles does.</summary>

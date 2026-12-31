@@ -230,7 +230,8 @@ namespace NF2BiosTool.Core
 
         /// <summary>
         /// The spots this hook patches: CommandRateHook.FindSpots' ones, or, where the BIOS runs its own Command Rate code
-        /// there (DFI LanParty: CMOS 64h bit 7), the "mov si / jmp" that code ends at.
+        /// there (DFI LanParty: CMOS 64h bit 7), the "mov si / jmp" that code ends at. Newer DFI BIOSes (from 131 and 215) set their own
+        /// memory timings in between, so there it stands further on (NativeEnd).
         /// </summary>
         internal static List<int> HookSpots(byte[] img)
         {
@@ -245,10 +246,33 @@ namespace NF2BiosTool.Core
                     if (t > s && t + 6 <= img.Length &&
                         ((img[t] == 0xBE && img[t + 3] == 0xE9) || (img[t] == 0xEA && img[t + 5] == 0x90) ||
                          (img[t] == 0xE9 && img[t + 3] == 0x90 && img[t + 4] == 0x90 && img[t + 5] == 0x90))) spot = t;
+                    else
+                    {
+                        int end = NativeEnd(img, s);
+                        if (end >= 0) spot = end;
+                    }
                 }
                 list.Add(spot);
             }
             return list;
+        }
+
+        /// <summary>
+        /// The "mov si,return / jmp" behind the BIOS's own code at a spot, or -1: the only one within 400h bytes that stands right before
+        /// "jmp short / ExitTarget" and whose return offset fits the segment the retry loop before the spot runs in ("mov sp,spot-8").
+        /// </summary>
+        private static int NativeEnd(byte[] img, int spot)
+        {
+            if (spot < 14 || img[spot - 14] != 0xBC) return -1;
+            int ip = ReadU16(img, spot - 13) + 8, hit = -1;
+            int limit = Math.Min(spot + 0x400, (spot | 0xFFFF) + 1 - ExitTarget.Length);
+            for (int i = spot; i + 8 < limit; i++)
+            {
+                if (img[i] != 0xBE || img[i + 3] != 0xE9 || img[i + 6] != 0xEB || !Matches(img, i + 8, ExitTarget)) continue;
+                if (hit >= 0 || ReadU16(img, i + 1) != ((ip + i - spot + 6) & 0xFFFF)) return -1;
+                hit = i;
+            }
+            return hit;
         }
 
         /// <summary>

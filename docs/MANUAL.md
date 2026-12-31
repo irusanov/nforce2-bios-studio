@@ -667,6 +667,9 @@ bits 1:0). Its current value can be shown too.
   at reset, fail-safe slots included. It is the value in the table, not a register reading. The page calls the BIOS's own flash
   read routine for it (`Core/FlashReader.cs`). EPoX passes it other arguments than the other boards: a count in dwords, and on
   256 KB images no bank number. When no known routine is found, the build names all affected settings in one message.
+- The hook code (364 bytes with two profiles, 1238 with everything in `EXT_Chipset_Settings`) goes into the FFh padding at the end of the E000 half. When it doesn't fit there, as on
+  the newer DFI LANParty BIOSes, it goes into the zeros below E000:8000. The BIOS clears them for option ROMs at POST step 8Bh, after both places that use the code: the update
+  early in startup, and Save & Exit. Checked in the emulator on DFI, ABIT and ASUS images, not on a board.
 - **EPoX 8RDA+ and 8RDA3+:** the selector and the table settings work too, with code of their own (`Core/RomsipEpox.cs`). These
   BIOSes keep the request for the update in CMOS C8h and have no free room in E000, so about 1 KB of code goes to the end of
   `awardext.rom` when the image is saved. The *Modules* page shows the module without it. Supported are 8RDA+ BIOS 3609, 3827 and
@@ -1145,8 +1148,8 @@ sets and option ROMs load as Late.
   checksum and the upper bank's checksum). Neither runs on S3 resume (the option ROM did not either).
 - Early code: one shared copy in the top flash bank's zero padding (7C000h-7DE00h), entered from each spot by a far jump
   (`EA`), field list after it ("$NFF"). Straight-line code without a stack, EAX/EDX/ESI only. Room: about 60-70 one-write settings (7.5 KB). Found on Abit NF7 v1/v2/S2G/X1/X2 and AN7, ASUS A7N8X
-  Deluxe/-E, Epox 8RDA3+ TaiPan, Gigabyte 7N400 Pro2, MSI K7N2 Delta2 and DFI LanParty B (LDC31 layout). Not available:
-  DFI 619 (its own Command Rate code sits on the spot).
+  Deluxe/-E, Epox 8RDA3+ TaiPan, Gigabyte 7N400 Pro2, MSI K7N2 Delta2 and DFI LANParty. DFI BIOSes from
+  1/31 on (2/15, 5/05, 6/19 and mods of them) run their own Command Rate and timing code there; the early writes come after it.
 - Early code on 256 KB images (8RDA+, A7N8X, A7N8X-X, N2U400-A, K7N2 Delta-L): both copies of memory init run in the F000 block and end with
   `mov ax,cs / mov ss,ax / shr esp,10h / clc / ret`. The first three instructions become a jump to one shared copy of the code in unused space of
   that block (38000h-393FFh or 3C000h-3DFFFh; 3A000h-3BFFFh stays free, the BIOS keeps ESCD and DMI data there). SP tells which copy to go back to.
@@ -1195,7 +1198,7 @@ free bits of 40h-79h run out. New settings, sets and clash moves then also use *
   this rule used 94h-EDh there, where the BIOS's own changes can cause a CMOS checksum error; the card then asks you to
   disable the bank and enable it again.
   8RDA4729 and 8RDA3402 have only 64 and 80 free bytes at the end of the E000 half. The checksum code (44 bytes) goes there and
-  the tool's own data to E000:7FE0. The large empty area below E000:8000 can't hold code: the BIOS overwrites it while
+  the tool's own data to E000:7FE0. The large empty area below E000:8000 can't hold this code: the BIOS overwrites it while
   it starts. 8RDA3609 has no room for the code.
 - EPoX 8RDA3I Pro, 8RDA6+ Pro and 8RPP5215 keep SATA, I/O and boot order settings at 94h-98h, A5h-ACh and E7h-EFh, and flags at E0h, E4h and E5h. The
   range is the largest part between them: **ADh-DDh** (49 bytes, checksum DEh/DFh). On NF7-S2G it is **ABh-E4h**.
@@ -1203,6 +1206,8 @@ free bits of 40h-79h run out. New settings, sets and clash moves then also use *
   LANParty, **97h-BDh** (checksum BEh/BFh) on Gigabyte 7N400 Pro and 7NNXP, **94h-C0h** on 7N400 Pro2 and 7N400-VL and **C4h-EDh** on 7N400-L1 (their memory init writes C3h). Versions of the tool
   before this rule offered these bytes too, which gives a CMOS checksum error after *Save & Exit*; on such an image the card asks you to
   disable the bank and enable it again.
+- Newer DFI LANParty BIOSes (N24LDB24) have only 80 free bytes at the end of the E000 half. There 38 bytes of short calls go into
+  them, and the loops and data (165 bytes) into the zeros below F000:8000, which stay untouched through startup and setup in the emulator.
 - Code and data ("$NFC") go into the FFh padding at the end of the E000 half of the system BIOS; *Disable upper CMOS...* puts every
   patched byte back. NF7 d20 has no such padding (not available). Emulated (load, save, checksum, F5, the ROM's and the
   hook's checksum check) on NF7 v27, X1 and AN7 19; not tested on a board.
@@ -1228,7 +1233,8 @@ changing anything when something is not as expected.
 
 When a set goes onto a page and its CMOS bits clash with the BIOS's own items, you choose: move the clashing settings to the
 first free run of the same width in 40h-79h (their register writes move with them), keep the slots, or cancel. Register writes
-no setting uses are dropped.
+no setting uses are dropped. A setting saved with an upper CMOS byte this BIOS can't give it (no upper bank, or not enabled) moves to free
+bits without asking; the log names its new place.
 
 The main menu has two columns with a fixed number of slots, so a submenu such as the overclocking page is the safer host.
 
