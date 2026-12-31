@@ -1,15 +1,15 @@
 <!-- Setup Tweaks settings for the nForce2 BIOS Tool. Numbers are hex. Input 0 is Auto. Lookup entries start at input 1. Inputs past the table skip writes. Without Lookup the input is used directly. early="1": written right after memory init (boot hook) instead of by the option ROM. keyin="max": a typed number 0..max instead of options (0 = Auto). -->
 <NF2Tweaks version="2" name="nForce2 chipset tweaks (from Nforce2TWKR; EXPERIMENTAL, not tested on a board)">
-  <Setting label="STPGNT Disconnect" cmos="4E" mask="C0">
-    <Help>EXPERIMENTAL. CPU bus disconnect on STPGNT (D0F0 6Ch bit 31). Enabled also clears CPU Disconnect (bit 28), Disabled sets it, as Nforce2TWKR does; this overrides CPU Disconnect Function. Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+  <Setting label="CPU Disconnect" cmos="4E" mask="C0">
+    <Help>EXPERIMENTAL. CPU bus disconnect on HALT and STPGNT (D0F0 6Ch bit 28). Enabled also sets bit 31 and the 80 ns timeout that C1 chipsets need. Auto keeps the BIOS value. Not needed on boards with a stock CPU Disconnect Function. Keep it Late: POST overwrites it.</Help>
     <Option label="Auto" />
     <Option label="Disabled" />
     <Option label="Enabled" />
     <Lookup>
       <Entry value="1" />
-      <Entry value="8" />
+      <Entry value="9001" />
     </Lookup>
-    <Write bus="00" dev="00" fn="0" reg="6C" mask="90000000" multiplier="10000000" />
+    <Write bus="00" dev="00" fn="0" reg="6C" mask="900F0000" multiplier="00010000" />
   </Setting>
   <Setting label="HALT Disconnect" cmos="4D" mask="18">
     <Help>EXPERIMENTAL. CPU bus disconnect on HALT (D0F0 6Ch bits 14-15). Auto keeps the BIOS value. Set by the option ROM at POST.</Help>

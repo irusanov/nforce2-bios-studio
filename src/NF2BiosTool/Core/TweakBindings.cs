@@ -165,6 +165,10 @@ namespace NF2BiosTool.Core
                 RomsipProfiles.Remove(sys, (byte[])image.Clone());
             }
             work.CheckCommandRateOwner(sys);
+            // before the check below: a table without upper settings so far doesn't know the range yet
+            var bank = UpperCmos.Detect(sys);
+            rom.UpperFirst = bank.Applied ? bank.First : -1;
+            rom.UpperCheck = bank.Applied ? bank.Check : -1;
             log.AddRange(work.SyncEarlyWrites(rom, sys));
             void Stage(AwardModule m, byte[] bytes)
             {
@@ -175,9 +179,6 @@ namespace NF2BiosTool.Core
             work.SystemModule.CheckHookOwner = work.CheckCommandRateOwner;
             Stage(Modules.First(m => m.TypeId == 0x4029), lang);
             if (relocate) Stage(Modules.First(m => m.TypeId == 0x407F), ext);
-            var bank = UpperCmos.Detect(sys);
-            rom.UpperFirst = bank.Applied ? bank.First : -1;
-            rom.UpperCheck = bank.Applied ? bank.Check : -1;
             var data = rom.Build();
             var existing = (AwardModule)FindLegacyRomModule();
             if (existing != null && NftRom.IsTableRom(existing.GetData())) Stage(existing, data);

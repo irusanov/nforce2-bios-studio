@@ -54,6 +54,24 @@ namespace NF2BiosTool.Core
             return fields;
         }
 
+        /// <summary>
+        /// What programs the custom settings at boot, for the BIOS patches page. The table ROMs of late settings are only in
+        /// memory (IsLateCarrier), so a ROM is named only when the image really holds one.
+        /// </summary>
+        internal string DescribeSettingWrites()
+        {
+            var fields = SettingWrites().Where(f => f.Actions.Count > 0).ToList();
+            int early = fields.Count(f => f.Early), late = fields.Count - early;
+            string counts = early == 0 ? late + " late" : late == 0 ? early + " early" : early + " early and " + late + " late";
+            var rom = IsaModules.FirstOrDefault(m => NftRom.IsTableRom(m.GetData())) ?? IsaModules.FirstOrDefault();
+            if (rom == null)
+                return "No option ROM in this image. " + (fields.Count == 0 ? "No setting needs code at boot yet."
+                    : string.Format("The system BIOS programs {0} setting{1} itself ({2}).", fields.Count, fields.Count == 1 ? "" : "s", counts));
+            string name = "In this image: " + rom.Name.TrimEnd('\0') + ".";
+            if (!NftRom.IsTableRom(rom.GetData())) return name + " It is not a settings ROM of this tool.";
+            return name + (fields.Count == 0 ? " No setting needs code at boot yet." : string.Format(" Settings with register writes: {0}.", counts));
+        }
+
         // An editor table has a preferred fallback ID for round trips, never a reserved POST slot.
         private IEnumerable<AwardModule> PackedModules => Modules;
         private List<AwardModule> WriteSources => IsaModules.Concat(lateCarriers).OrderBy(m => m.TypeId).ToList();

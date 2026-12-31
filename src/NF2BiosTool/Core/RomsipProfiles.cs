@@ -245,6 +245,7 @@ namespace NF2BiosTool.Core
                 if (end < info.PadEnd) end = Math.Max(hole + holeLength, end - 0x10);
                 if (end - hole > info.PadEnd - info.PadStart) { info.PadStart = hole; info.PadEnd = end; }
             }
+            if (!primary.Patched) FindRoomBetweenHooks(sys, info);
 
             if (primary.Patched)
             {
@@ -276,6 +277,37 @@ namespace NF2BiosTool.Core
                 info.Reason = "no free room at the end of the E000 half for the hook code";
             }
             return info;
+        }
+
+        /// <summary>
+        /// Taking the profiles out leaves their room in front of code that was added after them: the splash screen switch, the late
+        /// register writes, the upper CMOS code. Uses that room when it is larger than what is free at the end. Only code of this
+        /// tool is stepped over, FFh bytes further down can belong to the BIOS.
+        /// </summary>
+        private static void FindRoomBetweenHooks(byte[] sys, Info info)
+        {
+            var hooks = new List<Tuple<int, int>>();       // start, end
+            var splash = SplashLogo.Detect(sys);
+            if (splash.HasGate) hooks.Add(Tuple.Create(splash.Stub, splash.StubEnd));
+            var late = LateHook.Detect(sys);
+            if (late.State == LateHook.HookState.Applied && late.Relocated) hooks.Add(Tuple.Create(late.CodeBegin, late.Stub + late.Length));
+            var upper = UpperCmos.Detect(sys);
+            if (upper.Applied && upper.Block >= 0x8000) hooks.Add(Tuple.Create(upper.Block, upper.Block + upper.BlockLength));
+
+            int e = MultiplierPost.PaddingEnd(sys);
+            while (true)
+            {
+                while (e > 0x8000 && sys[e - 1] == 0xFF) e--;
+                // a hook can end with FFh bytes of its own
+                var hook = hooks.FirstOrDefault(h => h.Item1 < e && e <= h.Item2);
+                if (hook == null) return;
+                int end = hook.Item1 - 0x10;
+                e = hook.Item1;
+                int used = e;
+                while (used > 0x8000 && sys[used - 1] == 0xFF) used--;
+                int start = (used + 0x10 + 15) & ~15;
+                if (end - start > info.PadEnd - info.PadStart) { info.PadStart = start; info.PadEnd = end; }
+            }
         }
 
         private static CopyPoint ParseCopy(byte[] sys, int copy, bool hooked)
@@ -442,6 +474,15 @@ namespace NF2BiosTool.Core
                 info.RequiresSelector = requiresSelector;
                 if (HasOverrides(overrides)) UseOverrides(sys, info, overrides);
                 int raw = info.RawStart;
+                if (info.PadStart + Build(info, info.PadStart, profiles, cmosIndex, cmosMask, shift, raw, image).Length > info.PadEnd && MoveSplashSwitch(sys))
+                {
+                    // the switch now lies in front of the room, so all of it up to the end is free
+                    info = Detect(sys, image);
+                    if (info.State != HookState.Ready) throw new InvalidOperationException("ROMSIP profiles: " + info.Reason);
+                    info.RequiresSelector = requiresSelector;
+                    if (HasOverrides(overrides)) UseOverrides(sys, info, overrides);
+                    log.Add("Moved the switch of the splash screen to make room for the ROMSIP profiles.");
+                }
                 for (int k = 0; k < profiles.Count; k++)
                 {
                     int r = raw + k * RecordSize;
@@ -488,6 +529,20 @@ namespace NF2BiosTool.Core
                 Buffer.BlockCopy(img0, 0, image, 0, image.Length);
                 throw;
             }
+        }
+
+        /// <summary>Puts the splash screen switch at the start of the free room, in place. False if there is none or nothing is gained.</summary>
+        private static bool MoveSplashSwitch(byte[] sys)
+        {
+            var splash = SplashLogo.Detect(sys);
+            if (!splash.HasGate) return false;
+            var copy = (byte[])sys.Clone();
+            SplashLogo.RemoveGate(copy);
+            try { SplashLogo.SetGate(copy, splash.Index, splash.Mask); }
+            catch (InvalidOperationException) { return false; }
+            if (SplashLogo.Detect(copy).Stub >= splash.Stub) return false;
+            copy.CopyTo(sys, 0);
+            return true;
         }
 
         public static List<string> Remove(byte[] sys, byte[] image)

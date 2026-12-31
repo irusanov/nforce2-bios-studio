@@ -33,6 +33,9 @@
 ;          FBh = the CPU refused (its MSRs faulted).
 ;
 ; Runs in SMM real mode (big real), CS = SS = A800h or B800h, offsets = module offsets.
+; With PMODE defined (EPoX 8RPP5215 and its relatives, Core/MultiplierProtected.cs): that BIOS runs its SMI code in 16-bit protected mode, with the
+;          module at SMBASE = top of memory - 1 MB and the stack in another segment (A0000h). Real mode code can't run up there, so the handler stays in
+;          protected mode: it writes through DS (the module's data selector), catches #GP with an own IDT and has a fixed page of the module for the page directory.
 
         bits 16
         cpu 686
@@ -44,13 +47,31 @@
 %define PM 4400h
 %endif
 
+%ifdef PMODE
+%define W ds                      ; a code segment can't be written in protected mode
+CODE_SEL equ 08h                  ; selectors of the module's GDT: base SMBASE, 64 KB
+DATA_SEL equ 10h
+FLAT_SEL equ 20h                  ; 4 GB from 0
+CODE_DESC equ 10h                 ; descriptor of CODE_SEL, as module offset
+PAGE_DIR equ 6000h                ; unused parts of the module: a page, and 960 bytes that don't cross one
+UC_BLOCK equ 0E800h
+%else
+%define W cs
+%endif
+
         org ORIGIN
 
+%ifndef PMODE
 gdt:                              ; the CPU never reads descriptor 0, its place holds the GDTR
 gdtr:   dw gdt_end - gdt - 1
 gdtr_b: dd 0
+%else
+v_base  dd 0                      ; linear address of the module
+v_pdb   dw 0                      ; PDE of the module itself, module offset
+%endif
 v_fid   db 0
 v_nbfid db 0
+%ifndef PMODE
         ; 08h: 16-bit code, base A8000h (patched at run time from CS), limit FFFFh
 gdt_code:
         dw 0FFFFh, 0
@@ -59,6 +80,7 @@ gdt_code:
         dw 0FFFFh, 0
         db 0, 92h, 0CFh, 0
 gdt_end:
+%endif
 
 v_cr0   dd 0
 v_cr3   dd 0
@@ -77,9 +99,15 @@ v_sp    dw 0
 v_res   dw 0                      ; where to go on after a fault
 v_ret   dw 0                      ; return address of mobset
 v_idt   times 6 db 0              ; the interrupted system's IDTR
+%ifndef PMODE
 idtr:   dw 13 * 4 + 3
 idtr_b: dd 0
 gp_vec: dw gp_fault, 0            ; vector 13 (segment set at run time)
+%else
+idtr:   dw 13 * 8 + 7
+idtr_b: dd 0
+gp_vec: dw gp_fault, CODE_SEL, 8600h, 0         ; vector 13: 16-bit interrupt gate
+%endif
 v_first db 1                      ; 1 until the first command after a boot (POST loads the module again)
 v_ds    dw 0                      ; ucload
 v_es    dw 0
@@ -117,17 +145,21 @@ fidchg:
         pushad
         push ds
         push es
+%ifdef PMODE
+        push DATA_SEL
+        pop ds
+%endif
         cli
-        mov byte [cs:v_trap], 0
+        mov byte [W:v_trap], 0
         call trapon
-        mov [cs:v_sp], sp
-        shr byte [cs:v_first], 1  ; the first command lifts the limits too, in case ACPI was never turned on by A1h
+        mov [W:v_sp], sp
+        shr byte [W:v_first], 1  ; the first command lifts the limits too, in case ACPI was never turned on by A1h
         jnc .again
         mov bl, 18h
         call mobset
         call ucload
 .again:
-        mov word [cs:v_res], .refused
+        mov word [W:v_res], .refused
 
         mov dx, PM + 2Fh          ; the MobilDebug bits don't need FID control
         in al, dx
@@ -154,7 +186,7 @@ fidchg:
         cmp al, 20h               ; 20h+FID = forced attempt
         mov al, 0FCh
         jne .status
-        inc byte [cs:v_trap]
+        inc byte [W:v_trap]
         mov bl, 18h
         call mobset
 .fid:
@@ -197,7 +229,7 @@ fidchg:
         cmp bl, 3Fh
         ja .status
         and bl, 1Fh               ; 20h+FID is a plain switch on a CPU with FID control
-        mov [cs:v_fid], bl
+        mov [W:v_fid], bl
 
         mov ecx, 0C0010042h       ; FIDVID_STATUS
         rdmsr
@@ -229,18 +261,29 @@ fidchg:
         ; special-cycle address: SpecCycBase (C001_0103) + PA[32] = UpperAddr[0]
         mov ecx, 0C0010104h
         rdmsr
-        mov [cs:v_ua_lo], eax
-        mov [cs:v_ua_hi], edx
+        mov [W:v_ua_lo], eax
+        mov [W:v_ua_hi], edx
         mov ecx, 0C0010103h
         rdmsr
-        mov [cs:v_arm], eax
-        mov word [cs:v_res], .late
+        mov [W:v_arm], eax
+        mov word [W:v_res], .late
         mov esi, eax
         shr esi, 22               ; PDE index
         mov al, 0FDh
         jz .status                ; index 0 clashes with the identity PDE
         shl si, 2
-        mov [cs:v_pdi], si
+        mov [W:v_pdi], si
+%ifdef PMODE
+        mov edx, [cs:v_base]
+        shr edx, 22
+        shl dx, 2
+        add dx, PAGE_DIR
+        add si, PAGE_DIR
+        mov [W:v_pdb], dx
+        mov [W:v_pdi], si
+        cmp si, dx                ; one entry can't map both
+        je .status
+%endif
 
         ; NB 0:0.0 E4h bit 28 = FID_Change enable (CF8 is saved by the SMM entry stub)
         mov dx, 0CF8h
@@ -258,28 +301,29 @@ fidchg:
         cmp al, 10h
         jb .nbf
         mov al, 03h
-.nbf:   mov [cs:v_nbfid], al
+.nbf:   mov [W:v_nbfid], al
 
         in al, 87h
-        mov [cs:v_87], al
+        mov [W:v_87], al
 
+%ifndef PMODE
         ; ---- page directory = this module's own first 4 KB (A8000h) --------
         xor eax, eax
         mov ax, cs
         shl eax, 4                ; A8000h
-        mov [cs:v_cr3], eax       ; temporarily: directory base
+        mov [W:v_cr3], eax       ; temporarily: directory base
         lea edx, [eax + gdt]      ; GDT linear base = CS*16 + gdt (module offset)
-        mov [cs:gdtr_b], edx
-        mov [cs:gdt_code+2], ax   ; code base 15:0
+        mov [W:gdtr_b], edx
+        mov [W:gdt_code+2], ax   ; code base 15:0
         shr eax, 16
-        mov [cs:gdt_code+4], al   ; code base 23:16
+        mov [W:gdt_code+4], al   ; code base 23:16
 
         mov eax, [cs:0]
-        mov [cs:v_pde0], eax
+        mov [W:v_pde0], eax
         mov si, [cs:v_pdi]
         mov eax, [cs:si]
-        mov [cs:v_pden], eax
-        mov dword [cs:0], 00000083h            ; 4 MB at 0: P RW PS
+        mov [W:v_pden], eax
+        mov dword [W:0], 00000083h            ; 4 MB at 0: P RW PS
         mov eax, [cs:v_arm]
         and eax, 0FFC00000h
         mov edx, [cs:v_ua_lo]
@@ -287,18 +331,43 @@ fidchg:
         shl edx, 13                            ; PSE-36: PA[32] in PDE bit 13
         or eax, edx
         or eax, 9Bh                            ; P RW PWT PCD PS
-        mov [cs:si], eax
+        mov [W:si], eax
 
         lgdt [cs:gdtr]
+%else
+        ; ---- page directory = an unused page of this module, which has to map the module itself too ----
+        mov ebx, [cs:v_base]
+        lea eax, [ebx + PAGE_DIR]
+        mov [W:v_cr3], eax        ; temporarily: directory base
+        and ebx, 0FFC00000h
+        or ebx, 83h                            ; P RW PS
+        mov di, [cs:v_pdb]
+        mov eax, [cs:di]
+        mov [W:v_pde0], eax
+        mov [W:di], ebx
+        mov si, [cs:v_pdi]
+        mov eax, [cs:si]
+        mov [W:v_pden], eax
+        mov eax, [cs:v_arm]
+        and eax, 0FFC00000h
+        mov edx, [cs:v_ua_lo]
+        and edx, 1
+        shl edx, 13                            ; PSE-36: PA[32] in PDE bit 13
+        or eax, edx
+        or eax, 9Bh                            ; P RW PWT PCD PS
+        mov [W:si], eax
+        push FLAT_SEL                          ; no segment register is loaded while paging is on
+        pop es
+%endif
         mov eax, cr4
-        mov [cs:v_cr4], eax
+        mov [W:v_cr4], eax
         or eax, 10h                            ; PSE
         mov cr4, eax
         mov eax, cr3
-        xchg eax, [cs:v_cr3]                   ; v_cr3 = old CR3
+        xchg eax, [W:v_cr3]                   ; v_cr3 = old CR3
         mov cr3, eax
         mov eax, cr0
-        mov [cs:v_cr0], eax
+        mov [W:v_cr0], eax
 
         ; ---- steps 2-6 of nf2-fidchg, back to back -------------------------
         movzx eax, byte [cs:v_nbfid]
@@ -312,16 +381,25 @@ fidchg:
         mov eax, [cs:v_cr0]
         or eax, 80000001h                      ; PE + PG
         mov cr0, eax
+%ifndef PMODE
         jmp 08h:.pm
 .pm:
         mov ax, 10h
         mov es, ax
+%else
+        jmp short .pm
+.pm:
+%endif
         mov dword [es:edi], 00070002h          ; FID_Change for the northbridge
         mov eax, [cs:v_cr0]
         mov cr0, eax                           ; back to real mode, paging off
+%ifndef PMODE
         push word [cs:gp_vec+2]                ; = the real mode CS
         push word .rm
         retf
+%else
+        jmp short .rm
+%endif
 .rm:
         mov ecx, 0C0010104h                    ; UpperAddr[0] = 0: drop the CPU's own cycle
         mov eax, [cs:v_ua_lo]
@@ -346,9 +424,14 @@ fidchg:
         mov cr4, eax
         mov si, [cs:v_pdi]
         mov eax, [cs:v_pden]
-        mov [cs:si], eax
+        mov [W:si], eax
         mov eax, [cs:v_pde0]
-        mov [cs:0], eax
+%ifndef PMODE
+        mov [W:0], eax
+%else
+        mov si, [cs:v_pdb]
+        mov [W:si], eax
+%endif
         xor ax, ax
         mov es, ax
 
@@ -391,47 +474,64 @@ fidchg:
         mov al, 0FBh
         jmp .status
 .late:                            ; faulted in the switch: put everything back
-        mov byte [cs:v_trap], 2
+        mov byte [W:v_trap], 2
         jmp .restore
 
 acpion:                           ; ACPI on: lift the limits, then the board's own handler with everything as it was
         pushad
+%ifdef PMODE
+        push ds
+        push DATA_SEL
+        pop ds
+%endif
         call trapon
-        mov [cs:v_sp], sp
+        mov [W:v_sp], sp
         mov bl, 18h
         call mobset
         call ucload
         o32 lidt [cs:v_idt]
+%ifdef PMODE
+        pop ds
+%endif
         popad
         jmp [cs:v_acpi]
 
 trapon:                           ; save the IDTR and load the own vector table; uses EAX
-        o32 sidt [cs:v_idt]
+        o32 sidt [W:v_idt]
+%ifndef PMODE
         mov ax, cs
-        mov [cs:gp_vec+2], ax
+        mov [W:gp_vec+2], ax
         movzx eax, ax
         shl eax, 4
         add eax, gp_vec - 13 * 4
-        mov [cs:idtr_b], eax
+%else
+        mov eax, [cs:CODE_DESC+2] ; bits 0-23 of the base
+        shl eax, 8
+        mov al, [cs:CODE_DESC+7]
+        ror eax, 8
+        mov [W:v_base], eax
+        add eax, gp_vec - 13 * 8
+%endif
+        mov [W:idtr_b], eax
         o32 lidt [cs:idtr]
         ret
 
 mobset:                           ; set the BL bits of MobilDebug; a CPU that refuses is left as it is
-        pop word [cs:v_ret]       ; SP = v_sp, so a fault comes back to .done the same way
-        mov word [cs:v_res], .done
+        pop word [W:v_ret]       ; SP = v_sp, so a fault comes back to .done the same way
+        mov word [W:v_res], .done
         mov ecx, 0C0011014h
         mov edi, 9C5A203Ah
         rdmsr
         or al, bl
         wrmsr
-.done:  mov word [cs:v_res], fidchg.refused
+.done:  mov word [W:v_res], fidchg.refused
         jmp [cs:v_ret]
 
 ucload:                           ; make CPUID report FID control, see above; needs bit 4 set. Uses all registers but SP
-        pop word [cs:v_ret]       ; as in mobset
-        mov [cs:v_ds], ds
-        mov [cs:v_es], es
-        mov word [cs:v_res], .done
+        pop word [W:v_ret]       ; as in mobset
+        mov [W:v_ds], ds
+        mov [W:v_es], es
+        mov word [W:v_res], .done
         mov eax, 1
         cpuid
         mov bp, ax                ; signature
@@ -461,12 +561,18 @@ ucload:                           ; make CPUID report FID control, see above; ne
 
         ; The block goes to the unused part of the stack area, MultiplierSmi.cs makes sure that there is room.
         ; No stack top puts it across a 4 KB page
+%ifndef PMODE
         mov ax, cs
         mov es, ax
         mov ds, ax
         mov di, sp
         sub di, UC_SIZE + 100h
         and di, 0FFF0h
+%else
+        push ds
+        pop es
+        mov di, UC_BLOCK
+%endif
         mov dx, di
         cld
         or eax, -1
@@ -486,6 +592,7 @@ ucload:                           ; make CPUID report FID control, see above; ne
         mov [di+32+12], bx
         mov [di+32+14], cx        ; 0
 
+%ifndef PMODE
         mov ax, cs
         movzx eax, ax
         shl eax, 4
@@ -494,11 +601,20 @@ ucload:                           ; make CPUID report FID control, see above; ne
         xor edx, edx
         mov ds, dx
         mov es, dx
+%else
+        mov eax, [cs:v_base]
+        add eax, UC_BLOCK
+        xor edx, edx
+        push FLAT_SEL
+        pop ds
+        push FLAT_SEL
+        pop es
+%endif
         mov ecx, 0C0010020h
         wrmsr
 .done:  mov ds, [cs:v_ds]
         mov es, [cs:v_es]
-        mov word [cs:v_res], fidchg.refused
+        mov word [W:v_res], fidchg.refused
         jmp [cs:v_ret]
 
 gp_fault:                         ; no IRET (it would unmask NMI inside SMM), the frame is dropped
@@ -531,12 +647,22 @@ p_end:
 v_pfirst db 1                     ; POST loads the module again at every start
 v_tried db 0
 
+%ifndef PMODE
 SAVED_BP equ 7FE4h                ; the interrupted code's EBP and SS in the CPU's SMM state save area (module at SMBASE + 8000h)
 SAVED_SS equ 7FB0h
+%else
+SAVED_BP equ 0FFE4h               ; the module is at SMBASE
+SAVED_SS equ 0FFB0h
+%endif
 
 postcmd:
         pushad
-        shr byte [cs:v_pfirst], 1
+%ifdef PMODE
+        push ds
+        push DATA_SEL
+        pop ds
+%endif
+        shr byte [W:v_pfirst], 1
         jnc .second
 %ifndef AMI
         call cmsum
@@ -581,7 +707,7 @@ postcmd:
         or al, [cs:p_flag]
         call cmput
         pop bx
-        inc byte [cs:v_tried]
+        inc byte [W:v_tried]
         mov al, bl
         or al, 20h                ; forced attempt: works on every CPU that can switch
         mov dx, PM + 2Fh
@@ -602,12 +728,25 @@ postcmd:
         jz .shown
 %ifndef AMI
         add si, [cs:SAVED_BP]
+%ifndef PMODE
         mov es, [cs:SAVED_SS]
+%else
+        movzx esi, si             ; POST runs in real mode, so its SS is a segment
+        movzx edi, word [cs:SAVED_SS]
+        shl edi, 4
+        add esi, edi
+        push FLAT_SEL
+        pop es
+%define si esi
+%endif
         mul word [es:si]
         cmp dx, cx                ; more than a word can hold: not a clock
         jae .shown
         div cx
         mov [es:si], ax
+%ifdef PMODE
+%undef si
+%endif
 %else
         push 0F000h
         pop es
@@ -622,7 +761,7 @@ postcmd:
         jmp .out
 
 .second:
-        shr byte [cs:v_tried], 1
+        shr byte [W:v_tried], 1
         jnc .out
 %ifndef AMI
         call cmsum
@@ -635,7 +774,11 @@ postcmd:
         not ah
         and al, ah
         call cmput
-.out:   popad
+.out:
+%ifdef PMODE
+        pop ds
+%endif
+        popad
         ret
 
 %ifdef AMI
@@ -788,8 +931,8 @@ amientry.pass:
         jmp far [cs:a_next]
 
 a_run:                            ; call DX with SS = CS and the same stack
-        mov [cs:a_stack], sp
-        mov [cs:a_stack+2], ss
+        mov [W:a_stack], sp
+        mov [W:a_stack+2], ss
         mov ax, cs
         sub ax, [cs:a_stack+2]
         shl ax, 4                 ; linear distance from SS to CS, negative: SS is above CS

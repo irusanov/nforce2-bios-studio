@@ -66,6 +66,8 @@ namespace NF2BiosTool.Core
             public int CodeStart;
             public int CodeRoom => Math.Max(0, 0x10000 - Margin - CodeStart - Header);
             public bool Relocated => Data >= 0;
+            /// <summary>Start of the relocated code with its header.</summary>
+            internal int CodeBegin => Stub - Header;
             public List<Group> Groups = new List<Group>();
             public List<NftField> Fields { get { return Groups.SelectMany(g => g.Fields).ToList(); } }
 

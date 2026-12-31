@@ -13,6 +13,7 @@ MMTool, AMIBCP and a hex editor:
   MCP strap tables too.
 - **BIOS info** (Award): edit the POST title and copyright lines, the BIOS message, the BIOS ID string, the BIOS date
   and the setup's fallback year.
+- **[Changelog](#changelog)**: compare the open BIOS with the original or your last release and save a readable list of changes.
 - **BPL memory init**: replace or export the NVIDIA memory init code (NVDAMC 3.xx / NVMM 4.xx, 1T/2T, CPC on/off), or
   convert a recognized CPC-on Award BPL to CPC off.
 - **Option ROMs, legacy (ISA)**: insert or replace a custom option ROM, fixing its checksum, and set the order the ROMs run in.
@@ -109,7 +110,7 @@ first (*Apply and save*) or leave them out (*Save without them*). Closing with u
 
 | Group | Page | What it does |
 |---|---|---|
-| | Overview | Architecture, module count, free module space and unsaved changes, the image layout, and a tile for each page. *Edit BIOS info...* is at the top |
+| | Overview | Architecture, module count, free module space and unsaved changes, the image layout, and a tile for each page. *Edit BIOS info...* and *Write changelog...* are at the top |
 | Memory & tuning | ROMSIP tables | [ROMSIP editor](#romsip-editor) |
 | | BPL memory init | [Replace, convert or export the BPL](#bpl-memory-init) |
 | Firmware structure | Option ROMs | [Legacy (ISA) and PCI option ROMs](#option-roms) |
@@ -151,6 +152,26 @@ opened, *Reset to classic* sets the stock blue colours of the classic Award setu
 boards with tabs. They change only the colours, not the layout. *Save preset...* keeps the colours shown in a `.nf2colors`
 file (XML with role and colour names, can be edited by hand) and *Load preset...* fills them in from one, also in another image. The
 image itself changes only with *Save*.
+
+### Changelog
+
+**Write changelog...** on the *Overview* page lists what changed in the open BIOS, for a release post or your own notes. It asks for
+the BIOS to compare with: the original from the board maker, or your previous release. On Award images the file dialog names the
+original (for example `AN7_19.BIN`), because that name stays in the image. The open BIOS is compared as it is now, with changes you have not saved
+yet. ROMSIP edits and Setup extension changes that are not applied are left out, and the app says so. The result is a text file (`.txt`) or a Markdown file
+(`.md`) that you can edit. Neither BIOS is changed.
+
+The changelog has these parts, each only when there is something to list:
+
+- new settings in Setup, by page, with their choices and default
+- changed settings: new names, moved to another page, new or renamed choices, renamed pages
+- settings that were hidden and now show, new optimized defaults, and settings no longer in Setup
+- other changes: BPL version, ROMSIP tables, [BIOS patches](#bios-patches), Setup colors and tabs, logos, option ROMs and other modules
+
+Settings are matched by their CMOS bits, name and choices, so a setting that got another name on other bits shows up as a removed one and a
+new one. Code changes the app doesn't know are not listed, and a changed table or module is named without saying what is different in it.
+Read the file before you publish it. It works on Award and AMI images, but both files must be of the same kind. If they seem to be for different boards, the app
+asks first.
 
 ### ROMSIP editor
 
@@ -330,6 +351,10 @@ The hidden blank lines some BIOSes have can be used as well: the editor lists th
 They are already empty, so there is nothing to remove, and new settings use them first.
 A Setup extension gives the most settings: its items are kept in a module of their own. In F000 it needs
 its entry, its code and one record per two neighbouring CMOS bytes that have defaults.
+Without room for all of these records, a small routine in an empty part of F000 stands for them: the BIOS's own *Load Defaults* calls it, and it
+sets the settings to option 0 (Auto), also when the BIOS loads defaults after a CMOS clear. It works for settings whose fail-safe and optimized defaults are both 0;
+another default still takes a record. The report of *Validate and apply* says when the routine is used. Settings without defaults
+are left alone by *Load Defaults*, so give them 0 in *Defaults...* to have them reset. Removing the extension removes the routine. Images where the records fit are built as before.
 The tool checks the image layout and code that points into the area. On the EPoX images an emulated startup
 left the area alone. Runtime use of the space has not been verified on hardware.
 
@@ -669,12 +694,12 @@ with per-DIMM drive settings. An unstable override can prevent POST.
 For other key-in settings, select **Hex input** to use hexadecimal on native and extension
 pages. A current value is then shown in hex too. Enter the maximum in decimal (255 for FF). Existing decimal settings keep their input format.
 
-`nForce2 chipset tweaks (experimental).nf2tweaks`: Nforce2TWKR's chipset items the stock setup lacks, set by the option
-ROM: STPGNT Disconnect (D0F0 6Ch bit 31, Enabled also clears bit 28 and Disabled sets it, as the tweaker does; it
-overrides CPU Disconnect Function), HALT Disconnect (6Ch bits 14-15), AGP Side Band Addressing (48h bit 9; the AGP
+`nForce2 chipset tweaks (experimental).nf2tweaks`: chipset items the stock setup lacks, set late in
+POST: CPU Disconnect (D0F0 6Ch bit 28, the switch for HALT and STPGNT disconnect; Enabled also sets bit 31 and the 80 ns
+timeout in bits 16-19 that C1 chipsets need; not needed on boards with a stock CPU Disconnect Function), HALT Disconnect (6Ch bits 14-15), AGP Side Band Addressing (48h bit 9; the AGP
 driver may set it again), AGP Controller Latency (bus 0 device 1Eh, 0Ch bits 8-15), AGP Bus Latency (device 1Eh, 18h
 bits 24-31) and PCI Bridge Latency (device 08h, 18h bits 24-31), latencies as lists (0, 32 ... 248 clocks). CMOS 4Dh/18,
-4Eh/C0, 44h/C0, 50h/1C, 60h/1C, 76h/E0, clear of every other Library set. CPU Disconnect, AGP Fast Write, PCI Latency
+4Eh/C0, 44h/C0, 50h/1C, 60h/1C, 76h/E0, clear of every other Library set. AGP Fast Write, PCI Latency
 Timer and thermal throttling are left out: stock setup already has them.
 
 ### Adding pages and sets
@@ -911,6 +936,9 @@ instead of assuming 442Eh.
   the check for locked CPUs was added). On other boards it only passed an emulator, so keep a way to reflash the chip at hand.
 - ASUS A7N8X, A7N8X-X and A7N8X-E: the module leaves too little room below the SMM stack, so the patch also moves the stack top from 6FF0h to 7DF0h, where
   MSI and the NF7-S2G have it. These are the least certain cases. *Remove patch* restores it.
+- EPoX 8RPP5215 (8RDA6+ Pro): this BIOS runs its SMI code in 16-bit protected mode at the top of the RAM, where the usual handler can't run. The tool sees that by
+  itself and adds a version that stays in protected mode, with the same commands and answers, for both variants. It goes into the empty end of the module, so the module keeps
+  its length. Checked in an emulator with the BIOS's own SMI code, not flashed yet. The code is in `Core/MultiplierProtected.cs`.
 - The patch takes about 1.1 KB compressed (1,500 unpacked). If the image is too full, the tool says how much is missing and asks before it changes anything:
   pack only the modules needed to make it fit (awardeyt.rom first, then the others from large to small, the system BIOS last), pack
   all modules tighter for more free space, or cancel. It shows how much each choice leaves free. Only the compression changes, the unpacked contents stay the same.
@@ -1045,7 +1073,8 @@ How it works: the boot block unpacks module 4000h (AWBM format, as CBROM /logo s
 Award nForce2 BIOSes checked have this code (`mov di,4 / or di,8000h / mov si,F028h / call unpack / jc no logo`). Without a switch of its own the
 BIOS shows the logo whenever the module is there. For the Setup item the first two instructions become a call to a 23-byte stub in
 the FFh padding at the end of the E000 half. It reads the CMOS bit and goes to the "no logo" path if it is set. ASUS A7N8X-X asks a pin
-of the board (port 44ECh bit 6) first; there the stub replaces that check.
+of the board (port 44ECh bit 6) first; there the stub replaces that check. The stub moves
+when the ROMSIP profiles need its place.
 
 ### Setup with tabs (experimental)
 
@@ -1168,8 +1197,10 @@ free bits of 40h-79h run out. New settings, sets and clash moves then also use *
   8RDA4729 and 8RDA3402 have only 64 and 80 free bytes at the end of the E000 half. The checksum code (44 bytes) goes there and
   the tool's own data to E000:7FE0. The large empty area below E000:8000 can't hold code: the BIOS overwrites it while
   it starts. 8RDA3609 has no room for the code.
+- EPoX 8RDA3I Pro, 8RDA6+ Pro and 8RPP5215 keep SATA, I/O and boot order settings at 94h-98h, A5h-ACh and E7h-EFh, and flags at E0h, E4h and E5h. The
+  range is the largest part between them: **ADh-DDh** (49 bytes, checksum DEh/DFh). On NF7-S2G it is **ABh-E4h**.
 - DFI and Gigabyte boards save bytes of their own there through a shared routine in the F000 block, so the range leaves them out: **A6h-EDh** on DFI
-  LANParty, **97h-BDh** (checksum BEh/BFh) on Gigabyte 7N400 Pro and 7NNXP, **94h-DAh** on 7N400 Pro2 and **C2h-EDh** on 7N400-L1. Versions of the tool
+  LANParty, **97h-BDh** (checksum BEh/BFh) on Gigabyte 7N400 Pro and 7NNXP, **94h-C0h** on 7N400 Pro2 and 7N400-VL and **C4h-EDh** on 7N400-L1 (their memory init writes C3h). Versions of the tool
   before this rule offered these bytes too, which gives a CMOS checksum error after *Save & Exit*; on such an image the card asks you to
   disable the bank and enable it again.
 - Code and data ("$NFC") go into the FFh padding at the end of the E000 half of the system BIOS; *Disable upper CMOS...* puts every
@@ -1245,7 +1276,7 @@ the growth of `_EN_CODE.BIN` are also unverified on hardware.
 ## CMOS bit map
 
 The *CMOS bit map* page reads the setup item records from the system BIOS and shows, for CMOS 00h-7Fh (00h-EFh when the BIOS
-loads the upper bank, see Upper CMOS bank), which bits are taken: **S** native Award item, **E** extension setting, **M** shared by
+loads the upper bank, also while *Enable upper CMOS* is not used or not available, see Upper CMOS bank), which bits are taken: **S** native Award item, **E** extension setting, **M** shared by
 several items, **R** reserved, blank = free. Select a byte to list its items below, or tick *List all setup items*. *Only bytes with
 free bits* hides the full ones. *Export map...* writes the map and the full item list as text.
 
@@ -1384,7 +1415,7 @@ Setup editor.
 | | Splash screen | [Splash screen](#splash-screen-experimental) |
 | | Setup with tabs | [Setup with tabs](#setup-with-tabs-experimental) |
 | | Highlight bar | [Highlight bar](#highlight-bar-experimental) |
-| | Settings option ROM | *Save ROM...* saves a copy of the ROM that programs your settings, *Test in emulator...* runs it |
+| | Settings option ROM | Says what programs your settings at boot: the system BIOS, or an option ROM if the image has one. *Save ROM...* saves the late settings as an option ROM, *Test in emulator...* runs it. Both are off when there are no late settings |
 | Board-specific patches | Chipset voltage, DDR voltage, CPU Vcore range | [Voltage extensions](#voltage-extensions) |
 | | POST memory frequency | [POST memory frequency](#post-memory-frequency) |
 
@@ -1456,7 +1487,7 @@ settings, moved pages, patches, tabs and the Setup extension in it. For AMI imag
 - **Known gaps in the startup:** the summary says *Unknown Flash Type*. A step of the
   startup that needs a missing chip is left out; hold the mouse over the line under the screen to see which. If the startup code isn't
   recognized or stops, setup opens without it, and then has no processor speed and memory size.
-- **Checked** on 18 images: NF7, AN7, DFI LANParty, EPoX 8RDA (256 KB) and ASUS A7N8X-E with its tabs, stock and modified. On the pages of the
+- **Checked** on 22 images: NF7, AN7, DFI LANParty, EPoX 8RDA (256 KB), 8rd34729 and 8RPP5215 (512 KB) and ASUS A7N8X-E with its tabs, stock and modified. On the pages of the
   boards without tabs the values match the drawn setup screen, except for the processor lines above, the
   memory size, greyed memory timings (the BIOS fills them in) and lines setup hides on its own. A BIOS
   whose setup code is built differently is refused with a message.

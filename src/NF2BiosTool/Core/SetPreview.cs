@@ -179,7 +179,7 @@ namespace NF2BiosTool.Core
                 }
                 else if (mode == AddSetMode.Merge)
                 {
-                    var match = Matches(x, page, present);
+                    var match = Matches(x, page, present, ticked);
                     if (match == null) row.Action = Action.Clash;
                     else if (match.Count > 0)
                     {
@@ -203,7 +203,7 @@ namespace NF2BiosTool.Core
         private static bool SameSlot(PageLine l, TweakSetting x) => l.CmosIndex == x.Item.CmosIndex && l.CmosMask == x.Item.CmosMask;
 
         /// <summary>The line Update matching updates (none = the setting is added), null when several fit. Same rules as the import.</summary>
-        private List<PageLine> Matches(TweakSetting x, string page, List<PageLine> present)
+        private List<PageLine> Matches(TweakSetting x, string page, List<PageLine> present, IList<bool> ticked)
         {
             var own = present.Where(l => l.IsSetting && l.Page == page && l.IsLabelLine == x.IsLabelLine).ToList();
             var named = own.Where(l => Same(l.Name, x.Item.Name)).ToList();
@@ -214,7 +214,7 @@ namespace NF2BiosTool.Core
                 if (named.Count == 0 && !x.IsLabelLine) named = own.Where(Slot).ToList();
                 return named.Count > 1 ? null : named;
             }
-            var slot = (named.Count > 0 ? named : own).Where(Slot).Take(1).ToList();
+            var slot = (named.Count > 0 ? named : own.Where(l => !set.Settings.Where((s, i) => ticked[i] && !s.IsLabelLine).Any(s => Same(s.Item.Name, l.Name)))).Where(Slot).Take(1).ToList();
             return named.Count > 1 && slot.Count == 0 ? null : slot;
         }
 

@@ -23,6 +23,10 @@ It also shows current values on a page, with made-up registers and the ROMSIP ta
 
 `ImageRegression.exe epox "..\..\Library\BPL" <images>` checks EPoX 8RDA+/8RDA3+ images only: it adds the extra setup range in the empty F000 area, fills every record and free slot, rebuilds, looks for all labels in the board's own Setup, and builds a Setup extension, where possible also with upper CMOS. It also checks that the upper CMOS range leaves the bytes alone that these BIOSes use themselves.
 
+`ImageRegression.exe defaults "..\..\Library\BPL" <images>` checks only the routine that stands for defaults records of a Setup extension (`Core/DefaultsRoutine.cs`; the `epox` run includes it): values after a start with a wrong CMOS checksum, opening and saving, a smaller set, removal.
+
+`ImageRegression.exe multiplier <images>` checks the CPU multiplier patch on any unpatched Award images: added, saved, read again, with the board's own Setup item where it has one, and removed. EPoX 8RPP5215 images use the protected mode variant (`PMODE` in `MultiplierSmi.asm`).
+
 `ImageRegression.exe epoxromsip "..\..\Library\BPL" <images>` checks only the ROMSIP profile hook of EPoX images (`Core/RomsipEpox.cs`; the `epox` run includes it).
 `RomsipEpox.asm` (assembled by `GenerateRomsipEpox.py`) is that code.
 
@@ -33,6 +37,8 @@ It also shows current values on a page, with made-up registers and the ROMSIP ta
 `ImageRegression.exe bpl "..\..\Library\BPL" <images>` checks the BPL address conversion only. Pass at least two images with the same BPL build at different addresses, such as 8RD33A17.BIN and 8rda4729.bin (3.09 at F000:0000 and F000:3000): they must convert into each other byte for byte. It also puts every BPL of the folder into each 256 KB image and reopens it.
 
 `ImageRegression.exe boards "..\..\Library\BPL" <images>` checks what differs between boards, on any Award images: saving with a wrong copy of the modules checksum, half ROMSIP tables, the upper CMOS bytes the BIOS itself writes, the early register writes and the Command Rate hook on 256 KB images, and a Setup extension with one setting. Parts an image doesn't have are skipped and named.
+
+`ImageRegression.exe changelog <original> <edited images>` checks the changelog (`Core/Changelog.cs`), Award or AMI: differences are found both ways, an image against itself has none, an edit that is not saved yet is listed, and the images and the setup state stay as they were.
 
 The first suite creates synthetic Award images. The second checks LH5 decoding, module export names and a synthetic AMI chain before testing the supplied NF7 image, including POST text and BIOS ID round trips. Pass the bundled Library\BPL folder as the second argument to also test the CPC files and the setup editing workflow. Those checks use the adjacent ROM and Tweaks folders to prepare a copy of the stock image and test hook ownership, partial merges, defaults and visibility after rebuilding. Run ImageRegression.exe without arguments to run only its synthetic checks. Neither suite flashes firmware.
 

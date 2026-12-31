@@ -456,9 +456,8 @@ namespace NF2BiosTool.Core
                 }
             }
 
-            setup.Upper = UpperCmos.Detect(systemBios, setup.Items.Where(i => i.CmosIndex >= 0x80 && i.CmosIndex < 0xF0 && i.CmosMask != 0).Select(i => (int)i.CmosIndex));
-            bool upperLoaded = setup.Upper.Supported && (setup.Upper.Native || setup.Upper.Applied);
-            if (upperLoaded)
+            setup.Upper = UpperCmos.Detect(systemBios, setup.UpperItemBytes());
+            if (setup.Upper.Loaded)
             {
                 setup.MapSize = 0xF0;
                 foreach (var i in setup.Items) i.UpperBank = i.CmosIndex >= 0x80 && i.CmosIndex < 0xF0;
@@ -579,6 +578,11 @@ namespace NF2BiosTool.Core
             index == 0x47 && (mask & 0x80) != 0 &&
             BiosInfo.ReadId(system)?.Value.Split('-').Contains("6A61BA1DC", StringComparer.OrdinalIgnoreCase) == true;
 
+        /// <summary>The upper-bank bytes the setup items use, both bytes of the wide ones.</summary>
+        internal List<int> UpperItemBytes() => Items.Where(i => i.CmosIndex >= 0x80 && i.CmosIndex < 0xF0 && i.CmosMask != 0)
+            .SelectMany(i => (i.CmosMask & 0xFF) == 0 ? new[] { i.CmosIndex + 1 } : i.CmosMask > 0xFF ? new[] { (int)i.CmosIndex, i.CmosIndex + 1 } : new[] { (int)i.CmosIndex })
+            .Distinct().ToList();
+
         private void BuildMap(byte[] system)
         {
             // Standalone profile fields have no Setup record for the allocator to discover.
@@ -632,7 +636,9 @@ namespace NF2BiosTool.Core
                     : Upper.Native && i < Upper.NativeFloor ? "Reserved for native upper CMOS firmware data"
                     : Upper.Applied && (i == Upper.Check || i == Upper.Check + 1) ? "Checksum of the upper range"
                     : Upper.Applied ? "Upper bank outside the checked range (the BIOS's own, or not covered by the checksum)"
-                    : "Upper bank not enabled (Setup Tweaks: Enable upper CMOS)";
+                    : !Upper.Supported ? "Upper bank not open to new settings: " + Upper.Reason
+                    : i < Upper.First || i > Upper.Check + 1 ? "Upper bank outside the range for new settings (the BIOS's own, or not covered by the checksum)"
+                    : "Upper bank not enabled (BIOS patches: Enable upper CMOS)";
                 for (int b = 0; b < 8; b++)
                 {
                     Bits[i, b].State = CmosBitState.Reserved;

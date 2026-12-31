@@ -67,6 +67,8 @@ namespace NF2BiosTool.Core
             internal int FreeStart = -1, FreeEnd = -1;
 
             public bool Supported { get { return Reason == null; } }
+            /// <summary>Setup keeps its upper-bank items in real CMOS: the BIOS does that itself, or the tool's code does.</summary>
+            public bool Loaded { get { return Native || (Supported && Applied); } }
             // Keep First intact when opening an older image: existing checksum
             // routines and register hooks must still agree on the physical range.
             public int AllocationFirst => Native ? Math.Max(First, NativeFloor) : First;
@@ -96,11 +98,26 @@ namespace NF2BiosTool.Core
         /// <summary>The current BIOS's state, for code that has no sys image at hand (set in RefreshAll, like LayoutFormat.Current).</summary>
         public static Info Current { get; set; }
 
+        /// <summary>
+        /// Upper-bank indexes the startup code outside the modules uses (FindBootUse), set in RefreshAll as well. Gigabyte's memory
+        /// init writes C3h at every start: a range over it would lose a setting there and fail its checksum.
+        /// </summary>
+        public static IReadOnlyList<int> BootUse { get; set; } = new int[0];
+
+        /// <summary>The indexes that code at the end of the flash (memory init, decompression block, boot block) selects with mov al,index / out 72h,al.</summary>
+        public static List<int> FindBootUse(byte[] flash)
+        {
+            var used = new SortedSet<int>();
+            for (int p = Math.Max(0, (flash?.Length ?? 0) - 0x13000); flash != null && p + 3 < flash.Length; p++)
+                if (flash[p] == 0xB0 && flash[p + 1] >= 0x80 && flash[p + 2] == 0xE6 && flash[p + 3] == 0x72) used.Add(flash[p + 1]);
+            return used.ToList();
+        }
+
         /// <summary>Whether an item at this CMOS index keeps a real CMOS value in the current BIOS (lower bank, or an upper
         /// bank the BIOS loads; F0h and up are setup's own RAM fields).</summary>
         public static bool IsReal(int index)
         {
-            return index < 0x80 || (index < 0xF0 && Current != null && Current.Supported && (Current.Applied || Current.Native));
+            return index < 0x80 || (index < 0xF0 && Current != null && Current.Loaded);
         }
 
         /// <summary>Whether a setting may store its value at this CMOS index in the current BIOS.</summary>
@@ -189,6 +206,7 @@ namespace NF2BiosTool.Core
             if (ReadBlock(sys, info))
             {
                 info.CodeUse = LowestCodeUse(sys, info.First, info.Check + 2);
+                if (info.CodeUse < 0) info.CodeUse = BootUse.Where(u => u >= info.First && u < info.Check + 2).DefaultIfEmpty(-1).First();
                 return info;
             }
             if (sys[info.SumSite] != 0xE9) { info.Reason = "the checksum routine is patched by something else"; return info; }
@@ -200,14 +218,23 @@ namespace NF2BiosTool.Core
             if (usedUpper != null)
                 foreach (int u in usedUpper) if (u >= info.First && u < limit) limit = u;
             // keep code-only accesses outside the checksum's span as well
-            var written = SharedWrites(sys, info.First, limit);
+            var written = SharedWrites(sys, info.First, limit).Concat(BootUse.Where(u => u >= info.First && u < limit)).Distinct().OrderBy(u => u).ToList();
             if (written.Count > 0) LargestFreeRange(sys, written, ref info.First, ref limit);
             int code = LowestCodeUse(sys, info.First, limit);
             if (code >= 0) limit = code;
+            if (info.Native && usedUpper != null && limit - 2 - info.First < MinBytes)
+            {
+                // The BIOS's own items start too low (8RDA6+ Pro: 94h): take the largest part between them
+                int top = Math.Min(0xF0, info.NativeTop + 1);
+                info.First = info.NativeFloor;
+                limit = top;
+                var taken = usedUpper.Concat(SharedWrites(sys, info.First, top)).Concat(BootUse).Where(u => u >= info.First && u < top).Distinct().OrderBy(u => u).ToList();
+                LargestFreeRange(sys, taken, ref info.First, ref limit);
+            }
             info.Check = limit - 2;
             if (info.Check - info.First < MinBytes)
             {
-                info.Reason = string.Format("the BIOS uses the upper bank itself from {0:X2}h", limit);
+                info.Reason = string.Format("the BIOS uses the upper bank itself, no {0} free bytes in a row are left", MinBytes + 2);
                 return info;
             }
 
@@ -277,7 +304,7 @@ namespace NF2BiosTool.Core
             return list.ToList();
         }
 
-        /// <summary>Narrows first..limit-1 to the largest part between the written indexes, each part ending at the lowest other index the code uses.</summary>
+        /// <summary>Narrows first..limit-1 to the largest part between the taken indexes, each part ending at the lowest other index the code uses.</summary>
         private static void LargestFreeRange(byte[] sys, List<int> written, ref int first, ref int limit)
         {
             int bestFirst = first, bestLimit = first, start = first;

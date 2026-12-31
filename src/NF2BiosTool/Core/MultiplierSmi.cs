@@ -7,7 +7,7 @@ using System.Text;
 namespace NF2BiosTool.Core
 {
     /// <summary>
-    /// CPU multiplier (FID) change from the running OS through a BIOS SMI command, for Award nForce2 BIOSes (AMI: MultiplierAmi.cs).
+    /// CPU multiplier (FID) change from the running OS through a BIOS SMI command, for Award nForce2 BIOSes (AMI: MultiplierAmi.cs, late EPoX: MultiplierProtected.cs).
     /// The SMM module (awardeyt.rom, type 400Eh) runs at SMBASE+8000h (A800:0 or B800:0) in real mode. Every Award nForce2 BIOS
     /// seen has the same dispatcher for software SMIs: it reads the command from the SMI port and looks it up in a table of
     /// (command byte, handler word) entries that only its "mov di,table" refers to. The patch appends a copy of that table with
@@ -105,6 +105,8 @@ namespace NF2BiosTool.Core
             public bool Tested;
             /// <summary>The SMM stack has to move (or was moved) to make room.</summary>
             public bool MovesStack;
+            /// <summary>The BIOS runs its SMI code in protected mode (MultiplierProtected.cs).</summary>
+            public bool Protected;
             /// <summary>SMI command port; the data/status port is the next one.</summary>
             public int Port;
             /// <summary>The Setup item of the variant that has one, otherwise null.</summary>
@@ -120,6 +122,7 @@ namespace NF2BiosTool.Core
                 string tested = Tested ? " Tested on this BIOS (AN7 17-19), also on a locked CPU."
                                        : " The handler fits this BIOS, but was never run on this board. Keep a way to reflash the chip at hand.";
                 string stack = MovesStack ? " This BIOS also needs its SMM stack moved to make room, which makes it the least certain case." : "";
+                if (Protected) stack = " This BIOS runs its SMI code in protected mode, so it gets its own version of the handler, which was only simulated so far.";
                 string acpi = AcpiUsesIt ? " The ACPI tables of this image call the handler too (automatic switching), so it can't be removed here. Start from an image without them." : "";
                 switch (State)
                 {
@@ -155,6 +158,7 @@ namespace NF2BiosTool.Core
             info.State = ReferenceEquals(stock, smm) ? State.Stock : smm.SequenceEqual(patched) ? State.Applied : State.OtherVersion;
             info.Port = Find(stock).Port;
             info.Tested = IsAn7(stock);
+            info.Protected = IsProtected(stock);
             info.MovesStack = Word(patched, StackAt) != Word(stock, StackAt);
             info.AcpiUsesIt = info.State != State.Stock && acpi != null && Contains(acpi, Encoding.ASCII.GetBytes("_PCT"));
             return info;
@@ -186,13 +190,15 @@ namespace NF2BiosTool.Core
         private static SetupChoice ReadSetup(byte[] smm)
         {
             var at = Find(smm);
+            bool own = IsProtected(smm);
+            int length = own ? ProtectedLength : Code.Length, post = (own ? ProtectedPost : PostEntry) - length;
             for (int i = 0; i < at.Entries; i++)
             {
                 if (smm[at.Table + i * 3] != PostCommand) continue;
-                int p = Word(smm, at.Table + i * 3 + 1) - PostEntry + Code.Length;
-                if (p < 0 || p + PostEntry - Code.Length > smm.Length) return null;
-                var choice = ReadChoice(smm, p, p + PostMhzAt - Code.Length);
-                int limit = p + PostLimitAt - Code.Length;
+                int p = Word(smm, at.Table + i * 3 + 1) - post;
+                if (p < 0 || p + post > smm.Length) return null;
+                var choice = ReadChoice(smm, p, p + (own ? ProtectedMhzAt : PostMhzAt) - length);
+                int limit = p + (own ? ProtectedLimitAt : PostLimitAt) - length;
                 if (choice != null && limit + 4 <= smm.Length && smm[limit] == 0x3C && smm[limit + 1] == LongFrom && smm[limit + 2] == 0x0F && smm[limit + 3] == 0x82) choice.From = LongFrom;
                 return choice;
             }
@@ -239,6 +245,7 @@ namespace NF2BiosTool.Core
         private static string Check(byte[] d, bool setup = false)
         {
             const string Unknown = "the SMM module (awardeyt.rom) of this image doesn't have the known layout";
+            if (IsProtected(d)) return CheckProtected(d, setup);
             if (!Matches(d, 0, EntryPattern)) return Unknown + " (entry code).";
             int segment = Word(d, SegmentAt);
             if (segment != 0xA800 && segment != 0xB800) return Unknown + " (segment).";
@@ -267,6 +274,7 @@ namespace NF2BiosTool.Core
 
         private static byte[] Patch(byte[] stock, SetupChoice setup)
         {
+            if (IsProtected(stock)) return PatchProtected(stock, setup);
             var at = Find(stock);
             int code = CodeOffset(stock.Length, at.Entries, setup != null), end = code + Code.Length + (setup != null ? SetupCode.Length : 0);
             bool moveStack = Word(stock, StackAt) - end < MinFree;
@@ -313,11 +321,7 @@ namespace NF2BiosTool.Core
                 WriteChoice(d, p, setup, code + PostMhzAt);
                 if (setup.From != 0)
                 {
-                    // cmp al,options / jae out / movzx si,al / mov bl,cs:[si+fids]
-                    int limit = code + PostLimitAt;
-                    d[limit + 1] = (byte)setup.From;
-                    d[limit + 3] = 0x82;                                    // jb
-                    SetWord(d, limit + 12, Word(d, limit + 12) - setup.From);
+                    SetFrom(d, code + PostLimitAt, setup.From);
                 }
             }
 
@@ -337,9 +341,18 @@ namespace NF2BiosTool.Core
             return d;
         }
 
+        /// <summary>Makes the option list of the Setup part start at from. The code there: cmp al,options / jae out / movzx si,al / mov bl,cs:[si+fids]</summary>
+        private static void SetFrom(byte[] d, int limit, int from)
+        {
+            d[limit + 1] = (byte)from;
+            d[limit + 3] = 0x82;                                    // jb
+            SetWord(d, limit + 12, Word(d, limit + 12) - from);
+        }
+
         /// <summary>The module without the handler (any version of it), or null if there is none.</summary>
         private static byte[] Strip(byte[] smm)
         {
+            if (IsProtected(smm)) return StripProtected(smm);
             var at = Find(smm);
             if (at == null) return null;
             int length = at.Table - 1;
@@ -365,6 +378,7 @@ namespace NF2BiosTool.Core
         /// <summary>The dispatcher and the table it uses now; null if there isn't exactly one.</summary>
         private static Layout Find(byte[] d)
         {
+            if (IsProtected(d)) return FindProtected(d);
             Layout found = null;
             for (int i = 0; i + DispatchLength <= d.Length; i++)
             {
@@ -372,7 +386,11 @@ namespace NF2BiosTool.Core
                 if (found != null) return null;
                 found = new Layout { Dispatcher = i, Table = Word(d, i + 1), Port = Word(d, i + 4) };
             }
-            if (found == null) return null;
+            return found == null ? null : CountEntries(d, found);
+        }
+
+        private static Layout CountEntries(byte[] d, Layout found)
+        {
             int entries = 0;
             while (entries <= MaxEntries && found.Table + entries * 3 < d.Length && d[found.Table + entries * 3] != 0xFF) entries++;
             if (entries > MaxEntries || found.Table + entries * 3 >= d.Length) return null;
@@ -384,6 +402,9 @@ namespace NF2BiosTool.Core
         {
             { EntryPattern, Parse(EntryPattern) },
             { DispatchPattern, Parse(DispatchPattern) },
+            { ProtectedTablePattern, Parse(ProtectedTablePattern) },
+            { ProtectedEntryPattern, Parse(ProtectedEntryPattern) },
+            { ProtectedDispatchPattern, Parse(ProtectedDispatchPattern) },
             { AmiEntryPattern, Parse(AmiEntryPattern) },
             { AmiDispatchPattern, Parse(AmiDispatchPattern) },
             { AmiPortPattern, Parse(AmiPortPattern) },

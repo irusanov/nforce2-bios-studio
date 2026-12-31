@@ -604,6 +604,7 @@ namespace NF2BiosTool
             BiosInfoText.Text = info.Count == 0 ? (bios is AwardBios ? "no known fields found" : "-")
                 : string.Join("   ", new[] { val("message"), val("id"), val("date") != null ? "date " + val("date") : null }.Where(x => !string.IsNullOrEmpty(x)));
             BiosInfoButton.IsEnabled = info.Count > 0;
+            ChangelogButton.IsEnabled = !(bios is AwardBios) || ((AwardBios)bios).SystemModule != null;
 
             var warnings = new List<string>(bios.Warnings);
             if (bios.LayoutError != null) warnings.Insert(0, bios.LayoutError);
@@ -963,6 +964,16 @@ namespace NF2BiosTool
             RemoveModule(row.Module);
         }
 
+        /// <summary>The names of the Setup settings whose register writes are in this table ROM (late ones).</summary>
+        private List<string> SettingsWrittenBy(BiosModule module)
+        {
+            byte[] data = SafeData(module);
+            if (!(bios is AwardBios) || setup == null || !NftRom.IsTableRom(data)) return new List<string>();
+            var fields = NftRom.Parse(data).RomFields.Where(f => f.Actions.Count > 0).ToList();
+            return setup.Items.Where(i => fields.Any(f => f.CmosIndex == i.CmosIndex && f.CmosMask == i.CmosMask))
+                .Select(i => PlainName(i.Name)).Distinct().ToList();
+        }
+
         private void RemoveModule(BiosModule module)
         {
             try
@@ -973,9 +984,13 @@ namespace NF2BiosTool
                 else if (bios is AwardBios award && module.Kind == ModuleKind.IsaRom &&
                     NftRom.IsTableRom(module.GetData()) && award.EarlyHookInfo.State == EarlyHook.HookState.Applied)
                     message += "\n\nEarly register writes will remain installed. Review them separately after removing this ROM.";
+                var orphans = SettingsWrittenBy(module);
+                if (orphans.Count > 0)
+                    message += "\n\nThis ROM writes the registers of these Setup settings. They stay in Setup but will do nothing at boot:\n\n" + string.Join(", ", orphans);
                 if (!Confirm(message, "Remove module")) return;
                 bios.RemoveModule(module);
                 Log("Removed " + module.Name);
+                if (orphans.Count > 0) Log("No register writes any more: " + string.Join(", ", orphans));
                 if (early) Log("Removed the attached early register writes.");
                 RefreshAll();
             }
@@ -3737,8 +3752,12 @@ namespace NF2BiosTool
             TweaksMessagesText.Visibility = Visibility.Collapsed;
             // the ROM found on AMI images is the one for booting from the LAN
             var settingsRom = bios is AwardBios ? bios.FindLegacyRomModule() : null;
-            TweaksSaveRomButton.IsEnabled = TweaksEmulateButton.IsEnabled = SafeData(settingsRom) != null;
-            SettingsRomCard.State = bios is AmiBios ? AmiWritesState() : settingsRom == null ? "No option ROM in this image yet. The Setup editor adds it with the first page." : "In this image: " + settingsRom.Name + ".";
+            // late settings are kept in a table ROM in memory only; without any there is nothing to save or test
+            byte[] settingsData = SafeData(settingsRom);
+            bool emptyTable = settingsRom is AwardModule table && ((AwardBios)bios).IsLateCarrier(table) &&
+                NftRom.IsTableRom(settingsData) && NftRom.Parse(settingsData).Fields.All(f => f.Actions.Count == 0);
+            TweaksSaveRomButton.IsEnabled = TweaksEmulateButton.IsEnabled = settingsData != null && !emptyTable;
+            SettingsRomCard.State = bios is AmiBios ? AmiWritesState() : bios is AwardBios writes ? writes.DescribeSettingWrites() : "";
             tableRom = null;
             tweaksState = null;
 
@@ -3853,14 +3872,6 @@ namespace NF2BiosTool
                 notes.Add(string.Format("'{0}' has no register writes: it is saved in CMOS but does nothing at boot.", it.Name));
             TweaksMessagesText.Text = string.Join(Environment.NewLine, notes);
             TweaksMessagesText.Visibility = notes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-            int romSize = (tableRom.Code.Length + tableRom.TableSize + 1 + 511) / 512 * 512;
-            int earlyCount = tableRom.Fields.Count(f => f.Early);
-            var late = ((AwardBios)bios).UsesLateHook;
-            SettingsRomCard.State = (late
-                ? string.Format("Late: {0} settings. Final POST hook if space permits, with ISA ROM fallback.", tableRom.Fields.Count - earlyCount)
-                : string.Format("Option ROM: {0} settings programmed, table {1} bytes, ROM {2} bytes.", tableRom.Fields.Count - earlyCount, tableRom.TableSize, romSize)) +
-                (earlyCount > 0 ? string.Format(" Early: {0} setting{1} written right after memory init.", earlyCount, earlyCount == 1 ? "" : "s") : "");
 
             var keep = rows.FirstOrDefault(r => r.Item.Offset == tweaksOffset);
             if (keep != null) TweaksItemGrid.SelectedItem = keep;
@@ -5459,8 +5470,10 @@ namespace NF2BiosTool
         private void RefreshUpperCmos()
         {
             UpperCmos.Current = null;
+            UpperCmos.BootUse = new int[0];
             var award = bios as AwardBios;
             if (award == null || award.SystemModule == null) return;
+            UpperCmos.BootUse = UpperCmos.FindBootUse(award.OriginalImage);
             try { UpperCmos.Current = AwardSetup.Parse(award.SystemModule.GetData(), null).Upper; }
             catch (Exception) { }
         }
@@ -5478,7 +5491,7 @@ namespace NF2BiosTool
                 List<string> log;
                 if (!up.Applied)
                 {
-                    var used = setupNow.Items.Where(i => i.CmosIndex >= 0x80 && i.CmosIndex < 0xF0 && i.CmosMask != 0).Select(i => (int)i.CmosIndex).ToList();
+                    var used = setupNow.UpperItemBytes();
                     string nl = Environment.NewLine;
                     if (!Dialogs.Confirm(this, "Enable upper CMOS",
                             string.Format("Opens CMOS {0:X2}h-{1:X2}h ({2} bytes, ports 72h/73h) for settings, with a checksum in {3:X2}h/{4:X2}h.{5}{5}", up.First, up.Last, up.Check - up.First, up.Check, up.Check + 1, nl) +
@@ -5894,9 +5907,25 @@ namespace NF2BiosTool
                 string.Join(", ", left) + "\n\nSave the other " + saved.Count + "?", "Save", "Cancel");
         }
 
+        /// <summary>Settings of a set that nothing carries out: no writes, no ROMSIP profiles, not a parent in the set, not read by one of the tool's hooks.</summary>
+        private List<string> WithoutWrites(TweakSet part)
+        {
+            var cr = (bios as AwardBios)?.CommandRateHookInfo;
+            bool crOn = cr != null && cr.State == CommandRateHook.HookState.Applied;
+            return part.Settings.Where(s => !s.IsLabelLine && s.Writes.Count == 0 && s.Profiles.Count == 0 &&
+                    !part.Settings.Any(c => c.DependsOn == s.Item.Name) &&
+                    !(crOn && s.Item.CmosIndex == cr.CmosIndex && s.Item.CmosMask == cr.CmosBit) &&
+                    !(setup != null && setup.Items.Any(i => i.CmosIndex == s.Item.CmosIndex && i.CmosMask == s.Item.CmosMask && (IsMultiplierItem(i) || IsSplashItem(i)))))
+                .Select(s => s.Item.Name).ToList();
+        }
+
         /// <summary>Asks for the file and writes the set; the file's name becomes the set's name.</summary>
         private bool SaveSelectedSet(Window owner, TweakSet part)
         {
+            var idle = WithoutWrites(part);
+            if (idle.Count > 0 && !Dialogs.Confirm(owner, "Save as set", "These settings have no register writes in this BIOS, so the set will only hold their Setup entries:\n\n" +
+                    string.Join(", ", idle) + "\n\nThat is right for a setting that only enables others. Otherwise the writes were lost earlier, for example with a removed option ROM.", "Save", "Cancel"))
+                return false;
             string title = part.Settings.Count == 1 ? part.Settings[0].Item.Name : SetupText.FromBios(part.Name ?? "");
             string name = string.Concat((title ?? "").Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c)).Trim(' ', '.', '-');
             var dlg = new SaveFileDialog { Title = "Save " + (part.Settings.Count == 1 ? "1 item" : part.Settings.Count + " items") + " as set", Filter = TweakSet.SaveFilter,

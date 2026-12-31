@@ -34,7 +34,8 @@ namespace NF2BiosTool.Core
         public enum State { Running, Setup, NoSystem, Stopped }
 
         private const int Columns = 80;
-        private const uint TextScreen = 0xB8000, Window = 0xA0000, Ram = 512u << 20;
+        private const uint TextScreen = 0xB8000, Window = 0xA0000;
+        internal const uint Ram = 512u << 20;
         private const ulong Instruction = 50, PortAccess = 500, QuickPortAccess = 7600, TimerTick = 54925000, Slice = 10000000; // ns
         private const long StepLimit = 60000000;           // instructions a step may take without waiting for a key
         private const int FailureLimit = 60;
@@ -43,6 +44,9 @@ namespace NF2BiosTool.Core
         private static readonly int[] Decompressor = { 0x66, 0x50, 0x53, 0x06, 0x8E, 0xDA };
         // E000: mov bx,1000h / mov es,bx / push cs / pop ds / xor di,di: looks for the decompressor there
         private static readonly int[] BlockSearch = { 0xBB, 0x00, -1, 0x8E, 0xC3, 0x0E, 0x1F, 0x33, 0xFF };
+
+        // E000: push ds / mov ax,0F000h / mov ds,ax / mov eax,[start of the ACPI memory] / and eax,0FFFFFF00h
+        private static readonly int[] AcpiBase = { 0x1E, 0xB8, 0x00, 0xF0, 0x8E, 0xD8, 0x66, 0xA1, -1, -1, 0x66, 0x25, 0x00, 0xFF, 0xFF, 0xFF };
 
         private readonly byte[] system, flash, cmos;
         private readonly Dictionary<int, byte[]> modules;
@@ -73,6 +77,11 @@ namespace NF2BiosTool.Core
         public bool Waiting { get; private set; }
         /// <summary>The variables of POST when it comes to setup.</summary>
         public byte[] Variables { get; private set; }
+        /// <summary>
+        /// More memory that setup needs as POST left it, by linear address: the extended BIOS data area with the drives and its segment, and in F000
+        /// where the ACPI tables are (the memory map of INT 15h, E820h). Setup of the late EPoX BIOSes detects drives and makes the tables again.
+        /// </summary>
+        public Dictionary<int, byte[]> Notes { get; } = new Dictionary<int, byte[]>();
 
         internal AwardStartup(byte[] system, byte[] flash, Dictionary<int, byte[]> modules, Dictionary<int, uint> addresses, byte[] cmos, int launch, int loader)
         {
@@ -179,7 +188,7 @@ namespace NF2BiosTool.Core
                         stack = cpu.SP;
                         stepStart = cpu.Count;
                     }
-                    else if (cpu.Ip == loader) { LoadModule(); continue; }
+                    else if (cpu.Ip == loader) { LoadModule(cpu, modules); continue; }
                 }
                 else if (cs == 0xC000)
                 {
@@ -190,7 +199,7 @@ namespace NF2BiosTool.Core
                 {
                     if (cpu.Ip == 0xE82E) stepStart = cpu.Count;   // INT 16h: it may be waiting for a key, that can take any time
                     if (cpu.Ip == 0xE6F2) failedBoot = true;       // INT 19h: there is nothing to start from
-                    if (cpu.Ip == launch) { Variables = cpu.Mem.Skip(0x1000).Take(0x1000).ToArray(); Status = State.Setup; return; }
+                    if (cpu.Ip == launch) { KeepForSetup(); Status = State.Setup; return; }
                     if (cpu.Ip == 0xFFF0 || cpu.Ip == 0xE05B) { Reset(); continue; }
                 }
                 try
@@ -227,6 +236,20 @@ namespace NF2BiosTool.Core
                 else if (ahead > 1) Thread.Sleep((int)Math.Min(ahead, 50));
             }
             Status = State.Stopped;
+        }
+
+        private void KeepForSetup()
+        {
+            Variables = cpu.Mem.Skip(0x1000).Take(0x1000).ToArray();
+            Notes.Clear();
+            Action<int, int> note = (from, to) => Notes[from] = cpu.Mem.Skip(from).Take(to - from).ToArray();
+            int extended = (int)Word(0x40E) << 4;
+            if (extended >= 0x90000 && extended < Window) { note(0x40E, 0x410); note(extended, (int)Window); }
+            for (int p = 0; (p = AwardSetupScreen.Find(system, AcpiBase, p, 0x10000)) >= 0; p++)
+            {
+                int at = 0xF0000 + (system[p + 8] | system[p + 9] << 8);
+                note(at, at + 4);
+            }
         }
 
         /// <summary>The board restarts, as after a changed processor setting. A step that does it again waits for a chip that is not here.</summary>
@@ -274,10 +297,11 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>
-        /// Award's module loader (E000, near call), see AwardSetupScreen.LoadModule. Bit 15 of DI = SI says where to: a segment, or F0nn = the
-        /// megabyte nn/10h above. Without it the module goes to 4000:0. EBX and EDX = the unpacked length.
+        /// Award's module loader (E000, near call): DI = the low byte of the module's type + 1, times 4; bit 14 only asks whether it is there.
+        /// Bit 15 = SI says where to: a segment, or F0nn = the megabyte nn/10h above. Without it the module goes to 4000:0. EBX and EDX = the
+        /// unpacked length. Carry = no such module.
         /// </summary>
-        private void LoadModule()
+        internal static void LoadModule(X86Cpu cpu, Dictionary<int, byte[]> modules)
         {
             byte[] data;
             bool found = modules.TryGetValue(0x4000 | (cpu.DI & 0x3FFF) / 4 - 1 & 0xFF, out data);
@@ -804,12 +828,13 @@ namespace NF2BiosTool.Core
                 else if (i >= 4 && (i < 8 || i > 11) && i != 14) device[i] = (byte)data;
         }
 
+        private byte Monitor() { return monitor >= 0x28 && monitor <= 0x2A && superIo == 0x20 ? (byte)0x60 : Sensor(monitor); }
+
         /// <summary>The sensors of the Super I/O chips: 35 to 40 degrees and fans that turn, whatever the board has connected where.</summary>
-        private byte Monitor()
+        internal static byte Sensor(byte register)
         {
-            if (monitor >= 0x28 && monitor <= 0x2A && superIo != 0x20) return 0x28;
-            if (monitor == 0x27) return 0x23;
-            return monitor < 0x10 || monitor >= 0x40 ? (byte)0x28 : (byte)0x60;
+            if (register == 0x27) return 0x23;
+            return register < 0x10 || register >= 0x40 || register >= 0x28 && register <= 0x2A ? (byte)0x28 : (byte)0x60;
         }
 
         private byte ReadCmos(int index)

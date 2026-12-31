@@ -151,6 +151,8 @@
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="BiosInfoButton" Content="Edit BIOS info..." Click="BiosInfoButton_Click" IsEnabled="False" Margin="0"
                                         ToolTip="POST title and copyright, BIOS message, BIOS ID string, BIOS date, default year" />
+                                <Button x:Name="ChangelogButton" Content="Write changelog..." Click="ChangelogButton_Click" IsEnabled="False" Margin="8,0,0,0"
+                                        ToolTip="Lists what changed since the original BIOS or your previous release, in a text file you can edit" />
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock x:Name="OverviewTitle" Style="{StaticResource ViewTitle}" FontSize="20" TextTrimming="CharacterEllipsis" />
@@ -803,8 +805,8 @@
                                     <CheckBox x:Name="SelectionBarCheck" Content="Highlight the whole selected line" Click="SelectionBarCheck_Click" IsEnabled="False" />
                                 </local:PatchCard>
                                 <local:PatchCard x:Name="SettingsRomCard" Header="Settings option ROM"
-                                    Summary="The ROM that programs your custom settings at boot."
-                                    Details="Settings with register writes need code that programs the chipset at boot. The tool keeps it in the image and updates it when you edit settings on the Setup editor tab. Here you can save a copy to a file or test it in the emulator.">
+                                    Summary="What programs your custom settings at boot."
+                                    Details="Settings with register writes need code that programs the chipset at boot. Saving puts it in the system BIOS: early writes run right after memory init, late ones at the end of POST. An option ROM is used only when late writes don't fit there, or when 'Save late writes in ISA ROM' is checked on the Option ROMs page.&#10;&#10;Save ROM and Test in emulator work with the late writes as an option ROM, also when the image has none. Early writes are not in it.">
                                     <StackPanel Margin="0,0,0,-6">
                                         <WrapPanel>
                                             <Button x:Name="TweaksSaveRomButton" Content="Save ROM..." Click="TweaksSaveRomButton_Click" IsEnabled="False" />

@@ -1781,7 +1781,7 @@ namespace NF2BiosTool.Core
         /// addresses some match by chance: the end of a near call in front of another instruction, letters of a text, and tables of
         /// awardext itself, which has data at the same offset in its own segment.
         /// </summary>
-        private static bool AreaRefs(byte[] sys, byte[] ext, int offset, AwardSetup setup)
+        internal static bool AreaRefs(byte[] sys, byte[] ext, int offset, AwardSetup setup)
         {
             foreach (var d in new[] { sys, ext })
                 for (int i = 4; d != null && i + 2 < d.Length; i++)
@@ -1976,7 +1976,7 @@ namespace NF2BiosTool.Core
 
         /// <summary>
         /// The defaults stored before the extension launcher (see SetupItem.IsExtensionDefaults), one entry per CMOS byte. Up to four
-        /// other records can be in between when they are in hidden slots.
+        /// other records can be in between when they are in hidden slots. Also what DefaultsRoutine stands for: defaults of 0.
         /// </summary>
         public static List<ExtensionDefault> ReadExtensionDefaults(byte[] sys, int launcher)
         {
@@ -1992,6 +1992,7 @@ namespace NF2BiosTool.Core
                 if (mask > 0xFF) list.Insert(0, new ExtensionDefault { Cmos = cmos + 1, Mask = mask >> 8, FailSafe = safe >> 8, Optimized = optimized >> 8 });
                 list.Insert(0, new ExtensionDefault { Cmos = cmos, Mask = mask & 0xFF, FailSafe = safe & 0xFF, Optimized = optimized & 0xFF });
             }
+            list.AddRange(DefaultsRoutine.Read(sys).Select(b => new ExtensionDefault { Cmos = b.Key, Mask = b.Value }));
             return list;
         }
 
@@ -2022,9 +2023,11 @@ namespace NF2BiosTool.Core
         /// with one record per CMOS byte or pair of neighbouring bytes. The launcher moves up or down to stay last. Returns its new offset.
         /// Award's default loader walks every record of the range (skipping only flags 8040h): optimized = +15h under
         /// +09h, fail-safe = +13h under +06h (+06h = +09h here), range-checked against +0Dh/+0Fh (0-FFFFh here).
+        /// Without room for all records, or with compact, bytes whose defaults are all 0 go to DefaultsRoutine instead (needs ext).
         /// </summary>
-        internal static int SetExtensionDefaults(byte[] sys, byte[] lang, int launcher, IList<ExtensionDefault> fields, List<string> log = null)
+        internal static int SetExtensionDefaults(byte[] sys, byte[] lang, int launcher, IList<ExtensionDefault> fields, List<string> log = null, byte[] ext = null, bool compact = false)
         {
+            DefaultsRoutine.Remove(sys);
             var st = Detect(sys, lang);
             if (st.ExtensionOffset >= 0) throw new InvalidOperationException("Detach the extension before changing its defaults.");
             bool slots = st.Blanks.ContainsKey(launcher);
@@ -2034,16 +2037,29 @@ namespace NF2BiosTool.Core
             foreach (var f in fields)
                 if (f.Mask <= 0 || f.Mask > 0xFF || f.Cmos < 0 || f.Cmos > 0xEF)
                     throw new ArgumentException(string.Format("Invalid defaults field {0:X2}h/{1:X2}h.", f.Cmos, f.Mask));
+            var single = fields;
             fields = PairDefaults(fields);
             if (slots) { SetSlotDefaults(sys, st, launcher, fields, log); return launcher; }
             int first = launcher;
             while (first - RecordSize >= st.RangeStart && SetupItem.IsExtensionDefaults(sys, F + first - RecordSize)) first -= RecordSize;
-            int end = first + RecordSize * (fields.Count + 1);
+            int end = first + RecordSize * (fields.Count + 1), all = fields.Count;
+            if (ext != null && (compact || end > Math.Min(st.Limit, 0xFF00)))
+            {
+                List<int> leftOut;
+                var zero = single.Where(f => f.FailSafe == 0 && f.Optimized == 0).ToDictionary(f => f.Cmos, f => f.Mask);
+                int at = DefaultsRoutine.Install(sys, ext, zero, out leftOut);
+                if (at >= 0)
+                {
+                    fields = PairDefaults(single.Where(f => !zero.ContainsKey(f.Cmos) || leftOut.Contains(f.Cmos)).ToList());
+                    end = first + RecordSize * (fields.Count + 1);
+                    if (log != null) log.Add(string.Format("The item area has no room for all defaults. A small routine at F000:{0:X4} sets the settings in {1} CMOS bytes to Auto (0) when defaults are loaded.", at, zero.Count - leftOut.Count));
+                }
+            }
             if (end != st.RangeEnd)
             {
                 if (end > Math.Min(st.Limit, 0xFF00))
                     throw new InvalidOperationException(string.Format("The settings need {0} defaults records in F000 (one per two neighbouring CMOS bytes), but this BIOS has room for {1}. Use fewer settings.",
-                        fields.Count, Math.Max(0, (Math.Min(st.Limit, 0xFF00) - first) / RecordSize - 1)));
+                        all, Math.Max(0, (Math.Min(st.Limit, 0xFF00) - first) / RecordSize - 1)));
                 for (int i = F + st.RangeEnd; i < F + end; i++)
                     if (sys[i] != 0) throw new InvalidOperationException(string.Format("F000:{0:X4} is not empty.", i - F));
                 foreach (var slot in ListItemPointers(sys).Concat(LiveValues.OwnPointerSlots(sys)))

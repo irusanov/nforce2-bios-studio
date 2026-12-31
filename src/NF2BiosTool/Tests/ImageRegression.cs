@@ -189,8 +189,14 @@ static class ImageRegression
             Check(bios.SystemModule.GetData().SequenceEqual(sys), "Half ROMSIP tables restored");
         }
 
-        var used = AwardSetup.Parse(sys, lang).Items.Where(i => i.CmosIndex >= 0x80).Select(i => (int)i.CmosIndex).ToList();
+        UpperCmos.BootUse = UpperCmos.FindBootUse(stock);
+        var stockSetup = AwardSetup.Parse(sys, lang);
+        var used = stockSetup.UpperItemBytes();
         var upper = UpperCmos.Detect(sys, used);
+        if (upper.Native)
+            Check(stockSetup.MapSize == 0xF0 && used.All(i => stockSetup.UsedMask(i) != 0), "CMOS map shows the upper bank");
+        if (upper.Supported)
+            Check(!used.Concat(UpperCmos.BootUse).Any(i => i >= upper.First && i <= upper.Check + 1), "Upper CMOS range is clear of the BIOS's settings and startup code");
         if (upper.Supported && !upper.Applied)
         {
             byte[] bank = (byte[])sys.Clone();
@@ -312,6 +318,33 @@ static class ImageRegression
         Check(bios.Build(null).SequenceEqual(before), "256 KB hooks removed");
     }
 
+    static void TestChangelog(byte[] original, byte[] edited)
+    {
+        BiosImage a = BiosImage.Load(original), b = BiosImage.Load(edited);
+        object format = LayoutFormat.Current, upper = UpperCmos.Current, use = UpperCmos.BootUse, page = TweaksMenu.PageModuleSource, held = AwardSetup.HeldBits;
+        int selected = TweaksMenu.SelectedPage;
+        var log = Changelog.Compare(a, b, "a.bin", "b.bin");
+        Check(!log.Empty && log.PlainText().Contains("Changes from a.bin"), "changelog lists the differences");
+        Check(!log.PlainText().Any(c => c < ' ' && c != '\r' && c != '\n') && !log.Markdown().Any(c => c < ' ' && c != '\r' && c != '\n'), "changelog has no control characters");
+        Check(Changelog.Compare(b, BiosImage.Load(edited), "b.bin", "b.bin").Empty, "changelog of an image against itself is empty");
+        Check(Changelog.Compare(b, a, "b.bin", "a.bin").Empty == false, "changelog works in the other direction");
+        Check(ReferenceEquals(LayoutFormat.Current, format) && ReferenceEquals(UpperCmos.Current, upper) && ReferenceEquals(UpperCmos.BootUse, use) &&
+            ReferenceEquals(TweaksMenu.PageModuleSource, page) && ReferenceEquals(AwardSetup.HeldBits, held) && TweaksMenu.SelectedPage == selected && !a.IsModified && !b.IsModified, "changelog leaves the images and the setup state alone");
+        var award = a as AwardBios;
+        if (award == null) return;
+        // an edit that is not saved yet
+        var sys = award.SystemModule.GetData();
+        var ext = award.Modules.First(m => m.TypeId == 0x407F).GetData();
+        var fields = BiosInfo.Read(sys, ext);
+        var message = fields.FirstOrDefault(f => f.Key == "message");
+        if (message == null) { Console.WriteLine("  no BIOS message, unsaved edit skipped"); return; }
+        message.Value = "CHANGELOG *TEST*";
+        BiosInfo.Write(sys, ext, fields);
+        a.ReplaceModule(award.SystemModule, sys, null);
+        log = Changelog.Compare(BiosImage.Load(original), a, "a.bin", "b.bin");
+        Check(log.PlainText().Contains("CHANGELOG *TEST*") && log.Markdown().Contains("**CHANGELOG \\*TEST\\***"), "changelog reads the edited image, not the file");
+    }
+
     static void Main(string[] args)
     {
         if (args[0] == "splash")     // splash, Assets/splash-generic.bmp, then any Award images: only the splash screen, also on boards the other tests don't fit
@@ -323,6 +356,27 @@ static class ImageRegression
         {
             AwardBios.TableRomTemplate = File.ReadAllBytes(Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
             foreach (string file in args.Skip(2)) { Console.WriteLine(file); TestExtraArea(File.ReadAllBytes(file), Path.Combine(args[1], "..", "Tweaks")); }
+            return;
+        }
+        if (args[0] == "defaults")   // defaults, Library/BPL, then EPoX images: only the routine for an extension's defaults, on the image as it is and with upper CMOS
+        {
+            AwardBios.TableRomTemplate = File.ReadAllBytes(Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
+            foreach (string file in args.Skip(2))
+            {
+                Console.WriteLine(file);
+                var bios = AwardBios.Load(File.ReadAllBytes(file));
+                byte[] defaultsSys = bios.SystemModule.GetData();
+                UpperCmos.BootUse = UpperCmos.FindBootUse(File.ReadAllBytes(file));
+                var used = AwardSetup.Parse(defaultsSys, bios.Modules.Single(m => m.TypeId == 0x4029).GetData()).UpperItemBytes();
+                var upper = UpperCmos.Detect(defaultsSys, used);
+                if (upper.Supported && !upper.Applied) { UpperCmos.Apply(defaultsSys, used); bios.ReplaceModule(bios.SystemModule, defaultsSys, null); }
+                using (new TweaksMenu.PageSelectionEdit()) TestDefaultsRoutine(bios.Build(null));
+            }
+            return;
+        }
+        if (args[0] == "setup")      // setup, then any Award images: only the real setup, every page of the main menu or every tab, detecting drives, saving
+        {
+            foreach (string file in args.Skip(1)) TestSetupPages(File.ReadAllBytes(file), Path.GetFileName(file));
             return;
         }
         if (args[0] == "epoxromsip") // epoxromsip, Library/BPL, then EPoX images: only their ROMSIP profile hook
@@ -347,9 +401,19 @@ static class ImageRegression
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestBootHidden(File.ReadAllBytes(file), Path.GetFileName(file)); }
             return;
         }
+        if (args[0] == "changelog")  // changelog, an original image, then edited ones of the same board: the list of differences
+        {
+            foreach (string file in args.Skip(2)) { Console.WriteLine(file); TestChangelog(File.ReadAllBytes(args[1]), File.ReadAllBytes(file)); }
+            return;
+        }
         if (args[0] == "asusmultiplier") // asusmultiplier, then ASUS A7N8X images: the longer multiplier list
         {
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestMultiplierList(File.ReadAllBytes(file)); }
+            return;
+        }
+        if (args[0] == "multiplier") // multiplier, then Award images: the CPU multiplier patch with and without the board's own Setup item, saved, read again and removed
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestMultiplierPatch(File.ReadAllBytes(file)); }
             return;
         }
         if (args[0] == "bpl")        // bpl, Library/BPL, then Award images: BPLs converted to another F000 address
@@ -474,6 +538,7 @@ static class ImageRegression
             TestExtensionLabel(b);
             TestCompactedOptions(b);
             TestRomsipHookRoom(b);
+            TestRomsipBesideSplash(b);
             TestAwardScreen(b);
             TestClassicTabsExtension(b, "NF7");
             TestSelectionBar(b, "NF7");
@@ -620,6 +685,43 @@ static class ImageRegression
             sys.Skip(after).SequenceEqual(sys0.Skip(after)), "The ROMSIP hook shrinks in place when other code follows it");
         RomsipProfiles.SetOverrides(sys, ext, image, list);
         Check(sys.SequenceEqual(sys0) && image.SequenceEqual(image0), "The ROMSIP hook grows back into the same room");
+    }
+
+    /// <summary>ROMSIP profiles taken out and put back with the splash screen switch behind them, as every edit of the profiles does.</summary>
+    static void TestRomsipBesideSplash(byte[] original)
+    {
+        var bios = AwardBios.Load(original);
+        byte[] sys = bios.SystemModule.GetData(), ext = bios.Modules.Single(m => m.TypeId == 0x407F).GetData(), image = (byte[])original.Clone();
+        var list = new byte[] { 16, 0x4F, 1, 0, 0, 0x14, 0, 0, 0xFF, 0, 0, 0, 1, 0, 0, 0, 0 };
+        Func<int, List<RomsipProfiles.Profile>> make = n => Enumerable.Range(0, n).Select(k =>
+        {
+            var table = (byte[])bios.GetRomsipTables()[0].Clone();
+            table[0x20] = (byte)(k + 1);
+            return new RomsipProfiles.Profile { Label = "Table " + k, Table = table };
+        }).ToList();
+        // Leave only the room for the two profiles, the switch and a little more
+        byte[] trial = (byte[])sys.Clone(), trialImage = (byte[])image.Clone();
+        var free = RomsipProfiles.Detect(sys, image);
+        RomsipProfiles.Apply(trial, ext, trialImage, make(2), 0x4E, 15, false, list);
+        int used = free.PadEnd - RomsipProfiles.Detect(trial, trialImage).BlockLength - 0x90;
+        for (int i = free.PadStart; i < used; i++) sys[i] = 0xCC;
+        RomsipProfiles.Apply(sys, ext, image, make(2), 0x4E, 15, false, list);
+        var first = RomsipProfiles.Detect(sys, image);
+        SplashLogo.SetGate(sys, 0x5A, 4);
+        int stub = SplashLogo.Detect(sys).Stub;
+        byte[] sys0 = (byte[])sys.Clone(), image0 = (byte[])image.Clone();
+        RomsipProfiles.Remove(sys, image);
+        var empty = RomsipProfiles.Detect(sys, image);
+        Check(stub > first.Block && empty.State == RomsipProfiles.HookState.Ready, "ROMSIP profiles can be added again with the splash screen switch behind their room");
+        RomsipProfiles.Apply(sys, ext, image, make(2), 0x4E, 15, false, list);
+        Check(sys.SequenceEqual(sys0) && image.SequenceEqual(image0), "ROMSIP profiles go back into the same room");
+
+        // Too many for the room in front of the switch
+        RomsipProfiles.Apply(sys, ext, image, make(8), 0x4E, 15, false, list);
+        var more = RomsipProfiles.Detect(sys, image);
+        var splash = SplashLogo.Detect(sys);
+        Check(more.State == RomsipProfiles.HookState.Applied && more.Profiles.Count == 8 && more.Overrides != null && splash.HasGate && splash.Index == 0x5A && splash.Mask == 4 &&
+            splash.StubEnd <= more.Block, "More ROMSIP profiles beside the splash screen switch");
     }
 
     static void TestPageAllocation(byte[] original, string board, int host)
@@ -1976,6 +2078,90 @@ static class ImageRegression
         bank.ReplaceModule(bank.SystemModule, bankSys, null);
         TestUpperSave(AwardBios.Load(bank.Build(null)), info);
         Check(ExtensionLab.Validate(bank.Build(null), set, 4, AwardBios.TableRomTemplate, 0).Image != null, "Setup extension with upper CMOS");
+        TestDefaultsRoutine(bank.Build(null));
+    }
+
+    /// <summary>
+    /// More settings with defaults of 0 than the item area has room for: the routine that Load Defaults calls stands for their records.
+    /// Values after a wrong CMOS checksum in the board's own POST, regular edits next to it, a smaller set and removal.
+    /// </summary>
+    static void TestDefaultsRoutine(byte[] image)
+    {
+        var bios = AwardBios.Load(image);
+        byte[] stockSys = bios.SystemModule.GetData();
+        Func<AwardBios, byte[]> lang = b => b.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        LayoutFormat.Current = LayoutFormat.FromAwardext(bios.Modules.Single(m => m.TypeId == 0x407F).GetData());
+        var setup = AwardSetup.Parse(stockSys, lang(bios));
+        // one bit in every other byte, so that no two share a record
+        var set = new TweakSet { Name = "Defaults" };
+        for (int i = 0x40, last = -2; i < setup.MapSize && set.Settings.Count < 20; i++)
+        {
+            int free = 0xFF & ~setup.UsedMask(i);
+            if (free == 0 || i - last < 2 || AwardSetup.ReservedIndex(i)) continue;
+            last = i;
+            var x = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = "Line " + i.ToString("X2"), Help = "", CmosIndex = i, CmosMask = free & -free }, Optimized = 0, FailSafe = 0 };
+            x.Item.Options.AddRange(new[] { "Auto", "Manual" });
+            set.Settings.Add(x);
+        }
+        set.Settings[1].Optimized = 1;
+        foreach (string line in set.MoveClashing(setup, i => false, extension: true)) Console.WriteLine(line);   // the build does the same
+        byte[] built;
+        try { built = ExtensionLab.Validate(image, set, 4, AwardBios.TableRomTemplate, 0).Image; }
+        catch (InvalidOperationException e) when (e.Message.StartsWith("The settings need")) { Console.WriteLine("Skipped defaults routine: " + e.Message); return; }
+        Func<byte[], int[]> stored = b =>
+        {
+            byte[] s = AwardBios.Load(b).SystemModule.GetData();
+            var list = TweaksMenu.ReadExtensionDefaults(s, TweaksMenu.Detect(s, lang(AwardBios.Load(b))).ExtensionOffset);
+            return set.Settings.Select(x => list.Where(d => d.Cmos == x.Item.CmosIndex && (d.Mask & x.Item.CmosMask) != 0).Select(d => (d.FailSafe & x.Item.CmosMask) != 0 ? 2 : (d.Optimized & x.Item.CmosMask) != 0 ? 1 : 0).DefaultIfEmpty(-1).Single()).ToArray();
+        };
+        bios = AwardBios.Load(built);
+        byte[] sys = bios.SystemModule.GetData();
+        Check(DefaultsRoutine.Installed(sys) && stored(built).Select((v, i) => v == (i == 1 ? 1 : 0)).All(x => x), "Defaults of " + set.Settings.Count + " settings, " + DefaultsRoutine.Read(sys).Count + " of them by the routine");
+        Check(bios.Build(null).SequenceEqual(built), "Unchanged after opening it again");
+
+        // POST loads the optimized or the fail-safe defaults, so only the settings where both are 0 are compared
+        for (int round = 0; round < 2; round++)
+        {
+            var screen = AwardSetupScreen.Open(AwardBios.Load(built));
+            screen.StoreDefaults(true);
+            var cmos = (byte[])typeof(AwardSetupScreen).GetField("cmos", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(screen);
+            foreach (var x in set.Settings) if (round == 0 || x.Item.CmosIndex % 3 != 0) cmos[x.Item.CmosIndex] |= (byte)x.Item.CmosMask;
+            var post = screen.Startup();
+            post.EnterSetup();
+            post.Run(false);
+            var now = post.Variables;
+            if (now == null)
+            {
+                var plain = AwardSetupScreen.Open(AwardBios.Load(image)).Startup();
+                plain.EnterSetup();
+                plain.Run(false);
+                Check(plain.Variables == null, "The start gets as far as without the extension");
+                Console.WriteLine("Skipped defaults after a wrong CMOS checksum: " + plain.Status);
+                break;
+            }
+            Check(set.Settings.Where((x, i) => i != 1).All(x => (now[x.Item.CmosIndex] & x.Item.CmosMask) == 0), "Every setting is Auto after a start with a wrong CMOS checksum");
+        }
+
+        var source = TweaksMenu.PageModuleSource;
+        try
+        {
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            byte[] text = lang(bios), before = (byte[])sys.Clone();
+            var tail = TweaksMenu.LiftExtension(sys, ref text);
+            TweaksMenu.RestoreExtension(sys, ref text, tail);
+            Check(sys.SequenceEqual(before) && DefaultsRoutine.Installed(sys), "Extension taken off and put back with the routine");
+        }
+        finally { TweaksMenu.PageModuleSource = source; }
+
+        var few = TweakSet.FromXml(set.ToXml());
+        few.Settings.RemoveRange(3, few.Settings.Count - 3);
+        byte[] small = ExtensionLab.Validate(built, few, 4, AwardBios.TableRomTemplate, 0).Image, fresh = ExtensionLab.Validate(image, few, 4, AwardBios.TableRomTemplate, 0).Image;
+        byte[] smallSys = AwardBios.Load(small).SystemModule.GetData();
+        Check(!DefaultsRoutine.Installed(smallSys) && smallSys.SequenceEqual(AwardBios.Load(fresh).SystemModule.GetData()), "A smaller set goes back to records, without a trace of the routine");
+        Check(stored(ExtensionLab.Validate(small, set, 4, AwardBios.TableRomTemplate, 0).Image).SequenceEqual(stored(built)), "And the larger set again");
+
+        byte[] gone = AwardBios.Load(TweaksMenu.RemoveExtension(built)).SystemModule.GetData(), goneSmall = AwardBios.Load(TweaksMenu.RemoveExtension(fresh)).SystemModule.GetData();
+        Check(!DefaultsRoutine.Installed(gone) && gone.SequenceEqual(goneSmall), "Removing the extension removes the routine");
     }
 
     /// <summary>
@@ -2584,6 +2770,51 @@ static class ImageRegression
     }
 
     /// <summary>The multiplier list of ASUS boards made longer (12.5x to 24x), read back by the patch, and restored.</summary>
+    static void TestMultiplierPatch(byte[] stock)
+    {
+        var source = TweaksMenu.PageModuleSource;
+        var upper = UpperCmos.Current;
+        var layout = LayoutFormat.Current;
+        try
+        {
+            AwardBios original = AwardBios.Load(stock), bios = AwardBios.Load(stock);
+            Func<int, AwardModule> module = id => bios.Modules.Single(m => m.TypeId == id);
+            Action<int, byte[]> replace = (id, data) => bios.ReplaceModule(module(id), data, null);
+            Func<MultiplierSmi.Info> patch = () => MultiplierSmi.Detect(module(MultiplierSmi.SmmModuleId).GetData(), null, true);
+            Action reload = () => bios = AwardBios.Load(bios.Build(null));
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            UpperCmos.Current = UpperCmos.Detect(bios.SystemModule.GetData());
+            LayoutFormat.Current = LayoutFormat.FromAwardext(module(0x407F).GetData());
+
+            var info = patch();
+            Check(info.State == MultiplierSmi.State.Stock && info.CanApply, "multiplier patch fits: " + info);
+            replace(MultiplierSmi.SmmModuleId, MultiplierSmi.Apply(module(MultiplierSmi.SmmModuleId).GetData(), true));
+            reload();
+            Check(patch().State == MultiplierSmi.State.Applied && patch().Setup == null, "multiplier patch saved");
+
+            byte[] sys = bios.SystemModule.GetData(), lang = module(0x4029).GetData(), ext = module(0x407F).GetData();
+            var choice = MultiplierItem.Native(sys, lang, ext, bios.BootImage(), AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios)));
+            if (choice != null)
+            {
+                choice.Tasks = MultiplierPost.Install(sys, info.Port, choice.MarkIndex, choice.Mark);
+                choice.Mhz = MultiplierPost.ClockAt(sys);
+                replace(MultiplierSmi.SmmModuleId, MultiplierSmi.ApplySetup(module(MultiplierSmi.SmmModuleId).GetData(), true, choice));
+                bios.ReplaceModule(bios.SystemModule, sys, null);
+                reload();
+                var setup = patch().Setup;
+                Check(setup != null && setup.SameAs(choice) && MultiplierPost.IsInstalled(bios.SystemModule.GetData(), info.Port, choice.MarkIndex, choice.Mark), "multiplier patch with the board's own Setup item saved");
+                sys = bios.SystemModule.GetData();
+                MultiplierPost.Remove(sys, setup.Tasks);
+                bios.ReplaceModule(bios.SystemModule, sys, null);
+            }
+            replace(MultiplierSmi.SmmModuleId, MultiplierSmi.Remove(module(MultiplierSmi.SmmModuleId).GetData(), null, true));
+            reload();
+            Check(original.Modules.Count == bios.Modules.Count && original.Modules.Zip(bios.Modules, (a, b) => a.TypeId == b.TypeId && a.GetData().SequenceEqual(b.GetData())).All(same => same),
+                "multiplier patch removed, all modules as before");
+        }
+        finally { TweaksMenu.PageModuleSource = source; UpperCmos.Current = upper; LayoutFormat.Current = layout; }
+    }
+
     static void TestMultiplierList(byte[] stock)
     {
         var source = TweaksMenu.PageModuleSource;
@@ -4822,6 +5053,66 @@ static class ImageRegression
             startup.Press(0x3B);
             startup.Run(false);
             Check(startup.Status == AwardStartup.State.NoSystem, "F1 goes on with the startup");
+        }
+        finally { TweaksMenu.PageModuleSource = before; }
+    }
+
+    /// <summary>
+    /// The real setup of a board: from its startup (DEL) through all pages, saving, and once more. Late EPoX setup needs memory above 2 MB, the memory
+    /// map and the data of the drives from POST, and sensors.
+    /// </summary>
+    static void TestSetupPages(byte[] image, string board)
+    {
+        var before = TweaksMenu.PageModuleSource;
+        try
+        {
+            var bios = AwardBios.Load(image);
+            LayoutFormat.Current = LayoutFormat.FromAwardext(bios.Modules.Single(m => m.TypeId == 0x407F).GetData());
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            var screen = AwardSetupScreen.Open(bios);
+            screen.StoreDefaults(true);
+            const ushort escape = 0x011B, f10 = 0x4400, yes = 0x1579;
+            for (int round = 0; round < 2; round++)
+            {
+                var startup = screen.Startup();
+                startup.EnterSetup();
+                startup.Run(false);
+                screen.Start(startup);
+                Check(startup.Status == AwardStartup.State.Setup && screen.Error == null && !screen.Ended, board + " setup starts " + screen.Error);
+                Func<int, string> row = r => { var s = screen.Draw(); return string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => s.Ch[r, c])); };
+                var titles = new HashSet<string>();
+                Action drives = () =>
+                {
+                    for (int r = 3; r < 14; r++)
+                        if (row(r).Contains(" Master"))
+                        {
+                            screen.Select(r, 6);
+                            screen.Press(AwardSetupScreen.KeyEnter);
+                            screen.Press(AwardSetupScreen.KeyEnter);
+                            screen.Press(escape);
+                            return;
+                        }
+                };
+                if (Enumerable.Range(3, 15).Any(r => row(r).Contains("Save & Exit Setup")))
+                    foreach (var line in (from c in new[] { 3, 43 } from r in Enumerable.Range(2, 16) where row(r).Substring(c - 1, 3).Contains("►") select new { r, c }).ToList())
+                    {
+                        screen.Select(line.r, line.c);
+                        screen.Press(AwardSetupScreen.KeyEnter);
+                        if (titles.Add(row(1).Trim()) && row(1).Contains("Standard CMOS Features")) drives();
+                        screen.Press(escape);
+                    }
+                else                                       // tabs
+                {
+                    for (int i = 0; i < 9; i++, screen.Press(AwardSetupScreen.KeyRight)) titles.Add(row(3) + row(4) + row(5));
+                    for (int i = 0; i < 9 && !Enumerable.Range(3, 11).Any(r => row(r).Contains(" Master")); i++) screen.Press(AwardSetupScreen.KeyLeft);
+                    drives();
+                }
+                Check(screen.Error == null && !screen.Ended, board + " " + titles.Count + " pages " + screen.Error + string.Join(", ", titles.Where(t => t.Length < 40)));
+                screen.Press(f10);
+                screen.Press(yes);
+                screen.Press(AwardSetupScreen.KeyEnter);
+                Check(screen.Ended && screen.Error == null, board + " setup saves " + screen.Error);
+            }
         }
         finally { TweaksMenu.PageModuleSource = before; }
     }

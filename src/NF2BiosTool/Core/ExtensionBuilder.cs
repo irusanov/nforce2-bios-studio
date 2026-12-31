@@ -511,8 +511,19 @@ namespace NF2BiosTool.Core
             return result;
         }
 
-        /// <summary>A Setup module's bytes for comparing builds: the system BIOS without the late hook (it only adds POST code).</summary>
-        internal static byte[] SetupBytes(byte[] data, ushort type) => type == 0x5000 ? LateHook.Strip(data) : data;
+        /// <summary>
+        /// A Setup module's bytes for comparing builds: the system BIOS without the late hook (it only adds POST code) and with the
+        /// splash screen switch reduced to its CMOS bit, because it can move to make room for the ROMSIP profiles.
+        /// </summary>
+        internal static byte[] SetupBytes(byte[] data, ushort type)
+        {
+            if (type != 0x5000) return data;
+            data = LateHook.Strip(data);
+            var splash = SplashLogo.Detect(data);
+            if (!splash.HasGate) return data;
+            SplashLogo.RemoveGate(data);
+            return data.Concat(new[] { (byte)splash.Index, (byte)splash.Mask }).ToArray();
+        }
 
         private static byte[] SetupBytes(AwardBios bios, ushort type) => SetupBytes(bios.Modules.Single(m => m.TypeId == type).GetData(), type);
 
@@ -658,7 +669,7 @@ namespace NF2BiosTool.Core
             var layout = BitConverter.ToUInt16(sys, F + item + 17);
             Word(sys, F + item + 17, st.Format.Make(host, st.Format.Row(layout), 0));
             // Award's Load Defaults walks the range records: hidden records in front of the launcher carry the defaults.
-            item = TweaksMenu.SetExtensionDefaults(sys, lang, item, DefaultsOf(set), output.Messages);
+            item = TweaksMenu.SetExtensionDefaults(sys, lang, item, DefaultsOf(set), output.Messages, ext);
             if (!slots) list = item + 25;
             int callback = list + 12;
             // Page data in its own module (NF2PAGE.BIN, loaded into segment 2000h in place of _EN_CODE.BIN while the page is
@@ -695,6 +706,14 @@ namespace NF2BiosTool.Core
             if (!slots && callback + code.Length - item > available && LiveValues.TrySplit(sys, ref lang, ext))
             {
                 st = TweaksMenu.Detect(sys, lang);
+                available = Math.Min(st.Limit, 0xff00) - item;
+            }
+            // Still too long: the routine for defaults of 0 instead of records leaves more of the area to the callback.
+            if (!slots && callback + code.Length - item > available && !DefaultsRoutine.Installed(sys))
+            {
+                item = begin = TweaksMenu.SetExtensionDefaults(sys, lang, item, DefaultsOf(set), output.Messages, ext, true);
+                list = item + 25;
+                callback = list + 12;
                 available = Math.Min(st.Limit, 0xff00) - item;
             }
             if (callback + code.Length - begin > available)

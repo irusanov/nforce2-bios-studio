@@ -44,6 +44,8 @@ namespace NF2BiosTool.Core
 
             public bool Supported { get { return Reason == null; } }
             public bool HasGate { get { return Stub >= 0; } }
+            /// <summary>Behind the stub and the bytes of the pin call kept there.</summary>
+            internal int StubEnd { get { return Stub + StubLength + (Pin ? 3 : 0); } }
         }
 
         /// <summary>sys = the system BIOS, E000 half first.</summary>

@@ -21,6 +21,7 @@ Some features depend on the BIOS. The app says when one is not available, and th
 - **[Setup editor](docs/MANUAL.md#setup-editor):** change setup pages, items and defaults, and add your own settings that write chipset registers.
 - **[CMOS bit map](docs/MANUAL.md#cmos-bit-map):** see which CMOS bits are used and which are free.
 - **[BIOS patches](docs/MANUAL.md#bios-patches):** Command Rate, CPU multiplier, CLK_CTL, voltage ranges, Plop USB boot and more.
+- **[Changelog](docs/MANUAL.md#changelog):** compare your BIOS with the original or your last release and get a readable list of changes.
 - **[Option ROM emulator](docs/MANUAL.md#option-rom-emulator):** see what a ROM does before you flash it.
 
 ## Quick start

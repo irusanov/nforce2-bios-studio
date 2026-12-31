@@ -1,0 +1,103 @@
+<!-- Setup Tweaks settings for nForce2 BIOS Studio. Numbers are hex. Option 0 is Auto; Lookup entries map inputs starting at 1. Inputs past the last entry skip writes. Without Lookup the input is used directly. early="1": written right after memory init (boot hook) instead of by the option ROM. Write romsip="offset": changes the ROMSIP table instead of a register (rows="all": every multiplier row from there). keyin="max": a typed number 0..max instead of options (0 = Auto). -->
+<NF2Tweaks version="2" name="SET_Advanced_Chipset_Features">
+  <Setting label="CPU Disconnect" cmos="4E" mask="C0" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="000">
+    <Help>EXPERIMENTAL. CPU bus disconnect on HALT and STPGNT (D0F0 6Ch bit 28). Enabled also sets bit 31 and the 80 ns timeout that C1 chipsets need. Auto keeps the BIOS value. Not needed on boards with a stock CPU Disconnect Function. Keep it Late: POST overwrites it.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="1" />
+      <Entry value="9001" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="6C" mask="900F0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="HALT Disconnect" cmos="5C" mask="06" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="000">
+    <Help>EXPERIMENTAL. CPU bus disconnect on HALT (D0F0 6Ch bits 14-15). Auto keeps the BIOS value. Early or Late.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="3" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="6C" mask="0000C000" multiplier="00004000" />
+  </Setting>
+  <Setting label="AGP Settings" cmos="00" mask="00" blankLineAbove="1" subItem="0" />
+  <Setting label="AGP Side Band Addressing" cmos="61" mask="0C" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="000">
+    <Help>EXPERIMENTAL. AGP SBA in the chipset's AGP command register (D0F0 48h bit 9). The AGP driver may set it again. Auto keeps the BIOS value. Early or Late.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="48" mask="00000200" multiplier="00000200" />
+  </Setting>
+  <Setting label="Latency Settings" cmos="00" mask="00" blankLineAbove="1" subItem="0" />
+  <Setting label="AGP Controller Latency" cmos="90" mask="07" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="00000000">
+    <Help>EXPERIMENTAL. Latency timer of the AGP bridge (bus 0 device 1Eh, 0Ch bits 8-15), in PCI clocks. Auto keeps the BIOS value. Keep it Late: POST overwrites it.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="32" />
+    <Option label="64" />
+    <Option label="96" />
+    <Option label="128" />
+    <Option label="192" />
+    <Option label="248" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="60" />
+      <Entry value="80" />
+      <Entry value="C0" />
+      <Entry value="F8" />
+    </Lookup>
+    <Write bus="00" dev="1E" fn="0" reg="0C" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="AGP Bus Latency" cmos="60" mask="1C" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="00000000">
+    <Help>EXPERIMENTAL. Secondary (AGP bus) latency timer of the AGP bridge (bus 0 device 1Eh, 18h bits 24-31), in PCI clocks. Auto keeps the BIOS value. Keep it Late: POST overwrites it.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="32" />
+    <Option label="64" />
+    <Option label="96" />
+    <Option label="128" />
+    <Option label="192" />
+    <Option label="248" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="60" />
+      <Entry value="80" />
+      <Entry value="C0" />
+      <Entry value="F8" />
+    </Lookup>
+    <Write bus="00" dev="1E" fn="0" reg="18" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="PCI Bus Latency" cmos="90" mask="38" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="00000000">
+    <Help>EXPERIMENTAL. Secondary (PCI bus) latency timer of the PCI bridge (bus 0 device 08h, 18h bits 24-31), in PCI clocks. Not the same as PCI Latency Timer. Auto keeps the BIOS value. Keep it Late: POST overwrites it.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="32" />
+    <Option label="64" />
+    <Option label="96" />
+    <Option label="128" />
+    <Option label="192" />
+    <Option label="248" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="60" />
+      <Entry value="80" />
+      <Entry value="C0" />
+      <Entry value="F8" />
+    </Lookup>
+    <Write bus="00" dev="08" fn="0" reg="18" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="Spread Spectrum" cmos="00" mask="00" blankLineAbove="1" subItem="0" />
+  <Setting label="BIOS Cache" cmos="00" mask="00" blankLineAbove="1" subItem="0" />
+</NF2Tweaks>

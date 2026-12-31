@@ -43,7 +43,7 @@ namespace NF2BiosTool.Core
         private X86Cpu cpu;
         private readonly bool chipset;
         private int polls, cursor, cmosIndex, cmosHighIndex, ticks;
-        private byte port61, timer, guruCommand, guruChannel;
+        private byte port61, timer, guruCommand, monitor, guruChannel;
         private uint configAddress;
         private bool waiting;
         private DateTime clock;
@@ -150,9 +150,13 @@ namespace NF2BiosTool.Core
         /// <param name="startup">The startup that came to setup. Null = it runs now, unseen.</param>
         public void Start(AwardStartup startup = null)
         {
-            byte[] found = startup?.Variables ?? Measure();
+            if (startup?.Variables == null) startup = Measure();
             Reset();
-            if (found != null) cpu.Load(0, (int)Frame, found);
+            if (startup != null)
+            {
+                cpu.Load(0, (int)Frame, startup.Variables);
+                foreach (var part in startup.Notes) cpu.Load(0, (uint)part.Key, part.Value);
+            }
             before = (byte[])cmos.Clone();
             if (!Call(readCmos)) return;                   // what POST did with CMOS before it starts setup
             cpu.S[X86Cpu.CS] = ExtSegment;
@@ -168,15 +172,15 @@ namespace NF2BiosTool.Core
         /// <summary>The startup of the board with the CMOS as it is now: what comes before setup. Throws when its code is not recognized.</summary>
         public AwardStartup Startup() { return new AwardStartup(system, flash, modules, addresses, cmos, launch, loader); }
 
-        /// <summary>What POST leaves for setup in its variables, such as the speed of the processor. Null = it does not get there.</summary>
-        private byte[] Measure()
+        /// <summary>Runs POST for what it leaves for setup, such as the speed of the processor. Null = it does not get there.</summary>
+        private AwardStartup Measure()
         {
             try
             {
                 var startup = Startup();
                 startup.EnterSetup();
                 startup.Run(false);
-                return startup.Variables;
+                return startup.Variables == null ? null : startup;
             }
             catch (Exception ex) when (ex is FormatException || ex is IndexOutOfRangeException) { return null; }
         }
@@ -184,7 +188,7 @@ namespace NF2BiosTool.Core
         /// <summary>A machine as POST leaves it: the parts of the BIOS in place, an empty screen.</summary>
         private void Reset()
         {
-            cpu = new X86Cpu(0x200000) { Bus = this, SegmentLimitSwitch = true, DescriptorBases = true, InstructionLimit = long.MaxValue - 1, Identity = AwardStartup.Processor, Flash = (byte[])flash.Clone() };
+            cpu = new X86Cpu(0x200000) { Bus = this, SegmentLimitSwitch = true, DescriptorBases = true, OpenBus = true, Ram = AwardStartup.Ram, InstructionLimit = long.MaxValue - 1, Identity = AwardStartup.Processor, Flash = (byte[])flash.Clone() };
             keys.Clear();
             Ended = false;
             Error = ErrorDetails = null;
@@ -247,7 +251,7 @@ namespace NF2BiosTool.Core
                 while (!waiting && (polls < IdlePolls || keys.Count > 0))
                 {
                     ushort cs = cpu.S[X86Cpu.CS];
-                    if (cs == 0xE000 && cpu.Ip == loader) LoadModule();
+                    if (cs == 0xE000 && cpu.Ip == loader) AwardStartup.LoadModule(cpu, modules);
                     else if (cs == 0xF000 && (cpu.Ip == launch + 10 || cpu.Ip == 0xFFF0 || cpu.Ip == 0xE05B) || cs == 0xFFFF && cpu.Ip == 0) Ended = true;
                     else if (cs == ExtSegment && cpu.Ip == search && cpu.CX > 0) SkipSearch();
                     if (Ended) return;
@@ -277,19 +281,6 @@ namespace NF2BiosTool.Core
             }
             cpu.SetReg(7, 16, (uint)di & 0xFFFF);
             if (di >= 0xFF00) cpu.Ip += SearchEnd;
-        }
-
-        /// <summary>
-        /// Award's module loader (E000, near call): DI = the low byte of the module's type + 1, times 4; bit 14 only asks whether it is
-        /// there. SI = the segment to unpack it to. Carry = no such module.
-        /// </summary>
-        private void LoadModule()
-        {
-            byte[] data;
-            bool found = modules.TryGetValue(0x4000 | (cpu.DI & 0x3FFF) / 4 - 1 & 0xFF, out data);
-            if (found && (cpu.DI & 0x4000) == 0) cpu.Load(cpu.SI, 0, data);
-            cpu.SetCarry(!found);
-            cpu.Ip = cpu.Pop(16);
         }
 
         /// <summary>Presses a key (scan code in the high byte, character in the low one) and runs until setup waits again.</summary>
@@ -410,6 +401,7 @@ namespace NF2BiosTool.Core
                 case 0x92: return 2;
                 case 0xE4: return 1;                       // uGuru: an answer is ready
                 case 0xE0: return Guru(guruCommand, guruChannel);
+                case 0x296: return AwardStartup.Sensor(monitor); // the late EPoX setup divides by zero without them
                 case 0xCF8: if (size == 32) return configAddress; break;
                 case 0xCFC:                                // EPoX: the ROMSIP check finds the slot with these, the same chipset as in AwardStartup
                     if (chipset && configAddress == 0x800000F0) return 0;
@@ -426,6 +418,7 @@ namespace NF2BiosTool.Core
             else if (port == 0x71) cmos[cmosIndex] = (byte)value;
             else if (port == 0x73) cmos[0x80 | cmosHighIndex] = (byte)value;
             else if (port == 0xCF8 && size == 32) configAddress = value;
+            else if (port == 0x295) monitor = (byte)value;
             else if (port == 0xE4) { guruCommand = (byte)value; guruChannel = 0; }
             else if (port == 0xE0) guruChannel = (byte)value;
             else if (port == 0x64 && (byte)value == 0xFE || port == 0xCF9 && (value & 4) != 0) Ended = true; // reset

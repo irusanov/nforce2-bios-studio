@@ -549,16 +549,19 @@ namespace NF2BiosTool.Core
         }
 
         // Resolve against the original page. An earlier update must not become
-        // the slot match for a later setting in the same import.
+        // the slot match for a later setting in the same import. An item whose label is in
+        // the set belongs to that setting, also when another one was moved to its CMOS bits.
         private List<SetupItem> MergeTargets(byte[] sys, byte[] lang, List<SetupItem> items)
         {
             var names = items.ToDictionary(i => i.Offset, i => TweaksMenu.ReadItem(sys, lang, i.Offset).Name);
+            var labels = new HashSet<string>(Settings.Where(s => !s.IsLabelLine).Select(s => s.Item.Name?.Trim() ?? ""), StringComparer.OrdinalIgnoreCase);
+            var unnamed = items.Where(i => !labels.Contains(names[i.Offset] ?? "")).ToList();
             return Settings.Select(s =>
             {
                 if (s.IsLabelLine) return null;
                 var named = items.Where(i => string.Equals(names[i.Offset], s.Item.Name?.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
                 if (named.Count == 1) return named[0];
-                var slot = (named.Count > 0 ? named : items).FirstOrDefault(i =>
+                var slot = (named.Count > 0 ? named : unnamed).FirstOrDefault(i =>
                     i.CmosIndex == s.Item.CmosIndex && i.CmosMask == s.Item.CmosMask);
                 if (named.Count > 1 && slot == null)
                     throw new InvalidOperationException("Ambiguous setting label: " + s.Item.Name);
