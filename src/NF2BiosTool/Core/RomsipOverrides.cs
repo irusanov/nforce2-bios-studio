@@ -224,12 +224,15 @@ namespace NF2BiosTool.Core
         private static byte[] OverrideCode(int format) { return format == LongOverrideVersion ? RomsipOverrideCode.Code4 : format == PackedOverrideVersion ? RomsipOverrideCode.Code5 : RomsipOverrideCode.Code; }
         private static int[] OverrideRelocations(int format) { return format == LongOverrideVersion ? RomsipOverrideCode.Relocations4 : format == PackedOverrideVersion ? RomsipOverrideCode.Relocations5 : RomsipOverrideCode.Relocations; }
 
-        private static int OverrideCodeAt(int n, int sites) { return HookOffsets(n, sites) + 2 + 2 * sites + ThunkSize * sites; }
+        private static int OverrideCodeAt(Info info, int n, int sites)
+        {
+            return HookOffsets(n, sites) + 2 + 2 * sites + (ThunkSize + (info.LowTarget && !info.Shifted ? LowTargetCode.Length + 2 : 0)) * sites;
+        }
 
         // The list ends the block. ReadBlock then rebuilds the whole block and compares it.
         private static bool ReadOverrides(byte[] sys, Info info)
         {
-            int start = info.Block + OverrideCodeAt(info.Profiles.Count, info.Copies.Count) + OverrideCode(info.Format).Length;
+            int start = info.Block + OverrideCodeAt(info, info.Profiles.Count, info.Copies.Count) + OverrideCode(info.Format).Length;
             int end = info.Block + info.BlockLength;
             byte[] shared = null;
             if (info.Format == OverrideVersion)
@@ -258,17 +261,10 @@ namespace NF2BiosTool.Core
         private static byte[] AddOverrideCode(Asm a, Info info, int block, int n, int idx, int mask, int shift)
         {
             int sites = info.Copies.Count;
-            int code = block + OverrideCodeAt(n, sites);
+            int code = block + OverrideCodeAt(info, n, sites);
             byte[] body = (byte[])OverrideCode(info.Format).Clone();
             foreach (int r in OverrideRelocations(info.Format)) WriteU16(body, r, (ushort)(W(body, r) + code));
-            for (int k = 0; k < sites; k++)
-            {
-                a.L("copy" + k);
-                a.E(0xE8); a.Rel16To(W(body, 20));               // call body
-                a.E(0x57);                                       // push di
-                a.E(0x66, 0xB9, 0x00, 0x01, 0x00, 0x00);         // mov ecx,100h
-                a.E(0xE9); a.Rel16To(info.Copies[k].Site + 7);   // jmp rep movsb
-            }
+            for (int k = 0; k < sites; k++) CopyHook(a, info, k, () => a.Rel16To(W(body, 20)));
             WriteU16(body, 0, (ushort)info.SlotVar);
             WriteU16(body, 2, (ushort)info.ReadFn);
             WriteU16(body, 4, (ushort)info.FlagFn);

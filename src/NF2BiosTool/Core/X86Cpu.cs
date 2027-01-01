@@ -46,6 +46,40 @@ namespace NF2BiosTool.Core
         /// <summary>Gets the writes to the flash (offset, value) as a chip does, which takes commands. Without it a write just stores the byte.</summary>
         public Action<uint, byte> FlashCommand;
 
+        /// <summary>
+        /// The flash service of older MSI boards (K7N2 Delta-L, Delta-ILSR): "out 442Eh,al" raises an SMI that reads 16 bytes of the
+        /// flash chip at ESI into EAX, ECX, EDX, EBX (28h) or writes EBX, ECX, EDX, ESI to EDI (2Fh, DX comes in the
+        /// upper half of EAX) or ECX bytes of memory at ESI (2Dh). 29h prepares a write. Carry means it failed. Their setup
+        /// writes the ROMSIP table back with it on Save and Exit, and tries again until the chip holds it.
+        /// </summary>
+        public void FlashService(ushort port, uint value)
+        {
+            if (port != 0x442E || Flash == null) return;
+            byte command = (byte)value;
+            if (command >= 0x28 && command <= 0x2F) Flags &= ~CF;
+            if (command != 0x28 && command != 0x2D && command != 0x2F) return;
+            uint at = (command == 0x28 ? R[6] : R[7]) & 0xFFFFFFF0u;
+            if (at < (uint)-Flash.Length) return;
+            int p = (int)(at - (uint)-Flash.Length);
+            if (command == 0x28)
+            {
+                R[0] = BitConverter.ToUInt32(Flash, p);
+                R[1] = BitConverter.ToUInt32(Flash, p + 4);
+                R[2] = BitConverter.ToUInt32(Flash, p + 8);
+                R[3] = BitConverter.ToUInt32(Flash, p + 12);
+                return;
+            }
+            if (command == 0x2D)
+            {
+                for (uint i = 0; i < R[1] && p + i < Flash.Length; i++) Flash[p + i] = Rd8(R[6] + i);
+                return;
+            }
+            BitConverter.GetBytes(R[3]).CopyTo(Flash, p);
+            BitConverter.GetBytes(R[1]).CopyTo(Flash, p + 4);
+            BitConverter.GetBytes(R[2] & 0xFFFF0000 | R[0] >> 16).CopyTo(Flash, p + 8);
+            BitConverter.GetBytes(R[6]).CopyTo(Flash, p + 12);
+        }
+
         /// <summary>Model-specific registers (RDMSR/WRMSR); missing ones read 0.</summary>
         public readonly Dictionary<uint, ulong> Msr = new Dictionary<uint, ulong>();
 

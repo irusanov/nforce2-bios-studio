@@ -175,6 +175,7 @@ namespace NF2BiosTool.Core
             var writes = new HashSet<int>();
             u.Out = (port, size, value) =>
             {
+                u.Cpu.FlashService(port, value);
                 if (port < 0x70 || port > 0x73) return;   // peripheral writes remain isolated in the simulation
                 Check(size == 8, string.Format("Unexpected CMOS OUT {0:x}", port));
                 int n = (port - 0x70) / 2;
@@ -228,7 +229,7 @@ namespace NF2BiosTool.Core
             }
             u.Cpu.Flags = 0x242;
             u.SetReg(SP, 0xeffe);
-            u.Run(0x10000 + (uint)decision, 0x10000 + (uint)finish, 5000000);
+            u.Run(0x10000 + (uint)decision, 0x10000 + (uint)finish, 50000000);
             Check(u.Reg(SP) == 0xeffe && u.Cpu.S[CS] == 0x1000 && (u.Cpu.Ip & 0xFFFF) == finish && visits == 1,
                 string.Format("Save did not reach Setup cleanup ({0:X4}:{1:X4}, {2} saves)", u.Cpu.S[CS], u.Cpu.Ip & 0xFFFF, visits));
             Check(Enumerable.Range(16, 112).All(writes.Contains), "Incomplete lower CMOS save");

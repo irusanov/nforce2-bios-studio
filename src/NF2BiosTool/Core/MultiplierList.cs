@@ -14,6 +14,7 @@ namespace NF2BiosTool.Core
     ///   On Auto, a callback of the page writes the startup FID (CMOS 8Eh) into the item, with four bits. It now takes five.
     ///   A POST step hides both items if input 44ECh bit 6 is 0. It no longer does: the patch works without the board's own way to set the pins.
     /// Restore puts all of it back.
+    /// MSI K7N2 boards have a short list too, stored in another way: MultiplierListMsi.
     /// </summary>
     public static class MultiplierList
     {
@@ -44,17 +45,20 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>The list of this BIOS is the longer one.</summary>
-        public static bool IsLong(byte[] sys, byte[] ext)
+        public static bool IsLong(byte[] sys, byte[] lang, byte[] ext) { return IsLongAsus(sys, ext) || MultiplierListMsi.IsLong(sys, lang); }
+
+        private static bool IsLongAsus(byte[] sys, byte[] ext)
         {
             var at = Find(sys, ext);
             return at != null && at.Long;
         }
 
-        /// <summary>Null if the list can be made longer, otherwise the reason why not. pending = settings of a staged extension.</summary>
-        public static string Check(byte[] sys, byte[] lang, byte[] ext, AwardSetup cmos, IEnumerable<TweakSetting> pending = null)
+        /// <summary>Null if the list can be made longer, otherwise the reason why not. image = the whole image, for the boot block. pending = settings of a staged extension.</summary>
+        public static string Check(byte[] sys, byte[] lang, byte[] ext, byte[] image, AwardSetup cmos, IEnumerable<TweakSetting> pending = null)
         {
+            if (MultiplierPins.IsMsi(sys, ext, image)) return MultiplierListMsi.Check(sys, lang, cmos, pending);
             var at = Find(sys, ext);
-            if (at == null) return "this BIOS doesn't have the multiplier items of the ASUS A7N8X.";
+            if (at == null) return "this BIOS doesn't have a multiplier list the tool can make longer.";
             if (at.Long) return "the list is already the longer one.";
             if (lang == null || cmos == null) return "the Setup items of this BIOS could not be read.";
             if (!Has(sys, at.Item, StockMask, StockOptions - 1) || !Has(sys, at.Gate, StockGate, 1)) return "its multiplier items were changed.";
@@ -65,10 +69,15 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>Makes the list longer, on the copies given. The multiplier patch has to read the item (MultiplierItem.Native): the BIOS itself doesn't know the new bits.</summary>
-        public static void Extend(byte[] sys, ref byte[] lang, byte[] ext, AwardSetup cmos, IEnumerable<TweakSetting> pending = null)
+        public static void Extend(byte[] sys, ref byte[] lang, byte[] ext, byte[] image, AwardSetup cmos, IEnumerable<TweakSetting> pending = null)
         {
-            string reason = Check(sys, lang, ext, cmos, pending);
+            string reason = Check(sys, lang, ext, image, cmos, pending);
             if (reason != null) throw new InvalidOperationException("The multiplier list can't be made longer: " + reason);
+            if (MultiplierPins.IsMsi(sys, ext, image))
+            {
+                MultiplierListMsi.Extend(sys, ref lang, cmos, pending);
+                return;
+            }
             var at = Find(sys, ext);
             var bits = FindBits(cmos, pending);
             int gate = bits.Item2 & ~(bits.Item2 >> 1);
@@ -88,12 +97,13 @@ namespace NF2BiosTool.Core
             SetWord(ext, show + 39, draw);
             SetWord(ext, show + 42, call - (show + 44));
             ext[at.Jump] = Jmp;
-            if (!IsLong(sys, ext)) throw new InvalidOperationException("The longer multiplier list could not be read back.");
+            if (!IsLongAsus(sys, ext)) throw new InvalidOperationException("The longer multiplier list could not be read back.");
         }
 
         /// <summary>Puts the BIOS's own list back, on the copies given. Does nothing without a longer one.</summary>
         public static void Restore(byte[] sys, ref byte[] lang, byte[] ext)
         {
+            MultiplierListMsi.Restore(sys, ref lang);
             var at = Find(sys, ext);
             if (at == null || !at.Long) return;
             var tail = TweaksMenu.LiftExtension(sys, ref lang);
@@ -172,8 +182,8 @@ namespace NF2BiosTool.Core
             SetWord(sys, p + MaxAt, max);
         }
 
-        /// <summary>String number of an entry with these options, padded or not. It is added if there is none.</summary>
-        private static int Texts(byte[] sys, ref byte[] lang, IEnumerable<string> options)
+        /// <summary>String number of an entry with these options, whatever blanks are around them. It is added if there is none.</summary>
+        internal static int Texts(byte[] sys, ref byte[] lang, IEnumerable<string> options)
         {
             var all = options.ToList();
             for (int g = 0; g <= Word(lang, 0x10); g++)
@@ -187,7 +197,7 @@ namespace NF2BiosTool.Core
                     {
                         int end = p;
                         while (end < lang.Length && lang[end] != 0) end++;
-                        if (Encoding.ASCII.GetString(lang, p, end - p).Trim() != all[n]) break;
+                        if (Encoding.ASCII.GetString(lang, p, end - p).Trim() != all[n].Trim()) break;
                         n++;
                         p = end + 1;
                     }

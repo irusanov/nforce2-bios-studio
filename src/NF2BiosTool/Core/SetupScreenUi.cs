@@ -19,6 +19,17 @@ namespace NF2BiosTool.Core
         public readonly UiColor[,] Fg = new UiColor[Rows, Cols];
         public readonly UiColor[,] Bg = new UiColor[Rows, Cols];
 
+        /// <summary>The 16 colors as 0xRRGGBB when Setup loads its own (SetupPalette), else null.</summary>
+        public int[] Shades { get; }
+        /// <summary>Bit 7 of a color is a bright background. Otherwise it would blink, which isn't shown.</summary>
+        public bool BrightBackgrounds { get; }
+
+        public SetupText(int[] shades = null, bool brightBackgrounds = false)
+        {
+            Shades = shades;
+            BrightBackgrounds = brightBackgrounds;
+        }
+
         private const string Cp437High = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
 
         /// <summary>BIOS text (one char per byte) as the VGA font shows it.</summary>
@@ -33,7 +44,7 @@ namespace NF2BiosTool.Core
         }
 
         private static UiColor Fore(byte attr) => (UiColor)(attr&15);
-        private static UiColor Back(byte attr) => (UiColor)((attr>>4)&7);
+        private UiColor Back(byte attr) => (UiColor)((attr>>4)&(BrightBackgrounds ? 15 : 7));
         public void Fill(int r0,int c0,int r1,int c1,byte attr) => Fill(r0,c0,r1,c1,Fore(attr),Back(attr));
         /// <summary>Changes the colours of a part of a row and leaves its text.</summary>
         public void Paint(int r, int c0, int c1, byte attr)
@@ -301,7 +312,7 @@ namespace NF2BiosTool.Core
         /// <summary>The screen as the BIOS would draw it now.</summary>
         public SetupText Draw()
         {
-            var s = new SetupText();
+            var s = NewText();
             if (extension != null && award) return DrawAward();
             if (extension != null)
             {
@@ -1168,9 +1179,11 @@ namespace NF2BiosTool.Core
             return text.Substring(0, width).TrimEnd();
         }
 
+        private SetupText NewText() { return new SetupText(SetupPalette.Colors(model.Shades), model.Shades != null); }
+
         private SetupText DrawAward()
         {
-            var s = new SetupText();
+            var s = NewText();
             DrawPage(s);
             s.Put(21, 0, "└" + new string('─', 54) + "┴" + new string('─', 23) + "┘", Normal);
             var hints = SetupScreen.ExtensionFooter(tabRoot != null);

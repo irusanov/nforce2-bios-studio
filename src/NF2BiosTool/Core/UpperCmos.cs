@@ -42,6 +42,7 @@ namespace NF2BiosTool.Core
         public const int NativeFirstEpox = 0x96;
         public const int DefaultCheck = 0xEE;      // data 90h-EDh, checksum EEh (high) / EFh (low)
         public const int MinBytes = 8;
+        private const int SmallRange = 16;         // a native range this short gives way to a larger one between the BIOS's own items
         private const int LowData = 0x7FE0, LowDataLength = 0x20;
         private const int FarEnd = 0x18000, FarMargin = 0x10;     // the zeros below F000:8000
         private const byte DataVersion = 1;
@@ -229,9 +230,10 @@ namespace NF2BiosTool.Core
             if (written.Count > 0) LargestFreeRange(sys, written, ref info.First, ref limit);
             int code = LowestCodeUse(sys, info.First, limit);
             if (code >= 0) limit = code;
-            if (info.Native && usedUpper != null && limit - 2 - info.First < MinBytes)
+            if (info.Native && usedUpper != null && limit - 2 - info.First < SmallRange)
             {
                 // The BIOS's own items start too low (8RDA6+ Pro: 94h): take the largest part between them
+                // (MSI K7N2 Delta2: A6h-CFh instead of 94h-9Fh, where 94h-95h also belong to the network MAC address)
                 int top = Math.Min(0xF0, info.NativeTop + 1);
                 info.First = info.NativeFloor;
                 limit = top;

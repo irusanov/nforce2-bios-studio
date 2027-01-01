@@ -462,6 +462,13 @@ namespace NF2BiosTool.Core
                 var rom = reopened.ExtensionRom.GetData();
                 if (!rom.SequenceEqual(table.Build())) throw new InvalidDataException("Changed option ROM after rebuild.");
                 var emu = new OptionRomEmulator(new EmuOptions { Cmos = cmos, LogPortIo = false });
+                // the emulator has the memory controller only; settings can write to the bridges too (latency timers)
+                foreach (uint address in table.RomFields.SelectMany(f => f.Actions).Where(x => !x.IsRomsip).Select(x => x.PciAddress & 0xFFFF00).Distinct())
+                {
+                    int bus = (int)(address >> 16), dev = (int)(address >> 11) & 0x1F, fn = (int)(address >> 8) & 7;
+                    if (!emu.PciDevices.Any(d => d.Bus == bus && d.Dev == dev && d.Fn == fn))
+                        emu.PciDevices.Add(new PciDevice { Bus = bus, Dev = dev, Fn = fn, Vendor = 0x10DE, Name = "device" });
+                }
                 var expected = new Dictionary<uint, uint>();
                 foreach (var device in emu.PciDevices)
                     for (int reg = 0; reg < 256; reg += 4)
@@ -558,6 +565,7 @@ namespace NF2BiosTool.Core
             var ext = xm.GetData().ToArray();
             var sys = bios.SystemModule.GetData().ToArray();
             LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
+            TweaksMenu.ReleaseEmptyRange(sys);
             var initial = TweaksMenu.Detect(sys, lang);
             int paletteAt, valueRole;
             byte[] palette;

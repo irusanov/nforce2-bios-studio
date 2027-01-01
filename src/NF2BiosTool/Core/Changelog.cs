@@ -33,7 +33,7 @@ namespace NF2BiosTool.Core
             public BiosImage Bios;
             public List<Setting> Settings = new List<Setting>();
             public Dictionary<string, string> Info = new Dictionary<string, string>();
-            public byte[] Main, Palette;
+            public byte[] Main, Palette, Shades;
             public bool Tabs, Bar, Upper, CommandRate, PostFrequency, CurrentValues;
             public MultiplierSmi.Info Multiplier;
             public ClkCtl.Info Clock;
@@ -144,6 +144,7 @@ namespace NF2BiosTool.Core
                 var screen = SetupScreen.Load(sys, lang, ext, pages);
                 AddSettings(side, screen);
                 side.Palette = screen.Palette;
+                side.Shades = screen.Shades;
                 side.Tabs = screen.Tabbed;
                 side.Bar = screen.SelectionBar;
                 side.Upper = UpperCmos.Current != null && UpperCmos.Current.Applied;
@@ -285,6 +286,7 @@ namespace NF2BiosTool.Core
             pass((a, b) => slot(a, b) && Same(a.Name, b.Name));
             pass((a, b) => a.Index == b.Index && Same(a.Name, b.Name) && Same(a.Page, b.Page));       // a longer option list needs more bits
             pass((a, b) => Same(a.Name, b.Name) && a.Shown && b.Shown && Alike(a, b) >= 0.5);          // now on other CMOS bits
+            pass((a, b) => Same(a.Name, b.Name) && Same(a.Page, b.Page) && a.Shown && b.Shown && a.Options.Count > 2 && a.Options.All(o => b.Options.Any(x => Same(x, o))));    // the same on a much longer list
             pass((a, b) => a.Index == b.Index && a.Mask == b.Mask && Alike(a, b) >= 0.5);             // renamed
             return pairs;
         }
@@ -483,6 +485,8 @@ namespace NF2BiosTool.Core
             Switch(list, a.Bar, b.Bar, "A highlight bar marks the selected line in Setup", "No highlight bar on the selected line in Setup");
             Switch(list, a.CurrentValues, b.CurrentValues, "Setup shows the current values of settings", "Setup no longer shows current values");
             if (a.Palette != null && b.Palette != null && !a.Palette.SequenceEqual(b.Palette)) list.Add("New Setup colors");
+            if (!Equal(a.Shades ?? SetupPalette.Standard, b.Shades ?? SetupPalette.Standard))
+                list.Add(SetupPalette.IsStandard(b.Shades) ? "Setup has the standard shades of the 16 colors again" : "Setup has its own shades of the 16 colors");
             Text(list, a, b, "title", "Startup title");
             Text(list, a, b, "cpuname", "Name shown for unknown CPUs");
             Modules(list, a.Bios, b.Bios);

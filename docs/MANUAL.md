@@ -149,9 +149,19 @@ save, for all Award images, and is remembered in `settings.xml`.
 them. An extension made before the change needs *Manage set...* > *Validate and apply* once. POST and some fixed parts of the
 screen have colours of their own. *Reset to loaded colors* goes back to the colours the image had when the window was
 opened, *Reset to classic* sets the stock blue colours of the classic Award setup and *Reset to tabbed* the stock grey ones of ASUS
-boards with tabs. They change only the colours, not the layout. *Save preset...* keeps the colours shown in a `.nf2colors`
+boards with tabs. They change only the colours, not the layout. *Save preset...* keeps the colours and shades shown in a `.nf2colors`
 file (XML with role and colour names, can be edited by hand) and *Load preset...* fills them in from one, also in another image. The
 image itself changes only with *Save*.
+
+*Shades* below the roles sets what the 16 colours look like. Select one and enter it as `#RRGGBB` or move the red, green and blue
+sliders. The graphics card has 64 steps of each, so a colour moves to the nearest one. *Standard* brings back the usual shade of the
+selected colour. All 16 colours can also be a background, not only the first eight. Other shades or a background from *Dark gray* to
+*White* add a routine of about 130 bytes to awardext.rom that loads them when the setup starts. When neither is used any more, *Save* takes it out again
+and awardext.rom is as before. The setup preview and *Run real setup* show the result. The POST screen keeps its own colours. This works on Award images
+whose setup start is known; on others the window says so and keeps eight backgrounds. So far it only ran in an emulator, not on a board, so keep a
+way to reflash the chip at hand.
+
+Presets with shades or bright backgrounds need this version or a newer one. All other presets still open in older versions.
 
 ### Changelog
 
@@ -218,6 +228,9 @@ image's tables changed.
 use *From file...*, give each a label and press *Apply to image*. The setup item gets the profile names as its options.
 *Remove profiles* takes them out again. After a change in Setup, the next boot writes the chosen table to the flash slot and
 resets, as the BIOS does for a CPU Interface change.
+
+On MSI K7N2 Delta2 and ASUS A7N8X boards, versions of the tool up to December 2026 wrote the chosen table 7 bytes off, so the board may not start with a profile
+selected (*Auto* is fine). Opening such an image shows a warning, and saving it puts the corrected code in.
 
 On AMI there is room for 9 tables, and the window makes the setup item itself. See [ROMSIP settings on AMI](#romsip-settings-on-ami).
 
@@ -351,9 +364,9 @@ The hidden blank lines some BIOSes have can be used as well: the editor lists th
 They are already empty, so there is nothing to remove, and new settings use them first.
 A Setup extension gives the most settings: its items are kept in a module of their own. In F000 it needs
 its entry, its code and one record per two neighbouring CMOS bytes that have defaults.
-Without room for all of these records, a small routine in an empty part of F000 stands for them: the BIOS's own *Load Defaults* calls it, and it
-sets the settings to option 0 (Auto), also when the BIOS loads defaults after a CMOS clear. It works for settings whose fail-safe and optimized defaults are both 0;
-another default still takes a record. The report of *Validate and apply* says when the routine is used. Settings without defaults
+Without room for all of these records, a small routine in an empty part of F000, or at the end of E000, stands for them: the BIOS's own *Load Defaults* calls it, and it
+sets the settings to their defaults, also when the BIOS loads defaults after a CMOS clear. It works for settings whose fail-safe and optimized defaults are the same;
+two different defaults still take a record. The report of *Validate and apply* says when the routine is used. Settings without defaults
 are left alone by *Load Defaults*, so give them 0 in *Defaults...* to have them reset. Removing the extension removes the routine. Images where the records fit are built as before.
 The tool checks the image layout and code that points into the area. On the EPoX images an emulated startup
 left the area alone. Runtime use of the space has not been verified on hardware.
@@ -995,7 +1008,7 @@ instead of assuming 442Eh.
 startup, before Setup opens and before the OS loads, also on a locked CPU. On an image that already has the patch the button is *Set from Setup*, and
 *Don't set from Setup* goes back to the plain patch.
 
-- It uses the BIOS's own multiplier setting on Abit AN7 and NF7, ASUS A7N8X, DFI LANParty, EPoX 8RDA and MSI K7N2 Delta2 boards. The BIOS normally sets the
+- It uses the BIOS's own multiplier setting on Abit AN7 and NF7, ASUS A7N8X, DFI LANParty, EPoX 8RDA and MSI K7N2 Delta-L, Delta-ILSR and Delta2 boards. The BIOS normally sets the
   CPU's multiplier pins from it. A locked CPU ignores them, but an AN7 then stopped at POST code F1 (memory initialization), probably because the northbridge
   starts from the pins. The patch turns that part off: every CPU starts with its stock multiplier and is then switched. Each board family needs its
   own few bytes for that, listed in `Core/MultiplierPins.cs`.
@@ -1007,10 +1020,17 @@ startup, before Setup opens and before the OS loads, also on a locked CPU. On an
   If an image already has the patch with the short list, the card shows *Update available*. *Don't set from Setup* and *Remove patch* bring the short list back;
   load the Setup defaults after flashing that, because the same CMOS bits then mean something else. If the list can't be made longer, for example because no CMOS bits are free,
   it stays at 12.5x and everything else works as before. The code is in `Core/MultiplierList.cs`. Simulated on 31 A7N8X, A7N8X-X and A7N8X-E images, not flashed yet.
-  Abit boards have no such option, so the CPU follows the setting from the first start on, x7.5 on the AN7 after loading the defaults.
+- On MSI K7N2 boards "CPU Ratio" ("Adjust CPU Ratio") has four CMOS bits (55h, 0Fh): "CPU Default" or "By H/W", then 7x to 13x. The tool makes that list longer too: the same first option, then
+  30 multipliers from 5x to 24x. The Delta2 uses the next bits of 55h for "Shutdown Temperature", so the item moves to five free bits in another byte. The old four bits stay reserved for going back.
+  Only the boot block read them, and with the patch it no longer does. Otherwise it works as on ASUS, also for images that have the patch with the short list: choose the multiplier again after flashing,
+  *Don't set from Setup* and *Remove patch* bring the short list back. The code is in `Core/MultiplierListMsi.cs`. Simulated on 22 images, on the older ones without the saving in Setup. Not flashed yet.
+- Abit boards have no option that leaves the multiplier alone, so the CPU follows the setting from the first start on, x7.5 on the AN7 after loading the defaults.
 - On these Abit boards the check that compares the "CPU Operating Speed" with the measured one is off, because the measured one is the startup speed.
 - Other BIOSes, such as the NF7-S2G's, get an item "CPU Multiplier" (Auto, 5x to 24x) on the first Setup page with room. It can be moved or renamed. If it is
   deleted, the plain patch stays. If such a BIOS has a multiplier setting of its own, leave it at the CPU's stock multiplier or "Default".
+- *Add new Setup item* adds "CPU Multiplier" to a BIOS with a known multiplier setting as well. It takes the place of the BIOS's own one, which is hidden and has no effect as long as the new item is there
+  (on ASUS both items are). It has "Auto" on every board, also on Abit. If other lines would come in between (AN7), it goes to the end of the page. It also works on an image that already takes the multiplier
+  from the BIOS's own setting. *Don't set from Setup* takes it out and shows the BIOS's own setting again. It needs room for one more Setup item. Where a Setup extension already fills that room, it is refused and nothing changes.
 - If the CPU already started with the chosen multiplier (MSR C0010015h), or the option is Auto, it is not touched during startup.
 - POST tasks 2Eh and 5Eh, both empty in the stock BIOS, send SMI command B1h through a 13-byte stub at E000:FFF0. 2Eh comes after the BIOS measured the
   CPU clock and calculated the FSB from the startup multiplier, 5Eh after the memory test. The first versions used 2Ah, but the AN7 can restart the board in task 2Dh.
@@ -1202,6 +1222,9 @@ free bits of 40h-79h run out. New settings, sets and clash moves then also use *
   it starts. 8RDA3609 has no room for the code.
 - EPoX 8RDA3I Pro, 8RDA6+ Pro and 8RPP5215 keep SATA, I/O and boot order settings at 94h-98h, A5h-ACh and E7h-EFh, and flags at E0h, E4h and E5h. The
   range is the largest part between them: **ADh-DDh** (49 bytes, checksum DEh/DFh). On NF7-S2G it is **ABh-E4h**.
+- MSI K7N2 Delta2 keeps RAID, drive and boot items at A0h-A4h, D0h-D2h and ECh-EFh and the network MAC address at 90h-95h. The range is
+  **A6h-CDh** (40 bytes, checksum CEh/CFh), on B3x and B4x from A5h. Versions of the tool before this rule used 94h-9Dh (10 bytes),
+  two of which a MAC address typed in Setup overwrites: disable the bank and enable it again to get the larger range.
 - DFI and Gigabyte boards save bytes of their own there through a shared routine in the F000 block, so the range leaves them out: **A6h-EDh** on DFI
   LANParty, **97h-BDh** (checksum BEh/BFh) on Gigabyte 7N400 Pro and 7NNXP, **94h-C0h** on 7N400 Pro2 and 7N400-VL and **C4h-EDh** on 7N400-L1 (their memory init writes C3h). Versions of the tool
   before this rule offered these bytes too, which gives a CMOS checksum error after *Save & Exit*; on such an image the card asks you to
@@ -1248,13 +1271,17 @@ Checked by simulation on images from the BIOS archive (make room, add a page wit
 - **Hidden slots only** (the F000 segment has no free area big enough): NF7 v2.0 11, 12, 14, 16; DFI LanParty and Infinity
   B27, C10, C18, C31, 121, 131, OW1218, OW131 and 6A61BD4E. *Make room...* gives 3 (DFI) or 4 (NF7) settings on existing pages. A Setup
   extension works too, see [Setup extension](#setup-extension).
-- **EPoX 8RDA3I Pro and 8RDA6+ Pro:** an extra range of nine records. **MSI K7N2 Delta2** B40: four records. **8RDA2C10:** room for 113 settings.
+- **EPoX 8RDA3I Pro and 8RDA6+ Pro:** an extra range of nine records. **8RDA2C10:** room for 113 settings.
 - **Abit AN7 (uGuru):** official 12, 16, 19 and the AN7 X1 mod work (host *SoftMenu Setup*, room for 62-79). Its setup
   engine uses a different layout word (6 page bits, 4 sort-key bits, 6 target bits), read from `awardext.rom`.
 - **EPoX 8RDA+/8RDA3+** (official 8RDA3402, 3609, 3827, 8RDA4729, and the 8RD33A17 and TaiPan mods): the main menu
   items don't fit anywhere else, but an extra range of 5 to 9 records does (see *Make room...* above), and a Setup
   extension builds, also on the 256 KB images. 8RDA3117 has normal room.
-- **No room** also: NF7-S2G 15 and MSI K7N2 (W6570) beta 72 (their tables are recognised).
+- **MSI K7N2 Delta2** (B30 to B72 and digitalbath's mods): a Setup extension fits, with room for about 97 settings of four bits; the chipset,
+  memory and advanced sets together (69 settings) build on all of them. An own page with settings on an image takes the same room, so it is one or the other.
+- **MSI K7N2 Delta-ILSR:** a Setup extension without the settings that change or show the ROMSIP table. **K7N2 Delta-L** (256 KB): the flash is full;
+  with the LAN boot ROM taken out a small extension fits.
+- **No room** also: NF7-S2G 15 (its tables are recognised).
 
 ### Row order
 The layout word's "row" is a sort key: the setup engine collects a page's items in range-table and record order and

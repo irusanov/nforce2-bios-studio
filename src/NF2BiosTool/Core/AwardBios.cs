@@ -142,6 +142,8 @@ namespace NF2BiosTool.Core
             var bios = LoadRaw(data);
             bios.TakeOutRomsipEpox();
             bios.LoadLateCarriers();
+            if (bios.SystemModule != null && RomsipProfiles.Detect(bios.SystemModule.GetData(), bios.image).Shifted)
+                bios.Warnings.Add("The ROMSIP profiles in this image were added by an older version, which wrote their tables 7 bytes off on this board. Do not flash this file with a profile selected. Save will repair it.");
             return bios;
         }
 

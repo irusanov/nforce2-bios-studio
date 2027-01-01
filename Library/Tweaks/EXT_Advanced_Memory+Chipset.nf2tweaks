@@ -1,0 +1,1234 @@
+<!-- Setup Tweaks settings for nForce2 BIOS Studio. Numbers are hex. Option 0 is Auto; Lookup entries map inputs starting at 1. Inputs past the last entry skip writes. Without Lookup the input is used directly. early="1": written right after memory init (boot hook) instead of by the option ROM. Write romsip="offset": changes the ROMSIP table instead of a register (rows="all": every multiplier row from there). keyin="max": a typed number 0..max instead of options (0 = Auto). -->
+<NF2Tweaks version="2" name="Advanced" extensionLayout="Tabbed">
+  <ExtensionPage path="Memory Settings" />
+  <ExtensionPage path="Chipset Settings" />
+  <Setting label="Memory Timings" cmos="42" mask="08" extensionPage="Memory Settings" failSafe="1" optimized="1">
+    <Help>Manual enables the memory
+items below.
+Auto ignores them all and
+keeps the values set by
+the BIOS.</Help>
+    <Option label="Auto" />
+    <Option label="Manual" />
+  </Setting>
+  <Setting label="tRCDWR" cmos="5C" mask="0F" extensionPage="Memory Settings" extensionWriteOrder="7" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Help>Same register field as Nforce2TWKR.
+      RAS to CAS delay, writes (D0F1 90h bits 24-27).</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="0F000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="tRC" cmos="43" mask="1F" extensionPage="Memory Settings" extensionWriteOrder="8" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Option label="16" />
+    <Option label="17" />
+    <Option label="18" />
+    <Option label="19" />
+    <Option label="20" />
+    <Option label="21" />
+    <Option label="22" />
+    <Option label="23" />
+    <Option label="24" />
+    <Option label="25" />
+    <Option label="26" />
+    <Option label="27" />
+    <Option label="28" />
+    <Option label="29" />
+    <Option label="30" />
+    <Option label="31" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="0000001F" multiplier="00000001" />
+  </Setting>
+  <Setting label="tRFC" cmos="B4" mask="1F" extensionPage="Memory Settings" extensionWriteOrder="9" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Option label="16" />
+    <Option label="17" />
+    <Option label="18" />
+    <Option label="19" />
+    <Option label="20" />
+    <Option label="21" />
+    <Option label="22" />
+    <Option label="23" />
+    <Option label="24" />
+    <Option label="25" />
+    <Option label="26" />
+    <Option label="27" />
+    <Option label="28" />
+    <Option label="29" />
+    <Option label="30" />
+    <Option label="31" />
+    <Write bus="00" dev="00" fn="1" reg="90" mask="00001F00" multiplier="00000100" />
+  </Setting>
+  <Setting label="tDOE" cmos="5E" mask="1E" extensionPage="Memory Settings" extensionWriteOrder="10" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Help>Same register field as Nforce2TWKR.
+      Data output enable (D0F1 94h bits 28-30).
+      Overrides the Command Rate hook's TDOE step.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="70000000" multiplier="10000000" />
+  </Setting>
+  <Setting label="tRRD" cmos="64" mask="0F" extensionPage="Memory Settings" extensionWriteOrder="11" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Help>Same register field as Nforce2TWKR.
+      Row to row delay (D0F1 94h bits 24-26).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="07000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="tWTP" cmos="46" mask="3C" extensionPage="Memory Settings" extensionWriteOrder="12" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Help>Same register field as Nforce2TWKR.
+      Write to precharge (D0F1 94h bits 20-22).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00700000" multiplier="00100000" />
+  </Setting>
+  <Setting label="tWTR" cmos="5A" mask="78" extensionPage="Memory Settings" extensionWriteOrder="13" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Help>Same register field as Nforce2TWKR.
+      Write to read (D0F1 94h bits 16-18).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00070000" multiplier="00010000" />
+  </Setting>
+  <Setting label="tREXT" cmos="B4" mask="E0" extensionPage="Memory Settings" extensionWriteOrder="14" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Help>Same register field as Nforce2TWKR.
+      D0F1 94h bits 12-13.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00003000" multiplier="00001000" />
+  </Setting>
+  <Setting label="tRTP" cmos="5D" mask="0F" extensionPage="Memory Settings" extensionWriteOrder="15" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Help>Same register field as Nforce2TWKR.
+      Read to precharge (D0F1 94h bits 8-10).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00000700" multiplier="00000100" />
+  </Setting>
+  <Setting label="tRTW" cmos="5D" mask="F0" extensionPage="Memory Settings" extensionWriteOrder="16" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Help>Same register field as Nforce2TWKR.
+      Read to write (D0F1 94h bits 4-6).</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="94" mask="00000070" multiplier="00000010" />
+  </Setting>
+  <Setting label="tREF" cmos="B3" mask="1F" extensionPage="Memory Settings" extensionWriteOrder="17" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Option label="Auto" />
+    <Option label="0016 Cycles" />
+    <Option label="0032 Cycles" />
+    <Option label="0064 Cycles" />
+    <Option label="0128 Cycles" />
+    <Option label="0388 Cycles" />
+    <Option label="0516 Cycles" />
+    <Option label="0648 Cycles" />
+    <Option label="0776 Cycles" />
+    <Option label="0780 Cycles" />
+    <Option label="0908 Cycles" />
+    <Option label="1032 Cycles" />
+    <Option label="1168 Cycles" />
+    <Option label="1296 Cycles" />
+    <Option label="1536 Cycles" />
+    <Option label="1552 Cycles" />
+    <Option label="1560 Cycles" />
+    <Option label="1816 Cycles" />
+    <Option label="2048 Cycles" />
+    <Option label="2064 Cycles" />
+    <Option label="2336 Cycles" />
+    <Option label="2560 Cycles" />
+    <Option label="2592 Cycles" />
+    <Option label="3072 Cycles" />
+    <Option label="3120 Cycles" />
+    <Option label="3632 Cycles" />
+    <Option label="3684 Cycles" />
+    <Option label="4128 Cycles" />
+    <Option label="4196 Cycles" />
+    <Option label="4672 Cycles" />
+    <Option label="4708 Cycles" />
+    <Lookup>
+      <Entry value="10" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="80" />
+      <Entry value="184" />
+      <Entry value="204" />
+      <Entry value="288" />
+      <Entry value="308" />
+      <Entry value="30C" />
+      <Entry value="38C" />
+      <Entry value="408" />
+      <Entry value="490" />
+      <Entry value="510" />
+      <Entry value="600" />
+      <Entry value="610" />
+      <Entry value="618" />
+      <Entry value="718" />
+      <Entry value="800" />
+      <Entry value="810" />
+      <Entry value="920" />
+      <Entry value="A00" />
+      <Entry value="A20" />
+      <Entry value="C00" />
+      <Entry value="C30" />
+      <Entry value="E30" />
+      <Entry value="E64" />
+      <Entry value="1020" />
+      <Entry value="1064" />
+      <Entry value="1240" />
+      <Entry value="1264" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="60" mask="0000FFFF" multiplier="00000001" />
+  </Setting>
+  <Setting label="Command Rate" cmos="40" mask="04" extensionPage="Memory Settings" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" dependsOn="Memory Timings" dependsOnPage="Memory Settings" dependsRule="editableWhen" dependsValue="1">
+    <Help>EXPERIMENTAL, not tested on a board.
+      Auto: keep the 1T timings of the X1 BIOS.
+      2T: applied right after memory init by the Command Rate boot hook (Setup Tweaks tab), not by
+      the option ROM.</Help>
+    <Option label="1T" />
+    <Option label="2T" />
+  </Setting>
+  <Setting label="DRAM Drive &amp; Slew" cmos="00" mask="00" extensionPage="Memory Settings" blankLineAbove="1" />
+  <Setting label="DIMM1 Drv Str A" cmos="4F" mask="0F" extensionPage="Memory Settings" extensionWriteOrder="18" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="7C" mask="FF00FF00" multiplier="11001100" />
+  </Setting>
+  <Setting label="DIMM1 Drv Str B" cmos="5B" mask="0F" extensionPage="Memory Settings" extensionWriteOrder="19" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="80" mask="0000FF00" multiplier="00001100" />
+  </Setting>
+  <Setting label="DIMM1 Slew Rate" cmos="5B" mask="F0" extensionPage="Memory Settings" extensionWriteOrder="20" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="7C" mask="00FF00FF" multiplier="00110011" />
+  </Setting>
+  <Setting label="DIMM2 Drv Str A" cmos="4F" mask="F0" extensionPage="Memory Settings" extensionWriteOrder="21" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="60" mask="FF000000" multiplier="11000000" />
+    <Write bus="00" dev="00" fn="4" reg="64" mask="FF000000" multiplier="11000000" />
+    <Write bus="00" dev="00" fn="4" reg="68" mask="FF000000" multiplier="11000000" />
+  </Setting>
+  <Setting label="DIMM2 Drv Str B" cmos="5C" mask="F0" extensionPage="Memory Settings" extensionWriteOrder="22" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="70" mask="FF000000" multiplier="11000000" />
+  </Setting>
+  <Setting label="DIMM2 Slew Rate" cmos="62" mask="0F" extensionPage="Memory Settings" extensionWriteOrder="23" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="60" mask="00FF0000" multiplier="00110000" />
+    <Write bus="00" dev="00" fn="4" reg="64" mask="00FF0000" multiplier="00110000" />
+    <Write bus="00" dev="00" fn="4" reg="68" mask="00FF0000" multiplier="00110000" />
+  </Setting>
+  <Setting label="DIMM3 Drv Str A" cmos="62" mask="F0" extensionPage="Memory Settings" extensionWriteOrder="24" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="60" mask="0000FF00" multiplier="00001100" />
+    <Write bus="00" dev="00" fn="4" reg="64" mask="0000FF00" multiplier="00001100" />
+    <Write bus="00" dev="00" fn="4" reg="68" mask="0000FF00" multiplier="00001100" />
+  </Setting>
+  <Setting label="DIMM3 Drv Str B" cmos="63" mask="0F" extensionPage="Memory Settings" extensionWriteOrder="25" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="70" mask="0000FF00" multiplier="00001100" />
+  </Setting>
+  <Setting label="DIMM3 Slew Rate" cmos="63" mask="F0" extensionPage="Memory Settings" extensionWriteOrder="26" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Write bus="00" dev="00" fn="4" reg="60" mask="000000FF" multiplier="00000011" />
+    <Write bus="00" dev="00" fn="4" reg="64" mask="000000FF" multiplier="00000011" />
+    <Write bus="00" dev="00" fn="4" reg="68" mask="000000FF" multiplier="00000011" />
+  </Setting>
+  <Setting label="Super Bypass" cmos="47" mask="C0" extensionPage="Memory Settings" extensionWriteOrder="5" early="1" failSafe="0" optimized="0" blankLineAbove="1" extensionCurrent="1">
+    <Help>Same register field as Nforce2TWKR.
+D0F1 FCh bit 0.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="FC" mask="00000001" multiplier="00000001" />
+  </Setting>
+  <Setting label="Sync Mode Bypass" cmos="60" mask="C0" extensionPage="Memory Settings" extensionWriteOrder="6" early="1" failSafe="0" optimized="0" extensionCurrent="1">
+    <Help>D0F1 F8h bit 0, the same bit as DFI's "Sync Mode Memory Bypass".
+Auto leaves it as the BIOS sets it.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="F8" mask="00000001" multiplier="00000001" />
+  </Setting>
+  <Setting label="Data Scav. Rate" cmos="4D" mask="60" extensionPage="Memory Settings" extensionWriteOrder="0" failSafe="0" optimized="0" extensionCurrent="1">
+    <Help>Same register field as Nforce2TWKR.
+D0F1 F8h bit 2.</Help>
+    <Option label="Auto" />
+    <Option label="Fast" />
+    <Option label="Normal" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="1" reg="F8" mask="00000004" multiplier="00000004" />
+  </Setting>
+  <Setting label="ROMSIP Settings" cmos="00" mask="00" extensionPage="Chipset Settings" blankLineAbove="1" />
+  <Setting label="ROMSIP 48h" cmos="AE" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="27" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 48h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="48" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 4Ch" cmos="55" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="28" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 4Ch after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="4C" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 4Dh" cmos="B5" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="29" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 4Dh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="4C" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 50h" cmos="B6" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="30" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 50h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="50" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 65h" cmos="B7" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="31" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 65h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 27 (66h)" cmos="B8" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="32" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 27h (hex),
+likely chipset 66h.
+Seen: 00 F7
+00 = Auto
+01 = write 00
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="24" rows="one" oneIsZero="1" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 67h" cmos="B9" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="33" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 67h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="64" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 14 (68h)" cmos="BA" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="34" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 14h, sets chipset reg 68h (hex).
+100/133: FF
+166: 00
+200: AD AE 22 33 55 AA DD
+Mixed: 22 33 55 66 75
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="14" rows="one" oneIsZero="1" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 69h" cmos="BB" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="35" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 69h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 6Ah" cmos="BC" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="36" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Ah after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="68" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 23 (6Bh)" cmos="BD" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="37" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 23h (hex),
+likely chipset 6Bh.
+Seen: 00 56 77 88 A4
+ AA
+00 = Auto
+01 = write 00
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="20" rows="one" oneIsZero="1" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 1A (6Ch)" cmos="BE" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="38" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 1Ah (hex),
+likely chipset 6Ch.
+Seen: 00 55 66 88
+00 = Auto
+01 = write 00
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="18" rows="one" oneIsZero="1" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 1B (6Dh)" cmos="BF" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="39" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 1Bh (hex),
+sets chipset 6Dh.
+Seen: 00 55 66 87 88
+ BA
+00 = Auto
+01 = write 00
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="18" rows="one" oneIsZero="1" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 6Fh" cmos="AD" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="40" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 6Fh after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="6C" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="ROMSIP 74h" cmos="C0" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="41" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>EXPERIMENTAL. D0F3 74h after memory initialization. Enter 01-FF in hex. 00 = Auto (leave unchanged). An unstable value may prevent POST.</Help>
+    <Write bus="00" dev="00" fn="3" reg="74" mask="000000FF" multiplier="00000001" />
+  </Setting>
+  <Setting label="ROMSIP 11-12" cmos="B0" mask="18" extensionPage="Chipset Settings" extensionWriteOrder="42" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>Table bytes 11h 12h,
+D0F0 90h-97h. Maybe
+clock related: change
+this one last.
+00 61: ED-55
+40 69: TaiPan, DD-E4,
+ DFI-12-31
+Known pairs only.
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="00 61" />
+    <Option label="40 69" />
+    <Option label="E0 5C" />
+    <Lookup>
+      <Entry value="6100" />
+      <Entry value="6940" />
+      <Entry value="5CE0" />
+    </Lookup>
+    <Write romsip="10" rows="one" mask="00FFFF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="ROMSIP 32" cmos="B2" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="43" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 32h (hex).
+Seen: 88 AA CC DD FF
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="30" rows="one" oneIsZero="1" mask="00FF0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="ROMSIP 33" cmos="B1" mask="FF" extensionPage="Chipset Settings" extensionWriteOrder="44" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1" keyin="FF" keyinHex="1">
+    <Help>Table byte 33h (hex).
+Seen: 00 88 CC FF
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Write romsip="30" rows="one" oneIsZero="1" mask="FF000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="S2K Settings" cmos="00" mask="00" extensionPage="Chipset Settings" blankLineAbove="1" />
+  <Setting label="S2K WRCOUNT" cmos="60" mask="3C" extensionPage="Chipset Settings" extensionWriteOrder="45" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>EXPERIMENTAL. S2K arbiter write count (D0F0 E4h bits 22-24, XCAARB_WRCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="01C00000" multiplier="00400000" />
+  </Setting>
+  <Setting label="S2K RDCOUNT" cmos="64" mask="F0" extensionPage="Chipset Settings" extensionWriteOrder="46" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>EXPERIMENTAL. S2K arbiter read count (D0F0 E4h bits 19-21, XCAARB_RDCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00380000" multiplier="00080000" />
+  </Setting>
+  <Setting label="S2K PRCOUNT" cmos="54" mask="F0" extensionPage="Chipset Settings" extensionWriteOrder="47" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>EXPERIMENTAL. S2K arbiter PR count (D0F0 E4h bits 16-18, XCAARB_PRCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00070000" multiplier="00010000" />
+  </Setting>
+  <Setting label="S2K WRDATA Delay" cmos="C4" mask="0F" extensionPage="Chipset Settings" extensionWriteOrder="48" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>Write data delay (D0F0 E4h bits 12-14). Loaded from the ROMSIP table at reset, so this changes byte 7 bits 5-3 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="38000000" multiplier="08000000" />
+  </Setting>
+  <Setting label="S2K WRTORD Delay" cmos="B3" mask="60" extensionPage="Chipset Settings" extensionWriteOrder="49" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>Write to read delay (D0F0 E4h bit 10). Loaded from the ROMSIP table at reset, so this changes byte 7 bit 2 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="04000000" multiplier="04000000" />
+  </Setting>
+  <Setting label="S2K RDTOWR Delay" cmos="50" mask="07" extensionPage="Chipset Settings" extensionWriteOrder="50" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>Read to write delay (D0F0 E4h bits 7-8). Loaded from the ROMSIP table at reset, so this changes byte 7 bits 1-0 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="03000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="S2K SYSDCOUT Delay" cmos="5E" mask="E0" extensionPage="Chipset Settings" extensionWriteOrder="51" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>D0F0 E4h bits 4-5. Loaded from the ROMSIP table at reset, so this changes byte 6 bits 5-4 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="00300000" multiplier="00100000" />
+  </Setting>
+  <Setting label="S2K SYSDCIN Delay" cmos="61" mask="1F" extensionPage="Chipset Settings" extensionWriteOrder="52" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>D0F0 E4h bits 0-3. Loaded from the ROMSIP table at reset, so this changes byte 6 bits 3-0 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+      <Entry value="8" />
+      <Entry value="9" />
+      <Entry value="A" />
+      <Entry value="B" />
+      <Entry value="C" />
+      <Entry value="D" />
+      <Entry value="E" />
+      <Entry value="F" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="000F0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="SIP Delays" cmos="00" mask="00" extensionPage="Chipset Settings" blankLineAbove="1" />
+  <Setting label="SIP Addr Mux Preload" cmos="C5" mask="0F" extensionPage="Chipset Settings" extensionWriteOrder="53" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>CPU receive preload for addresses.
+Bytes 0-1, Addr/Data:
+D9 40 = 3/3
+21 41 = 4/4
+69 41 = 5/5
+Clock Delay adds to byte 1.
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="00000038" multiplier="00000008" />
+  </Setting>
+  <Setting label="SIP Data Mux Preload" cmos="C1" mask="0F" extensionPage="Chipset Settings" extensionWriteOrder="54" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>CPU receive preload for data.
+Bytes 0-1, Addr/Data:
+D9 40 = 3/3
+21 41 = 4/4
+69 41 = 5/5
+Clock Delay adds to byte 1.
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="000001C0" multiplier="00000040" />
+  </Setting>
+  <Setting label="SIP Addr Clock Delay" cmos="C1" mask="F0" extensionPage="Chipset Settings" extensionWriteOrder="55" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>CPU address clock delay. Byte 1 bits 5-3.
+Byte 0: byte 1=delay
+21: 41=0 49=1
+    61=4 69=5
+69: 41=0 61=4
+D9: 40=0 48=1
+    68=5
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="00003800" multiplier="00000800" />
+  </Setting>
+  <Setting label="SIP Addr Delay" cmos="AF" mask="07" extensionPage="Chipset Settings" extensionWriteOrder="56" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>CPU address launch.
+Seen: 0, 2
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+AN7 at 200 FSB:
+11x: 0 or 1, not 2
+6x: only 0
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="00C00000" multiplier="00400000" />
+  </Setting>
+  <Setting label="SIP Data Odd Delay" cmos="AF" mask="38" extensionPage="Chipset Settings" extensionWriteOrder="57" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>CPU odd data launch.
+Seen: 0, 2
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="03000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="SIP Data Even Delay" cmos="B0" mask="07" extensionPage="Chipset Settings" extensionWriteOrder="58" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>CPU even data launch.
+Seen: 0, 2
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="0C000000" multiplier="04000000" />
+  </Setting>
+  <Setting label="SIP Odd Clock Delay" cmos="C2" mask="0F" extensionPage="Chipset Settings" extensionWriteOrder="59" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>CPU odd data clock.
+Seen: 0, 3, 4
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="80" rows="all" mask="70000000" multiplier="10000000" />
+  </Setting>
+  <Setting label="SIP Even Clock Delay" cmos="C2" mask="F0" extensionPage="Chipset Settings" extensionWriteOrder="60" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>CPU even data clock.
+Seen: 0, 4, 5
+Seen as a group (Add/
+Odd/Even/OddClk/Even
+Clk, Addr Clock):
+0/0/0/0/0, 0-1: 200
+2/2/2/4/5, 5: 166
+2/2/2/3/4, 4: 100/133
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="4" />
+      <Entry value="1" />
+      <Entry value="5" />
+      <Entry value="2" />
+      <Entry value="6" />
+      <Entry value="3" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="00000003" multiplier="00000001" />
+    <Write romsip="80" rows="all" mask="80000000" multiplier="20000000" />
+  </Setting>
+  <Setting label="Row Byte 5 High" cmos="C3" mask="0F" extensionPage="Chipset Settings" extensionWriteOrder="61" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>Byte 5 bits 5-3, meaning unknown.
+High/Low:
+DB = 3/3
+E4 = 4/4
+ED = 5/5
+EB = 5/3
+DD = 3/5
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="00003800" multiplier="00000800" />
+  </Setting>
+  <Setting label="Row Byte 5 Low" cmos="C3" mask="F0" extensionPage="Chipset Settings" extensionWriteOrder="62" early="1" failSafe="0" optimized="0" subItem="1" extensionCurrent="1">
+    <Help>Byte 5 bits 2-0, meaning unknown.
+High/Low:
+DB = 3/3
+E4 = 4/4
+ED = 5/5
+EB = 5/3
+DD = 3/5
+(n) = loaded table.
+No boot: clear CMOS.
+EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="00000700" multiplier="00000100" />
+  </Setting>
+  <Setting label="CPU Disconnect" cmos="AF" mask="C0" extensionPage="Chipset Settings" extensionWriteOrder="1" failSafe="0" optimized="0" blankLineAbove="1" extensionCurrent="1">
+    <Help>EXPERIMENTAL. CPU bus disconnect on HALT and STPGNT (D0F0 6Ch bit 28). Enabled also sets bit 31 and the 80 ns timeout that C1 chipsets need. Auto keeps the BIOS value. Not needed on boards with a stock CPU Disconnect Function. Keep it Late: POST overwrites it.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="1" />
+      <Entry value="9001" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="6C" mask="900F0000" multiplier="00010000" />
+  </Setting>
+  <Setting label="HALT Disconnect" cmos="B0" mask="60" extensionPage="Chipset Settings" extensionWriteOrder="2" failSafe="0" optimized="0" extensionCurrent="1">
+    <Help>EXPERIMENTAL. CPU bus disconnect on HALT (D0F0 6Ch bits 14-15). Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+    <Option label="Auto" />
+    <Option label="Disabled" />
+    <Option label="Enabled" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="3" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="6C" mask="0000C000" multiplier="00004000" />
+  </Setting>
+  <Setting label="AGP Controller Latency" cmos="48" mask="E0" extensionPage="Chipset Settings" extensionWriteOrder="3" failSafe="0" optimized="0" extensionCurrent="1">
+    <Help>EXPERIMENTAL. Latency timer of the AGP bridge (bus 0 device 1Eh, 0Ch bits 8-15), in PCI clocks. Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="32" />
+    <Option label="64" />
+    <Option label="96" />
+    <Option label="128" />
+    <Option label="192" />
+    <Option label="248" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="60" />
+      <Entry value="80" />
+      <Entry value="C0" />
+      <Entry value="F8" />
+    </Lookup>
+    <Write bus="00" dev="1E" fn="0" reg="0C" mask="0000FF00" multiplier="00000100" />
+  </Setting>
+  <Setting label="AGP Bus Latency" cmos="C4" mask="70" extensionPage="Chipset Settings" extensionWriteOrder="4" failSafe="0" optimized="0" extensionCurrent="1">
+    <Help>EXPERIMENTAL. Secondary (AGP bus) latency timer of the AGP bridge (bus 0 device 1Eh, 18h bits 24-31), in PCI clocks. Auto keeps the BIOS value. Set by the option ROM at POST.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="32" />
+    <Option label="64" />
+    <Option label="96" />
+    <Option label="128" />
+    <Option label="192" />
+    <Option label="248" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="20" />
+      <Entry value="40" />
+      <Entry value="60" />
+      <Entry value="80" />
+      <Entry value="C0" />
+      <Entry value="F8" />
+    </Lookup>
+    <Write bus="00" dev="1E" fn="0" reg="18" mask="FF000000" multiplier="01000000" />
+  </Setting>
+</NF2Tweaks>

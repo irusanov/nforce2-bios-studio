@@ -23,9 +23,13 @@ It also shows current values on a page, with made-up registers and the ROMSIP ta
 
 `ImageRegression.exe epox "..\..\Library\BPL" <images>` checks EPoX 8RDA+/8RDA3+ images only: it adds the extra setup range in the empty F000 area, fills every record and free slot, rebuilds, looks for all labels in the board's own Setup, and builds a Setup extension, where possible also with upper CMOS. It also checks that the upper CMOS range leaves the bytes alone that these BIOSes use themselves.
 
-`ImageRegression.exe defaults "..\..\Library\BPL" <images>` checks only the routine that stands for defaults records of a Setup extension (`Core/DefaultsRoutine.cs`; the `epox` run includes it): values after a start with a wrong CMOS checksum, opening and saving, a smaller set, removal.
+`ImageRegression.exe defaults "..\..\Library\BPL" <images>` checks only the routine that stands for defaults records of a Setup extension (`Core/DefaultsRoutine.cs`; the `epox` run includes it): values after a start with a wrong CMOS checksum, opening and saving, a smaller set, removal. On MSI K7N2 Delta2 images the routine is in E000.
 
 `ImageRegression.exe multiplier <images>` checks the CPU multiplier patch on any unpatched Award images: added, saved, read again, with the board's own Setup item where it has one, and removed. EPoX 8RPP5215 images use the protected mode variant (`PMODE` in `MultiplierSmi.asm`).
+
+`ImageRegression.exe msimultiplier <images>` checks the longer multiplier list on MSI K7N2 images (`Core/MultiplierListMsi.cs`): made longer, chosen and saved in the board's own setup, read by the patch, restored. The older ones (Delta-L, Delta-ILSR) don't get through their save in the emulator, with or without the change, so the saved CMOS is not checked there.
+
+`ImageRegression.exe newmultiplier <images>` does the same for "CPU Multiplier" on boards with a multiplier setting of their own: that one is hidden, the new one shows in its place, and both changes can be taken back. Both modes take an installed patch out first.
 
 `ImageRegression.exe epoxromsip "..\..\Library\BPL" <images>` checks only the ROMSIP profile hook of EPoX images (`Core/RomsipEpox.cs`; the `epox` run includes it).
 `RomsipEpox.asm` (assembled by `GenerateRomsipEpox.py`) is that code.
@@ -71,6 +75,8 @@ With a pending ROMSIP edit, switch to Modules and replace the system BIOS with a
 For the BPL prompt, export the NF7 BPL and select a copy truncated to 0x1600 bytes. Repeat with the truncated copy padded to the original length with FF bytes. Cancel the completeness warning. Export again and compare with the original BPL. Never flash the truncated test data.
 
 The NF7 tests also convert the classic main menu to tabs and back (Core/ClassicTabs.cs). Without edits every module must come back byte for byte; the same edits made with and without tabs must end in the same modules, also with a Setup extension. `ClassicTabs.asm` (assembled by `GenerateClassicTabs.py`) is the code added to awardext.rom. The same script assembles `SelectionBar.asm`, the highlight bar without the tabs (Core/SelectionBar.cs); both include `SelectionBar.inc`.
+
+`ImageRegression.exe palette <images>` puts other shades and bright backgrounds into the setup of any Award images (Core/SetupPalette.cs). The board's own Setup must draw the same screens with them, they must go together with the tabs and the highlight bar in any order, and without them every module must be as before. `SetupPalette.asm` is the code added to awardext.rom; `nasm -f bin` assembles it, and the bytes from `start` on are in SetupPalette.cs.
 
 ## Extension Lab
 

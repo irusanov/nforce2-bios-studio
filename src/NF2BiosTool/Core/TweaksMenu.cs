@@ -675,6 +675,23 @@ namespace NF2BiosTool.Core
         #region Relocation
 
         /// <summary>
+        /// Gives back an extra range without records, left over from a removed page, when the five-record form fits in its place:
+        /// that one has 25 bytes more, which a Setup extension needs on the MSI K7N2 Delta2.
+        /// </summary>
+        internal static void ReleaseEmptyRange(byte[] sys)
+        {
+            var st = Detect(sys);
+            if (st.Unsupported != null || !st.Relocated || !st.ExtraRange || st.AreaStart > 0 || st.RangeStart != ExtraStart || st.RangeEnd != ExtraStart) return;
+            var copy = sys.ToArray();
+            Array.Clear(copy, F + ExtraStart - 6, 6);
+            int empty = W(sys, F + st.RangeEntry - 4);          // the end of the range before it: still an empty range, outside the area
+            PutW(copy, F + st.RangeEntry, empty);
+            PutW(copy, F + st.RangeEntry + 2, empty);
+            var after = Detect(copy);
+            if (after.Unsupported == null && !after.Relocated && after.CanPackExtra && after.RangeEntry == st.RangeEntry) copy.CopyTo(sys, 0);
+        }
+
+        /// <summary>
         /// Copies the main item range to the free area and moves every reference to it that is known.
         /// Returns a description of what was moved.
         /// </summary>
@@ -1992,7 +2009,7 @@ namespace NF2BiosTool.Core
                 if (mask > 0xFF) list.Insert(0, new ExtensionDefault { Cmos = cmos + 1, Mask = mask >> 8, FailSafe = safe >> 8, Optimized = optimized >> 8 });
                 list.Insert(0, new ExtensionDefault { Cmos = cmos, Mask = mask & 0xFF, FailSafe = safe & 0xFF, Optimized = optimized & 0xFF });
             }
-            list.AddRange(DefaultsRoutine.Read(sys).Select(b => new ExtensionDefault { Cmos = b.Key, Mask = b.Value }));
+            list.AddRange(DefaultsRoutine.Read(sys));
             return list;
         }
 
@@ -2023,7 +2040,7 @@ namespace NF2BiosTool.Core
         /// with one record per CMOS byte or pair of neighbouring bytes. The launcher moves up or down to stay last. Returns its new offset.
         /// Award's default loader walks every record of the range (skipping only flags 8040h): optimized = +15h under
         /// +09h, fail-safe = +13h under +06h (+06h = +09h here), range-checked against +0Dh/+0Fh (0-FFFFh here).
-        /// Without room for all records, or with compact, bytes whose defaults are all 0 go to DefaultsRoutine instead (needs ext).
+        /// Without room for all records, or with compact, bytes whose fail-safe and optimized defaults are the same go to DefaultsRoutine instead (needs ext).
         /// </summary>
         internal static int SetExtensionDefaults(byte[] sys, byte[] lang, int launcher, IList<ExtensionDefault> fields, List<string> log = null, byte[] ext = null, bool compact = false)
         {
@@ -2046,13 +2063,13 @@ namespace NF2BiosTool.Core
             if (ext != null && (compact || end > Math.Min(st.Limit, 0xFF00)))
             {
                 List<int> leftOut;
-                var zero = single.Where(f => f.FailSafe == 0 && f.Optimized == 0).ToDictionary(f => f.Cmos, f => f.Mask);
-                int at = DefaultsRoutine.Install(sys, ext, zero, out leftOut);
+                var same = single.Where(f => (f.FailSafe & f.Mask) == (f.Optimized & f.Mask)).ToList();
+                int at = DefaultsRoutine.Install(sys, ext, same, out leftOut);
                 if (at >= 0)
                 {
-                    fields = PairDefaults(single.Where(f => !zero.ContainsKey(f.Cmos) || leftOut.Contains(f.Cmos)).ToList());
+                    fields = PairDefaults(single.Where(f => !same.Contains(f) || leftOut.Contains(f.Cmos)).ToList());
                     end = first + RecordSize * (fields.Count + 1);
-                    if (log != null) log.Add(string.Format("The item area has no room for all defaults. A small routine at F000:{0:X4} sets the settings in {1} CMOS bytes to Auto (0) when defaults are loaded.", at, zero.Count - leftOut.Count));
+                    if (log != null) log.Add(string.Format("The item area has no room for all defaults. A small routine at {2}:{0:X4} sets the settings in {1} CMOS bytes to their defaults when defaults are loaded.", at & 0xFFFF, same.Count - leftOut.Count, at < F ? "E000" : "F000"));
                 }
             }
             if (end != st.RangeEnd)

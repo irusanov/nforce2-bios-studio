@@ -230,9 +230,13 @@ namespace NF2BiosTool.Core
         /// </summary>
         internal static void Rename(ref byte[] ext, int page, string label)
         {
-            bool bar = SelectionBar.Detach(ref ext);
-            RenameTab(ref ext, page, label);
-            if (bar) SelectionBar.Set(ref ext, true);
+            var work = ext;
+            var shades = SetupPalette.Detach(ref work);
+            bool bar = SelectionBar.Detach(ref work);
+            RenameTab(ref work, page, label);
+            if (bar) SelectionBar.Set(ref work, true);
+            if (shades != null) SetupPalette.Set(ref work, shades);
+            ext = work;
         }
 
         private static void RenameTab(ref byte[] ext, int page, string label)
@@ -357,11 +361,13 @@ namespace NF2BiosTool.Core
         /// <summary>Changes the setup to tabs. ext grows; sys changes in place. LayoutFormat.Current must be read from ext again.</summary>
         public static ClassicTabs Apply(byte[] sys, byte[] lang, ref byte[] ext)
         {
-            // a bar the setup has already stays what it is, behind the tabs
+            // a bar and shades the setup has already stay what they are, behind the tabs
             var work = ext;
+            var shades = SetupPalette.Detach(ref work);
             bool bar = SelectionBar.Detach(ref work);
             var tabs = AddTabs(sys, lang, ref work, !bar);
             if (bar) SelectionBar.Set(ref work, true);
+            if (shades != null) SetupPalette.Set(ref work, shades);
             ext = work;
             return tabs;
         }
@@ -437,6 +443,7 @@ namespace NF2BiosTool.Core
             var work = ext;
             var tabs = Read(ext);
             if (tabs == null) throw new InvalidOperationException("This setup was not converted to tabs by this tool.");
+            var shades = SetupPalette.Detach(ref work);
             bool on = SelectionBar.IsOn(ext), behind = SelectionBar.Detach(ref work);
             tabs = Read(work);
             var stock = Stock(work, tabs);
@@ -447,6 +454,7 @@ namespace NF2BiosTool.Core
             var result = LeadAll(engine, tabs, stock, origin, !behind);
             result = Join(result, origin, Block(engine, origin, tabs), tabs);
             SelectionBar.Set(ref result, on);
+            if (shades != null) SetupPalette.Set(ref result, shades);
             ext = result;
         }
 
@@ -512,9 +520,11 @@ namespace NF2BiosTool.Core
         public static List<string> Remove(byte[] sys, byte[] lang, ref byte[] ext)
         {
             var work = ext;
+            var shades = SetupPalette.Detach(ref work);
             bool bar = SelectionBar.Detach(ref work);
             var log = RemoveTabs(sys, lang, ref work);
             if (bar) SelectionBar.Set(ref work, true);
+            if (shades != null) SetupPalette.Set(ref work, shades);
             ext = work;
             return log;
         }

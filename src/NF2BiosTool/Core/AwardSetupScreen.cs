@@ -41,7 +41,9 @@ namespace NF2BiosTool.Core
         private readonly Queue<ushort> keys = new Queue<ushort>();
         private byte[] before;
         private X86Cpu cpu;
-        private readonly bool chipset;
+        private readonly bool chipset, asus;
+        private readonly byte[] dac = new byte[0x100 * 3];  // the graphics card's colors: red, green, blue, 0-63
+        private bool bright;                               // bit 7 of a color is a bright background instead of blinking
         private int polls, cursor, cmosIndex, cmosHighIndex, ticks;
         private byte port61, timer, guruCommand, monitor, guruChannel;
         private uint configAddress;
@@ -90,6 +92,7 @@ namespace NF2BiosTool.Core
             catch (InvalidOperationException) { flash = bios.BootImage(); }
 
             var items = SetupScreen.Load(system, texts, ext, TweaksMenu.PageModuleOf(bios));
+            asus = items.StockTabs;
             optimal = (byte[])items.Cmos.Clone();
             Array.Clear(items.Cmos, 0, items.Cmos.Length);
             items.LoadDefaults(true);
@@ -194,6 +197,7 @@ namespace NF2BiosTool.Core
             Error = ErrorDetails = null;
             clock = DateTime.Now;
             cursor = 0;
+            StandardColors();
 
             cpu.Load(0xE000, 0, system);
             cpu.Load(ExtSegment, 0, ext);
@@ -343,7 +347,7 @@ namespace NF2BiosTool.Core
             bool inside = cursor < SetupText.Cols * SetupText.Rows;
             switch (cpu.AH)
             {
-                case 0x00: Clear(0x07, 0, 0, SetupText.Rows - 1, SetupText.Cols - 1); cursor = 0; break;
+                case 0x00: Clear(0x07, 0, 0, SetupText.Rows - 1, SetupText.Cols - 1); cursor = 0; StandardColors(); break;
                 case 0x02: cursor = (cpu.DX >> 8) * SetupText.Cols + (cpu.DX & 0xFF); break;
                 case 0x03: cpu.SetReg(2, 16, (uint)(cursor / SetupText.Cols << 8 | cursor % SetupText.Cols)); cpu.CX = 0x0607; break;
                 case 0x06: case 0x07: Scroll(cpu.AH == 0x06); break;
@@ -357,9 +361,33 @@ namespace NF2BiosTool.Core
                     break;
                 case 0x0E: if (inside) { cpu.Wr8(at, cpu.AL); cursor++; } break;
                 case 0x0F: cpu.AX = SetupText.Cols << 8 | 3; cpu.BX = cpu.BL; break;
+                case 0x10:
+                    int register = cpu.BX & 0xFF;
+                    if (cpu.AL == 0x03) bright = cpu.BL == 0;
+                    else if (cpu.AL == 0x07) cpu.BX = (ushort)(DacOf(cpu.BL & 15) << 8 | cpu.BL);
+                    else if (cpu.AL == 0x10)
+                    {
+                        dac[register * 3] = (byte)(cpu.DX >> 8 & 63);
+                        dac[register * 3 + 1] = (byte)(cpu.CX >> 8 & 63);
+                        dac[register * 3 + 2] = (byte)(cpu.CX & 63);
+                    }
+                    break;
                 case 0x1A: cpu.AX = 0x001A; cpu.BX = 8; break;
             }
         }
+
+        /// <summary>The register of the graphics card's color table a text color uses.</summary>
+        private static int DacOf(int color) { return color == 6 ? 0x14 : color < 8 ? color : 0x30 + color; }
+
+        private void StandardColors()
+        {
+            bright = false;
+            byte[] standard = SetupPalette.Standard;
+            for (int i = 0; i < 16; i++) Array.Copy(standard, i * 3, dac, DacOf(i) * 3, 3);
+        }
+
+        /// <summary>The shades the graphics card shows now.</summary>
+        internal byte[] Shades { get { return Enumerable.Range(0, 16).SelectMany(i => dac.Skip(DacOf(i) * 3).Take(3)).ToArray(); } }
 
         private void Clear(byte attribute, int top, int left, int bottom, int right)
         {
@@ -418,6 +446,7 @@ namespace NF2BiosTool.Core
             else if (port == 0x71) cmos[cmosIndex] = (byte)value;
             else if (port == 0x73) cmos[0x80 | cmosHighIndex] = (byte)value;
             else if (port == 0xCF8 && size == 32) configAddress = value;
+            else if (port == 0x442E) cpu.FlashService(port, value);
             else if (port == 0x295) monitor = (byte)value;
             else if (port == 0xE4) { guruCommand = (byte)value; guruChannel = 0; }
             else if (port == 0xE0) guruChannel = (byte)value;
@@ -496,10 +525,13 @@ namespace NF2BiosTool.Core
             var screen = Draw();
             int option = OptionRow(screen);
             if (option >= 0) return option;
-            bool asus = screen.Bg[0, 0] == UiColor.Cyan;   // tabbed setups: white on grey, the others: on red
+            // tabbed setups of ASUS: the label in the Highlight colour, the others: the value in the Selection colour
+            int table = BiosInfo.SetupColorsAt(system, ext);
+            byte[] colors = table >= 0 ? system.Skip(table).Take(8).ToArray() : asus ? BiosInfo.TabbedSetupColors : BiosInfo.ClassicSetupColors;
+            byte mark = (byte)(colors[asus ? 1 : 2] & (bright ? 0xFF : 0x7F));
             for (int row = 3; row < SetupText.Rows; row++)
                 for (int c = 0; c < SetupText.Cols; c++)
-                    if (asus ? screen.Bg[row, c] == UiColor.Gray && screen.Fg[row, c] == UiColor.White : screen.Bg[row, c] == UiColor.Red)
+                    if (((int)screen.Bg[row, c] << 4 | (int)screen.Fg[row, c]) == mark)
                     {
                         column = c;
                         return row;
@@ -521,13 +553,13 @@ namespace NF2BiosTool.Core
         /// <summary>The 80x25 screen.</summary>
         public SetupText Draw()
         {
-            return ToText(Enumerable.Range(0, SetupText.Cols * SetupText.Rows).Select(i => (ushort)(cpu.Mem[TextScreen + i * 2] | cpu.Mem[TextScreen + i * 2 + 1] << 8)).ToArray());
+            return ToText(Enumerable.Range(0, SetupText.Cols * SetupText.Rows).Select(i => (ushort)(cpu.Mem[TextScreen + i * 2] | cpu.Mem[TextScreen + i * 2 + 1] << 8)).ToArray(), SetupPalette.Colors(Shades), bright);
         }
 
         /// <summary>Cells of a text screen as the video memory has them: character and attribute.</summary>
-        public static SetupText ToText(ushort[] cells)
+        public static SetupText ToText(ushort[] cells, int[] shades = null, bool brightBackgrounds = false)
         {
-            var text = new SetupText();
+            var text = new SetupText(shades, brightBackgrounds);
             for (int i = 0; i < SetupText.Cols * SetupText.Rows; i++) text.Put(i / SetupText.Cols, i % SetupText.Cols, ToChar((byte)cells[i]).ToString(), (byte)(cells[i] >> 8));
             return text;
         }

@@ -71,8 +71,17 @@ namespace NF2BiosTool.Core
         {
             if (IsOn(ext) == on) return;
             var work = (byte[])ext.Clone();
-            var tabs = ClassicTabs.Read(ext);
-            int at = Find(ext);
+            var shades = SetupPalette.Detach(ref work);
+            SetBlock(ref work, on);
+            if (shades != null) SetupPalette.Set(ref work, shades);
+            if (IsOn(work) != on) throw new InvalidOperationException("The bar code could not be read back.");
+            ext = work;
+        }
+
+        private static void SetBlock(ref byte[] work, bool on)
+        {
+            var tabs = ClassicTabs.Read(work);
+            int at = Find(work);
             if (tabs != null && tabs.HasBar)
             {
                 if (on) Lead(work, tabs.BarSite, tabs.BarEntry);
@@ -86,8 +95,6 @@ namespace NF2BiosTool.Core
             }
             else if (at >= 0) Lead(work, W(work, at + SiteAt), at);
             else work = Append(work);
-            if (IsOn(work) != on) throw new InvalidOperationException("The bar code could not be read back.");
-            ext = work;
         }
 
         /// <summary>

@@ -9,6 +9,7 @@ namespace NF2BiosTool.Core
     /// the BIOS sets the CPU's multiplier pins from it, which a locked CPU ignores, so the patch switches to the choice instead and the pins
     /// stay at the CPU's own multiplier (MultiplierPins). It needs one free CMOS bit as its mark for a running attempt. Otherwise the tool adds
     /// "CPU Multiplier" (Auto, 5x to 24x): an ordinary setting without register writes and with six bits in a row, of which the top one is the mark and always 0 for Setup.
+    /// That item can also be added to a BIOS with one of its own. The BIOS's item then has no effect, so it is hidden (ShowNative) and the pins stay at stock too.
     /// </summary>
     public static class MultiplierItem
     {
@@ -41,9 +42,27 @@ namespace NF2BiosTool.Core
         public static MultiplierSmi.SetupChoice Native(byte[] sys, byte[] lang, byte[] ext, byte[] image, AwardSetup cmos, IEnumerable<TweakSetting> pending = null,
             MultiplierSmi.SetupChoice previous = null)
         {
-            if (!MultiplierPins.Supported(sys, ext, image)) return null;
+            foreach (var found in Natives(sys, lang, ext, image, cmos))
+            {
+                var choice = found.Choice;
+                Mark(choice, sys, cmos, pending, previous);
+                return choice;
+            }
+            return null;
+        }
+
+        private sealed class NativeSetting
+        {
+            public SetupItem Item, Gate;
+            public MultiplierSmi.SetupChoice Choice;    // without a mark
+        }
+
+        /// <summary>The BIOS's own multiplier items, best first. own = the CMOS byte and bits of the tool's item, which may have another name by now.</summary>
+        private static IEnumerable<NativeSetting> Natives(byte[] sys, byte[] lang, byte[] ext, byte[] image, AwardSetup cmos, MultiplierSmi.SetupChoice own = null)
+        {
+            if (!MultiplierPins.Supported(sys, ext, image)) yield break;
             foreach (var item in cmos.Items.Where(i => i.UsesCmos && !i.IsExtension && i.CmosMask > 0 && i.CmosMask <= 0xFF && i.CmosIndex > 0x0D &&
-                !(ValidMask(i.CmosMask) && Clean(i.Name) == Label)).OrderBy(i => i.Page == 0 || (i.Flags & 8) != 0 ? 1 : 0))
+                !(ValidMask(i.CmosMask) && Clean(i.Name) == Label) && !(own != null && i.CmosIndex == own.Index && i.CmosMask == (own.Mask | own.Mark))).OrderBy(i => i.Page == 0 || (i.Flags & 8) != 0 ? 1 : 0))
             {
                 List<string> options;
                 try { options = TweaksMenu.ReadItem(sys, lang, item.Offset).Options; }
@@ -54,10 +73,11 @@ namespace NF2BiosTool.Core
                 if (options.Where((o, i) => fids[i] != MultiplierSmi.NoFid && o.Contains(".5")).Count() < 5) continue;
 
                 int first = item.Min, mask = item.CmosMask, from = 0;
+                SetupItem gate = null;
                 if (!fids.Contains(MultiplierSmi.NoFid) && !MultiplierPins.NoDefault(sys, ext, image))
                 {
                     // Every option is a multiplier: it only counts while the item before it is not on Auto (ASUS)
-                    var gate = Gate(sys, lang, cmos, item);
+                    gate = Gate(sys, lang, cmos, item);
                     if (gate == null) continue;
                     first += gate.CmosMask / (item.CmosMask & -item.CmosMask);
                     mask |= gate.CmosMask;
@@ -72,10 +92,21 @@ namespace NF2BiosTool.Core
                 fids.CopyTo(choice.Fids, first);
                 // Without a multiplier above 12.5x the board only sets the lower four pins: on some CPUs "5.0x" then means 13x
                 if (fids.All(f => f == MultiplierSmi.NoFid || f < 0x10)) choice.Same = 0x0F;
-                Mark(choice, sys, cmos, pending, previous);
-                return choice;
+                yield return new NativeSetting { Item = item, Gate = gate, Choice = choice };
             }
-            return null;
+        }
+
+        /// <summary>
+        /// Shows or hides the BIOS's own multiplier item, on ASUS boards with the Auto/Menu item it belongs to, in place. It is hidden while the tool's item
+        /// (own) sets the multiplier, because it does nothing then.
+        /// </summary>
+        public static void ShowNative(byte[] sys, byte[] lang, byte[] ext, byte[] image, AwardSetup cmos, MultiplierSmi.SetupChoice own, bool show)
+        {
+            var found = Natives(sys, lang, ext, image, cmos, own).FirstOrDefault();
+            if (found == null) return;
+            foreach (var item in new[] { found.Item, found.Gate }.Where(i => i != null))
+                if ((TweaksMenu.GetStatus(sys, item.Offset) == TweaksMenu.ItemStatus.Hidden) == show)
+                    sys[0x10000 + item.Offset] ^= 0x08;     // only this flag, so showing it again gives the original record
         }
 
         /// <summary>The "... Setting" item (Auto, Menu) in the CMOS bit above the multiplier item, or null.</summary>
@@ -169,10 +200,10 @@ namespace NF2BiosTool.Core
         /// <summary>
         /// Adds the item, set to Auto, at the end of the first page with room, on free CMOS bits. Works on the module copies given;
         /// throws an InvalidOperationException that says what is missing. relocate = make room for Setup items first when needed.
-        /// Returns the page's title.
+        /// Returns the page's title. insteadOf = the BIOS's own item, which gets hidden: the new one shows up in its place.
         /// </summary>
         public static string Add(byte[] sys, ref byte[] lang, byte[] ext, AwardSetup cmos, IEnumerable<TweakSetting> pending,
-            bool relocate, out int index, out int mask)
+            bool relocate, out int index, out int mask, SetupItem insteadOf = null)
         {
             if (cmos == null || lang == null || ext == null) throw new InvalidOperationException("The Setup items of this BIOS could not be read.");
             var staged = pending == null ? null : pending.ToList();
@@ -184,11 +215,11 @@ namespace NF2BiosTool.Core
             var def = new TweaksMenu.ItemDef { Name = Label, Help = Help, CmosIndex = index, CmosMask = mask };
             def.Options.Add("Auto");
             def.Options.AddRange(Multipliers);
-            return AddItem(sys, ref lang, ext, def, relocate);
+            return AddItem(sys, ref lang, ext, def, relocate, null, insteadOf);
         }
 
         /// <summary>Adds def at the end of a page: the one that prefer names if it can take the item, otherwise the first of Pages. See Add.</summary>
-        internal static string AddItem(byte[] sys, ref byte[] lang, byte[] ext, TweaksMenu.ItemDef def, bool relocate, Func<AwardSetup, int> prefer = null)
+        internal static string AddItem(byte[] sys, ref byte[] lang, byte[] ext, TweaksMenu.ItemDef def, bool relocate, Func<AwardSetup, int> prefer = null, SetupItem insteadOf = null)
         {
             if (lang == null || ext == null) throw new InvalidOperationException("The Setup items of this BIOS could not be read.");
             var tail = TweaksMenu.LiftExtension(sys, ref lang);
@@ -205,12 +236,23 @@ namespace NF2BiosTool.Core
             var pages = Pages(st, setup);
             int page = pages.FirstOrDefault(), preferred = prefer == null ? 0 : prefer(setup);
             if (pages.Contains(preferred)) page = preferred;
+            // In place of an item that gets hidden any page will do, also one that Pages leaves out, such as MSI's with the current CPU clock on it, or a long one
+            if (insteadOf != null && !st.Pages.Any(p => p.Id == insteadOf.Page && !st.IsMenu(p.Id))) insteadOf = null;
+            if (insteadOf != null) page = insteadOf.Page;
             if (page == 0) throw new InvalidOperationException("No Setup page can take the item.");
             using (new TweaksMenu.PageSelectionEdit())
             {
                 TweaksMenu.SelectedPage = page;
-                def.Row = TweaksMenu.NextRow(setup, page);
-                TweaksMenu.WriteItem(sys, ref lang, -1, def, ext: ext);
+                int end = TweaksMenu.NextRow(setup, page);
+                def.Row = insteadOf != null ? insteadOf.Row : end;
+                int added = TweaksMenu.WriteItem(sys, ref lang, -1, def, ext: ext);
+                if (insteadOf != null)
+                {
+                    // Setup sorts by the row, then by the order of the records. With few rows (AN7: 16) other lines can come between the two: then it goes to the end
+                    var order = AwardSetup.Parse(sys, lang).Items.Where(i => i.Page == page).OrderBy(i => i.Row).ToList();
+                    int at = order.FindIndex(i => i.Offset == added), old = order.FindIndex(i => i.CmosIndex == insteadOf.CmosIndex && i.CmosMask == insteadOf.CmosMask);
+                    if (order.Skip(Math.Min(at, old) + 1).Take(Math.Abs(at - old) - 1).Any(i => (i.Flags & 8) == 0)) TweaksMenu.SetRow(sys, added, end, lang);
+                }
                 TweaksMenu.RestoreExtension(sys, ref lang, tail);
             }
             var info = st.Pages.FirstOrDefault(p => p.Id == page);

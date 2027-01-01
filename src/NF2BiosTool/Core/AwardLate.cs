@@ -200,7 +200,8 @@ namespace NF2BiosTool.Core
                 if (list != null) log?.Add(info.State == RomsipProfiles.HookState.Unsupported && !info.InvalidHook ? RomsipOverridesImpossible + info.Reason + "." : RomsipOverridesIdle);
                 return this;
             }
-            if (RomsipProfiles.SameOverrides(info, list)) return this;
+            if (!info.Shifted && RomsipProfiles.SameOverrides(info, list)) return this;
+            if (info.Shifted) log?.Add("ROMSIP profiles: replaced the older hook code, which read the profile tables 7 bytes off on this board.");
             var ext = Modules.FirstOrDefault(m => m.TypeId == 0x407F);
             byte[] work = (byte[])image.Clone();
             var lines = RomsipProfiles.SetOverrides(sys, ext != null ? ext.GetData() : null, work, list);

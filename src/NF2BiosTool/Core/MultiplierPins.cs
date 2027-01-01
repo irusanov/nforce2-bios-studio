@@ -77,6 +77,8 @@ namespace NF2BiosTool.Core
         {
             /// <summary>The item has no option that leaves the CPU alone (Abit).</summary>
             public bool NoDefault;
+            /// <summary>MSI K7N2: only the boot block reads the item, four CMOS bits (MultiplierListMsi).</summary>
+            public bool Msi;
             public Edit[] Edits;
         }
 
@@ -97,8 +99,8 @@ namespace NF2BiosTool.Core
                 "66 B9 15 00 01 C0 0F 32 66 C1 E8 10 24 08 C0 E0 03 80 E4 0F 0A C4 8A A6 15 03 80 E4 B0 0A C4 88 86 15 03 C3"), AbitCheck } },
             // ASUS: CMOS 55h / test al,10h / jne menu / clock chip 6Eh register 2. Older A7N8X and A7N8X-X BIOSes (up to 1005) have it twice
             new Board { Edits = new[] { new Edit(Where.Boot, "B0 55 BC ?? ?? E9 ?? ?? ?? ?? A8 10 75 53 B3 6E B0 02 BF", 12, "75 53", "90 90", 2) } },
-            // MSI: and ax,0Fh / je default / mov si,table
-            new Board { Edits = new[] { new Edit(Where.Boot, "83 E0 0F 74 65 BE ?? ?? 03 F0 2E 8A 24 B3 36 B0 24", 3, "74", "EB") } },
+            // MSI: and ax,0Fh / je default / mov si,table. The K7N2 Delta-L has it twice
+            new Board { Msi = true, Edits = new[] { new Edit(Where.Boot, "83 E0 0F 74 65 BE ?? ?? 03 F0 2E 8A 24 B3 36 B0 24", 3, "74", "EB", 2) } },
             // EPoX: cmp al,0 / jne set / stc / jmp si
             new Board { Edits = new[] { new Edit(Where.Boot, "24 3F D2 E8 3C 00 75 03 F9 FF E6 66 B8 01 00 00 00 0F A2", 6, "75 03", "90 90") } },
             // DFI: mov si,item / call read / movzx bx,al -> xor bx,bx / mov si,table / mov ah,cs:[bx+si] / mov al,A5h
@@ -124,6 +126,13 @@ namespace NF2BiosTool.Core
         {
             var board = Find(sys, ext, image);
             return board != null && board.NoDefault;
+        }
+
+        /// <summary>The code of the MSI K7N2 boards.</summary>
+        internal static bool IsMsi(byte[] sys, byte[] ext, byte[] image)
+        {
+            var board = Find(sys, ext, image);
+            return board != null && board.Msi;
         }
 
         /// <summary>The BIOS leaves the pins at the CPU's own multiplier.</summary>

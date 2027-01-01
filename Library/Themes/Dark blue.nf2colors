@@ -1,0 +1,27 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<SetupColors version="2">
+  <Shade name="Black" rgb="#0C1018" />
+  <Shade name="Blue" rgb="#141C2C" />
+  <Shade name="Green" rgb="#41BA51" />
+  <Shade name="Cyan" rgb="#206D8A" />
+  <Shade name="Red" rgb="#8A2434" />
+  <Shade name="Magenta" rgb="#6D41CB" />
+  <Shade name="Brown" rgb="#AE8A00" />
+  <Shade name="Light gray" rgb="#CBD3DB" />
+  <Shade name="Dark gray" rgb="#20242C" />
+  <Shade name="Light blue" rgb="#203C8A" />
+  <Shade name="Light green" rgb="#7DE786" />
+  <Shade name="Light cyan" rgb="#79BEFF" />
+  <Shade name="Light red" rgb="#FF7971" />
+  <Shade name="Light magenta" rgb="#D3AAFF" />
+  <Shade name="Yellow" rgb="#F3CB61" />
+  <Shade name="White" rgb="#FFFFFF" />
+  <Color role="Normal" text="Light gray" background="Blue" />
+  <Color role="Highlight" text="Yellow" background="Blue" />
+  <Color role="Selection" text="Yellow" background="Light blue" />
+  <Color role="Warning" text="Light cyan" background="Dark gray" />
+  <Color role="Menu bar" text="Light gray" background="Blue" />
+  <Color role="Help" text="Light cyan" background="Blue" />
+  <Color role="Read-only" text="Cyan" background="Blue" />
+  <Color role="Active tab" text="Yellow" background="Light blue" />
+</SetupColors>

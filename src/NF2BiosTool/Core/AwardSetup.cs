@@ -487,7 +487,7 @@ namespace NF2BiosTool.Core
                     }
                 }
             }
-            setup.BuildMap(systemBios);
+            setup.BuildMap(systemBios, language);
             return setup;
         }
 
@@ -583,7 +583,7 @@ namespace NF2BiosTool.Core
             .SelectMany(i => (i.CmosMask & 0xFF) == 0 ? new[] { i.CmosIndex + 1 } : i.CmosMask > 0xFF ? new[] { (int)i.CmosIndex, i.CmosIndex + 1 } : new[] { (int)i.CmosIndex })
             .Distinct().ToList();
 
-        private void BuildMap(byte[] system)
+        private void BuildMap(byte[] system, byte[] language)
         {
             // Standalone profile fields have no Setup record for the allocator to discover.
             if (RomsipProfiles.ManualField(system, out int profileIndex, out int profileMask) && profileIndex < MapSize)
@@ -602,6 +602,13 @@ namespace NF2BiosTool.Core
                         Bits[markIndex, b].ReservedReason = "Multiplier patch: marks a running attempt at startup";
                         Bits[markIndex, b].MultiplierMark = true;
                     }
+            int held = MultiplierListMsi.HeldMask(system, language, Items);
+            for (int b = 0; b < 8; b++)
+                if ((held & (1 << b)) != 0)
+                {
+                    Bits[MultiplierListMsi.HeldIndex, b].State = CmosBitState.Reserved;
+                    Bits[MultiplierListMsi.HeldIndex, b].ReservedReason = "The BIOS's own place of the multiplier setting, needed again when the longer list is taken out";
+                }
             foreach (var h in HeldBits ?? new List<Tuple<int, int, string>>())
                 if (h.Item1 >= 0 && h.Item1 < MapSize)
                     for (int b = 0; b < 8; b++)

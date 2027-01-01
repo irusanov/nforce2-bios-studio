@@ -29,6 +29,18 @@ namespace NF2BiosTool.Core
             return called > 0 ? new FlashReader { Address = called, Banked = true } : null;
         }
 
+        /// <summary>
+        /// MSI K7N2 Delta2 and ASUS A7N8X: "mov eax,edi / and eax,0F000h / jnz" skips the bank step, so with DI at 1000h or above ESI is the
+        /// plain address and its bits 0-3 are part of it. Callers of a <see cref="Common"/> reader have to keep DI below that.
+        /// </summary>
+        public static bool BankedOnlyBelow1000(byte[] sys, int address)
+        {
+            int[] test = { 0x66, 0x8B, 0xC7, 0x66, 0x25, 0x00, 0xF0, 0x00, 0x00, 0x66, 0x83, 0xF8, 0x00, 0x66, 0x58, 0x0F, 0x85 };
+            for (int i = 0x10000 + address; i < 0x10000 + address + 0x60 && i + test.Length <= sys.Length; i++)
+                if (Match(sys, i, test)) return true;
+            return false;
+        }
+
         // push eax / mov eax,esi / and eax,FFFF0000h / pop eax / jz / push ds / push es / pushad / push es / push cs / push ret / push / jmp gate
         private static readonly int[] Start =
         {

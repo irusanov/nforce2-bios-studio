@@ -533,6 +533,11 @@ static class ImageRegression
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestTabNames(File.ReadAllBytes(file), Path.GetFileName(file)); TestTabOrder(File.ReadAllBytes(file), Path.GetFileName(file)); TestSelectionBar(File.ReadAllBytes(file), Path.GetFileName(file)); TestTabsLook(File.ReadAllBytes(file), Path.GetFileName(file)); }
             return;
         }
+        if (args[0] == "palette")    // palette, then any Award images: own shades and bright backgrounds of the setup
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestSetupPalette(File.ReadAllBytes(file), Path.GetFileName(file)); }
+            return;
+        }
         if (args[0] == "hidden")     // hidden, then any Award images: the items the BIOS hides at boot
         {
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestBootHidden(File.ReadAllBytes(file), Path.GetFileName(file)); }
@@ -546,6 +551,16 @@ static class ImageRegression
         if (args[0] == "asusmultiplier") // asusmultiplier, then ASUS A7N8X images: the longer multiplier list
         {
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestMultiplierList(File.ReadAllBytes(file)); }
+            return;
+        }
+        if (args[0] == "msimultiplier") // msimultiplier, then MSI K7N2 images: the longer multiplier list, picked in the BIOS's own setup
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestMultiplierListMsi(File.ReadAllBytes(file)); }
+            return;
+        }
+        if (args[0] == "newmultiplier") // newmultiplier, then Award images: "CPU Multiplier" next to the board's own multiplier item, which is hidden
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestNewMultiplierItem(File.ReadAllBytes(file)); }
             return;
         }
         if (args[0] == "multiplier") // multiplier, then Award images: the CPU multiplier patch with and without the board's own Setup item, saved, read again and removed
@@ -652,6 +667,7 @@ static class ImageRegression
         TestHookCompatibility(b, hooked);
         TestBiosInfo(b);
         TestSetupColorPreset(b);
+        TestSetupPalette(b, "NF7");
         TestOptionRoms(b);
         TestSharedOptions(b);
         TestNumberConversion(b);
@@ -2280,10 +2296,17 @@ static class ImageRegression
             x.Item.Options.AddRange(new[] { "Auto", "Manual" });
             set.Settings.Add(x);
         }
-        set.Settings[1].Optimized = 1;
+        set.Settings[1].Optimized = 1;                                    // a record: its two defaults differ
+        set.Settings[3].Optimized = set.Settings[3].FailSafe = 1;         // the routine sets this one
         foreach (string line in set.MoveClashing(setup, i => false, extension: true)) Console.WriteLine(line);   // the build does the same
         byte[] built;
         try { built = ExtensionLab.Validate(image, set, 4, AwardBios.TableRomTemplate, 0).Image; }
+        catch (InvalidOperationException e) when (e.Message.Contains(" bytes in F000. Only "))
+        {
+            Console.WriteLine("No room for a single record next to the extension, the same defaults for all: " + e.Message);
+            set.Settings[1].Optimized = 0;
+            built = ExtensionLab.Validate(image, set, 4, AwardBios.TableRomTemplate, 0).Image;
+        }
         catch (InvalidOperationException e) when (e.Message.StartsWith("The settings need")) { Console.WriteLine("Skipped defaults routine: " + e.Message); return; }
         Func<byte[], int[]> stored = b =>
         {
@@ -2293,10 +2316,10 @@ static class ImageRegression
         };
         bios = AwardBios.Load(built);
         byte[] sys = bios.SystemModule.GetData();
-        Check(DefaultsRoutine.Installed(sys) && stored(built).Select((v, i) => v == (i == 1 ? 1 : 0)).All(x => x), "Defaults of " + set.Settings.Count + " settings, " + DefaultsRoutine.Read(sys).Count + " of them by the routine");
+        Check(DefaultsRoutine.Installed(sys) && stored(built).Select((v, i) => v == (i == 3 ? 2 : set.Settings[i].Optimized)).All(x => x) && DefaultsRoutine.Read(sys).Any(f => f.FailSafe != 0), "Defaults of " + set.Settings.Count + " settings, " + DefaultsRoutine.Read(sys).Count + " of them by the routine in " + (DefaultsRoutine.Find(sys)?.Far == true ? "E000" : "F000"));
         Check(bios.Build(null).SequenceEqual(built), "Unchanged after opening it again");
 
-        // POST loads the optimized or the fail-safe defaults, so only the settings where both are 0 are compared
+        // POST loads the optimized or the fail-safe defaults, so only the settings where both are the same are compared
         for (int round = 0; round < 2; round++)
         {
             var screen = AwardSetupScreen.Open(AwardBios.Load(built));
@@ -2316,7 +2339,7 @@ static class ImageRegression
                 Console.WriteLine("Skipped defaults after a wrong CMOS checksum: " + plain.Status);
                 break;
             }
-            Check(set.Settings.Where((x, i) => i != 1).All(x => (now[x.Item.CmosIndex] & x.Item.CmosMask) == 0), "Every setting is Auto after a start with a wrong CMOS checksum");
+            Check(set.Settings.Where((x, i) => i != 1).All(x => (now[x.Item.CmosIndex] & x.Item.CmosMask) == x.Optimized * x.Item.CmosMask), "Every setting has its default after a start with a wrong CMOS checksum");
         }
 
         var source = TweaksMenu.PageModuleSource;
@@ -2334,7 +2357,8 @@ static class ImageRegression
         few.Settings.RemoveRange(3, few.Settings.Count - 3);
         byte[] small = ExtensionLab.Validate(built, few, 4, AwardBios.TableRomTemplate, 0).Image, fresh = ExtensionLab.Validate(image, few, 4, AwardBios.TableRomTemplate, 0).Image;
         byte[] smallSys = AwardBios.Load(small).SystemModule.GetData();
-        Check(!DefaultsRoutine.Installed(smallSys) && smallSys.SequenceEqual(AwardBios.Load(fresh).SystemModule.GetData()), "A smaller set goes back to records, without a trace of the routine");
+        bool tight = DefaultsRoutine.Find(sys).Far;     // no room for records at all: the smaller set has the routine too
+        Check(DefaultsRoutine.Installed(smallSys) == tight && smallSys.SequenceEqual(AwardBios.Load(fresh).SystemModule.GetData()), tight ? "A smaller set leaves no trace of the larger one" : "A smaller set goes back to records, without a trace of the routine");
         Check(stored(ExtensionLab.Validate(small, set, 4, AwardBios.TableRomTemplate, 0).Image).SequenceEqual(stored(built)), "And the larger set again");
 
         byte[] gone = AwardBios.Load(TweaksMenu.RemoveExtension(built)).SystemModule.GetData(), goneSmall = AwardBios.Load(TweaksMenu.RemoveExtension(fresh)).SystemModule.GetData();
@@ -3010,12 +3034,12 @@ static class ImageRegression
             Func<MultiplierSmi.SetupChoice> native = () => MultiplierItem.Native(sys, lang, ext, bios.BootImage(), cmos());
 
             var narrow = native();
-            string why = MultiplierList.Check(sys, lang, ext, cmos());
+            string why = MultiplierList.Check(sys, lang, ext, bios.BootImage(), cmos());
             Check(narrow != null && narrow.From == 0 && why == null, "ASUS multiplier list can be made longer" + (why == null ? "" : ": " + why));
-            MultiplierList.Extend(sys, ref lang, ext, cmos());
+            MultiplierList.Extend(sys, ref lang, ext, bios.BootImage(), cmos());
             int length = lang.Length;
             var choice = native();
-            Check(MultiplierList.IsLong(sys, ext) && choice != null && choice.From == MultiplierSmi.LongFrom && choice.Index == narrow.Index && MultiplierList.Check(sys, lang, ext, cmos()) != null &&
+            Check(MultiplierList.IsLong(sys, lang, ext) && choice != null && choice.From == MultiplierSmi.LongFrom && choice.Index == narrow.Index && MultiplierList.Check(sys, lang, ext, bios.BootImage(), cmos()) != null &&
                 choice.Fids.Take(30).Distinct().Count() == 30 && choice.Fids[0] == 0x04 && choice.Fids[15] == 0x03 && choice.Fids[19] == 0x18, "ASUS multiplier list from 5x to 24x");
 
             choice.Tasks = MultiplierPost.Install(sys, MultiplierSmi.Detect(smm, null, true).Port, choice.MarkIndex, choice.Mark);
@@ -3027,10 +3051,215 @@ static class ImageRegression
             MultiplierList.Restore(sys, ref lang, ext);
             var back = native();
             Check(sys.SequenceEqual(oldSys) && ext.SequenceEqual(oldExt) && back != null && back.SameAs(narrow), "ASUS multiplier list restored");
-            MultiplierList.Extend(sys, ref lang, ext, cmos());
+            MultiplierList.Extend(sys, ref lang, ext, bios.BootImage(), cmos());
             Check(lang.Length == length, "ASUS multiplier list made longer again without new texts");
         }
         finally { TweaksMenu.PageModuleSource = source; UpperCmos.Current = upper; LayoutFormat.Current = layout; }
+    }
+
+    /// <summary>Images from the Library may have the patch already, reading the board's own item.</summary>
+    static AwardBios WithoutMultiplierPatch(AwardBios bios)
+    {
+        var smm = bios.Modules.Single(m => m.TypeId == MultiplierSmi.SmmModuleId);
+        var info = MultiplierSmi.Detect(smm.GetData(), null, true);
+        if (info.State != MultiplierSmi.State.Applied) return bios;
+        var extModule = bios.Modules.Single(m => m.TypeId == 0x407F);
+        byte[] sys = bios.SystemModule.GetData(), ext = extModule.GetData();
+        if (info.Setup != null) MultiplierPost.Remove(sys, info.Setup.Tasks);
+        bios.SetMultiplierPins(sys, ext, false);
+        bios.ReplaceModule(smm, MultiplierSmi.Remove(smm.GetData(), null, true), null);
+        bios.ReplaceModule(bios.SystemModule, sys, null);
+        bios.ReplaceModule(extModule, ext, null);
+        return AwardBios.Load(bios.Build(null));
+    }
+
+    /// <summary>The multiplier list of MSI boards made longer (7x-13x to 5x-24x) on other CMOS bits, chosen in the BIOS's own setup, read back by the patch, and restored.</summary>
+    static void TestMultiplierListMsi(byte[] stock)
+    {
+        var source = TweaksMenu.PageModuleSource;
+        var upper = UpperCmos.Current;
+        var layout = LayoutFormat.Current;
+        try
+        {
+            var bios = AwardBios.Load(stock);
+            Func<ushort, AwardModule> module = id => bios.Modules.Single(m => m.TypeId == id);
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            UpperCmos.Current = UpperCmos.Detect(bios.SystemModule.GetData());
+            LayoutFormat.Current = LayoutFormat.FromAwardext(module(0x407F).GetData());
+            bios = WithoutMultiplierPatch(bios);
+            byte[] sys = bios.SystemModule.GetData(), lang = module(0x4029).GetData(), ext = module(0x407F).GetData(), smm = module(MultiplierSmi.SmmModuleId).GetData();
+            byte[] oldSys = (byte[])sys.Clone(), oldExt = (byte[])ext.Clone();
+            Func<AwardSetup> cmos = () => AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios));
+            Func<MultiplierSmi.SetupChoice> native = () => MultiplierItem.Native(sys, lang, ext, bios.BootImage(), cmos());
+
+            var narrow = native();
+            string why = MultiplierList.Check(sys, lang, ext, bios.BootImage(), cmos());
+            Check(narrow != null && narrow.Index == 0x55 && narrow.Mask == 0x0F && why == null, "MSI multiplier list can be made longer" + (why == null ? "" : ": " + why));
+            int offset = MultiplierItem.NativeItem(cmos(), narrow).Offset, held = cmos().FreeRuns(8, false).Count(b => b.Item1 == 0x55);
+            MultiplierList.Extend(sys, ref lang, ext, bios.BootImage(), cmos());
+            int length = lang.Length;
+            var choice = native();
+            var item = TweaksMenu.ReadItem(sys, lang, offset);
+            Check(MultiplierList.IsLong(sys, lang, ext) && choice != null && !choice.OwnItem && choice.Index != 0x55 && choice.From == 0 && choice.Mask / (choice.Mask & -choice.Mask) == 0x1F &&
+                MultiplierList.Check(sys, lang, ext, bios.BootImage(), cmos()) != null && choice.Fids[0] == MultiplierSmi.NoFid && choice.Fids.Skip(1).Take(30).SequenceEqual(MultiplierItem.Fids) &&
+                item.Options.Count == 31 && item.Options[0].Trim() == TweaksMenu.ReadItem(oldSys, lang, offset).Options[0].Trim(),
+                "MSI multiplier list from 5x to 24x, CMOS " + choice.Index.ToString("X2") + "/" + choice.Mask.ToString("X2") + ", mark " + choice.MarkIndex.ToString("X2") + "/" + choice.Mark.ToString("X2"));
+            Check(cmos().FreeRuns(1, false).All(b => b.Item1 != 0x55 || (b.Item2 & 0x0F) == 0) && cmos().FreeRuns(8, false).Count(b => b.Item1 == 0x55) == held, "MSI's own multiplier bits stay reserved");
+            // Only this record changed
+            Check(Enumerable.Range(0, sys.Length).Where(i => sys[i] != oldSys[i]).All(i => i >= 0x10000 + offset && i < 0x10000 + offset + 25) && ext.SequenceEqual(oldExt), "MSI multiplier list only changes its record");
+
+            choice.Tasks = MultiplierPost.Install(sys, MultiplierSmi.Detect(smm, null, true).Port, choice.MarkIndex, choice.Mark);
+            choice.Mhz = MultiplierPost.ClockAt(sys);
+            smm = MultiplierSmi.ApplySetup(smm, true, choice);
+            var read = MultiplierSmi.Detect(smm, null, true);
+            Check(read.State == MultiplierSmi.State.Applied && read.Setup != null && read.Setup.SameAs(choice), "MSI multiplier patch reads the longer list");
+            bios.SetMultiplierPins(sys, ext, true);
+            Check(MultiplierPins.Kept(sys, ext, bios.BootImage()), "MSI boot block no longer sets the pins");
+            bios.ReplaceModule(bios.SystemModule, sys, null);
+            bios.ReplaceModule(module(0x4029), lang, null);
+            bios.ReplaceModule(module(0x407F), ext, null);
+            bios.ReplaceModule(module(MultiplierSmi.SmmModuleId), smm, null);
+            bios = AwardBios.Load(bios.Build(null));
+            sys = bios.SystemModule.GetData(); lang = module(0x4029).GetData(); ext = module(0x407F).GetData();
+            Check(MultiplierList.IsLong(sys, lang, ext) && MultiplierItem.Native(sys, lang, ext, bios.BootImage(), cmos(), null, choice)?.SameAs(choice) == true && MultiplierPins.Kept(sys, ext, bios.BootImage()), "MSI multiplier list saved and reopened");
+            foreach (int option in new[] { 21, 30, 1, 0 }) PickMultiplier(bios, offset, option, choice);
+
+            MultiplierPost.Remove(sys, choice.Tasks);
+            bios.SetMultiplierPins(sys, ext, false);
+            MultiplierList.Restore(sys, ref lang, ext);
+            var back = native();
+            Check(sys.SequenceEqual(oldSys) && ext.SequenceEqual(oldExt) && back != null && back.SameAs(narrow), "MSI multiplier list restored");
+            MultiplierList.Extend(sys, ref lang, ext, bios.BootImage(), cmos());
+            Check(lang.Length == length, "MSI multiplier list made longer again without new texts");
+        }
+        finally { TweaksMenu.PageModuleSource = source; UpperCmos.Current = upper; LayoutFormat.Current = layout; }
+    }
+
+    /// <summary>"CPU Multiplier" added to a board that has a multiplier item of its own: that one is hidden and its pins kept, and both come back when it goes.</summary>
+    static void TestNewMultiplierItem(byte[] stock)
+    {
+        var source = TweaksMenu.PageModuleSource;
+        var upper = UpperCmos.Current;
+        var layout = LayoutFormat.Current;
+        try
+        {
+            var bios = AwardBios.Load(stock);
+            Func<ushort, AwardModule> module = id => bios.Modules.Single(m => m.TypeId == id);
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            UpperCmos.Current = UpperCmos.Detect(bios.SystemModule.GetData());
+            LayoutFormat.Current = LayoutFormat.FromAwardext(module(0x407F).GetData());
+            bios = WithoutMultiplierPatch(bios);
+            byte[] sys = bios.SystemModule.GetData(), lang = module(0x4029).GetData(), ext = module(0x407F).GetData(), smm = module(MultiplierSmi.SmmModuleId).GetData();
+            byte[] oldSys = (byte[])sys.Clone();
+            Func<AwardSetup> cmos = () => AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios));
+
+            var native = MultiplierItem.Native(sys, lang, ext, bios.BootImage(), cmos());
+            Check(native != null, "board has a multiplier item of its own");
+            var nativeItem = MultiplierItem.NativeItem(cmos(), native);
+            string nativeName = nativeItem.Name.Trim();
+            int page = nativeItem.Page;
+            var st = TweaksMenu.Detect(sys, lang);
+            int index, mask;
+            string title = MultiplierItem.Add(sys, ref lang, ext, cmos(), null, st.Unsupported == null && !st.Relocated && !st.BlanksOnly, out index, out mask, nativeItem);
+            int nativeOffset = cmos().Items.Single(i => i.Page == page && i.CmosIndex == nativeItem.CmosIndex && i.CmosMask == nativeItem.CmosMask).Offset;
+            var choice = MultiplierItem.Choice(index, mask, cmos().Upper);
+            var added = MultiplierItem.Find(cmos(), index, mask);
+            Console.WriteLine("  '{0}' on page {1}, new item on page {2} ({3}), CMOS {4:X2}/{5:X2}", nativeName, page, added.Page, title, index, mask);
+            byte[] shown = (byte[])sys.Clone();
+            MultiplierItem.ShowNative(sys, lang, ext, bios.BootImage(), cmos(), choice, false);
+            Check(TweaksMenu.GetStatus(sys, nativeOffset) == TweaksMenu.ItemStatus.Hidden && TweaksMenu.GetStatus(sys, added.Offset) != TweaksMenu.ItemStatus.Hidden, "the board's own multiplier item is hidden");
+            Check(added.Page == page && added.Row >= nativeItem.Row, "the new item takes its place on the page");
+            byte[] hidden = (byte[])sys.Clone();
+            MultiplierItem.ShowNative(sys, lang, ext, bios.BootImage(), cmos(), choice, false);
+            Check(sys.SequenceEqual(hidden), "hiding it twice changes nothing");
+            MultiplierItem.ShowNative(sys, lang, ext, bios.BootImage(), cmos(), choice, true);
+            Check(sys.SequenceEqual(shown), "the board's own multiplier item comes back as it was");
+            MultiplierItem.ShowNative(sys, lang, ext, bios.BootImage(), cmos(), choice, false);
+
+            byte[] stockExt = (byte[])ext.Clone();
+            bios.SetMultiplierPins(sys, ext, true);
+            choice.Tasks = MultiplierPost.Install(sys, MultiplierSmi.Detect(smm, null, true).Port, choice.MarkIndex, choice.Mark);
+            choice.Mhz = MultiplierPost.ClockAt(sys);
+            bios.ReplaceModule(bios.SystemModule, sys, null);
+            bios.ReplaceModule(module(0x4029), lang, null);
+            bios.ReplaceModule(module(0x407F), ext, null);
+            bios.ReplaceModule(module(MultiplierSmi.SmmModuleId), MultiplierSmi.ApplySetup(smm, true, choice), null);
+            bios = AwardBios.Load(bios.Build(null));
+            sys = bios.SystemModule.GetData(); lang = module(0x4029).GetData(); ext = module(0x407F).GetData();
+            var read = MultiplierSmi.Detect(module(MultiplierSmi.SmmModuleId).GetData(), null, true);
+            Check(read.Setup != null && read.Setup.OwnItem && read.Setup.SameAs(choice) && MultiplierPins.Kept(sys, ext, bios.BootImage()), "saved with the new item, the pins stay at stock");
+            foreach (int option in new[] { 21, 30, 0 }) PickMultiplier(bios, added.Offset, option, choice, nativeName);
+
+            bios.SetMultiplierPins(sys, ext, false);
+            MultiplierPost.Remove(sys, choice.Tasks);
+            var tail = TweaksMenu.LiftExtension(sys, ref lang);
+            TweaksMenu.RemoveItem(sys, lang, ext, added.Offset);
+            TweaksMenu.RestoreExtension(sys, ref lang, tail);
+            MultiplierItem.ShowNative(sys, lang, ext, bios.BootImage(), cmos(), choice, true);
+            var back = MultiplierItem.Native(sys, lang, ext, bios.BootImage(), cmos());
+            Check(back != null && back.SameAs(native) && !MultiplierPins.Kept(sys, ext, bios.BootImage()) && cmos().Items.Any(i => i.Name.Trim() == nativeName && (i.Flags & 8) == 0), "new item removed, the board's own one is back");
+        }
+        finally { TweaksMenu.PageModuleSource = source; UpperCmos.Current = upper; LayoutFormat.Current = layout; }
+    }
+
+    /// <summary>False on the older MSI boards (Delta-L, Delta-ILSR), whose setup keeps copying memory after F10 when emulated.</summary>
+    static bool SavesInEmulator(AwardBios bios)
+    {
+        var screen = AwardSetupScreen.Open(bios);
+        screen.StoreDefaults(true);
+        screen.Start();
+        foreach (ushort key in new ushort[] { 0x4400, 0x1579, AwardSetupScreen.KeyEnter }) screen.Press(key);
+        return screen.Error == null;
+    }
+
+    /// <summary>Chooses an option of a multiplier item in the board's own setup, saves with F10 and checks the CMOS. gone = the text of an item that must not be on its page.</summary>
+    static void PickMultiplier(AwardBios bios, int offset, int option, MultiplierSmi.SetupChoice choice, string gone = null)
+    {
+        byte[] sys = bios.SystemModule.GetData(), lang = bios.Modules.Single(m => m.TypeId == 0x4029).GetData();
+        var item = AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios)).Items.Single(i => i.Offset == offset);
+        string name = item.Name.Trim(), text = TweaksMenu.ReadItem(sys, lang, offset).Options[option].Trim();
+        var screen = AwardSetupScreen.Open(bios);
+        screen.StoreDefaults(true);
+        var startup = screen.Startup();
+        startup.EnterSetup();
+        startup.Run(false);
+        screen.Start(startup);
+        Func<int, string> row = r => { var s = screen.Draw(); return string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => s.Ch[r, c])); };
+        Func<int> line = () => Enumerable.Range(2, 20).Where(r => row(r).Contains(name)).DefaultIfEmpty(-1).First();
+        if (Enumerable.Range(3, 15).Any(r => row(r).Contains("Save & Exit Setup")))
+            foreach (var entry in (from c in new[] { 3, 43 } from r in Enumerable.Range(2, 16) where row(r).Substring(c - 1, 3).Contains("►") select new { r, c }).ToList())
+            {
+                screen.Select(entry.r, entry.c);
+                screen.Press(AwardSetupScreen.KeyEnter);
+                if (line() >= 0) break;
+                screen.Press(0x011B);
+            }
+        else
+            for (int i = 0; i < 9 && line() < 0; i++) screen.Press(AwardSetupScreen.KeyRight);
+        Check(line() >= 0 && screen.Error == null, "'" + name + "' is on its page " + screen.Error);
+        if (Environment.GetEnvironmentVariable("SHOW") != null) for (int r = 0; r < 25; r++) Console.WriteLine(row(r));
+        if (gone != null) Check(!Enumerable.Range(2, 20).Any(r => row(r).Replace(name, "").Contains(gone)), "'" + gone + "' is not on the page");
+        // Images with their own colours: the selected line is the one that changes them
+        Func<string> look = () => { int r = line(); var s = screen.Draw(); return string.Join(" ", Enumerable.Range(4, 48).Select(c => s.Fg[r, c] + "/" + s.Bg[r, c])); };
+        string plain = look();
+        for (int i = 0; i < 25 && look() == plain; i++) screen.Press(AwardSetupScreen.KeyDown);
+        screen.Press(AwardSetupScreen.KeyEnter);
+        for (int i = 0; i < 40; i++) screen.Press(AwardSetupScreen.KeyUp);
+        for (int i = 0; i < option; i++) screen.Press(AwardSetupScreen.KeyDown);
+        screen.Press(AwardSetupScreen.KeyEnter);
+        string now = line() < 0 ? "" : row(line());
+        Check(now.Contains("[" + text) || now.Contains(text), "'" + text + "' chosen: " + now.Trim());
+        screen.Press(0x4400);
+        screen.Press(0x1579);
+        screen.Press(AwardSetupScreen.KeyEnter);
+        if (screen.Error != null && screen.Error.StartsWith("it does not come back") && !SavesInEmulator(bios))
+        {
+            Console.WriteLine("Not checked - this BIOS doesn't get through its save in the emulator, with or without the change");
+            return;
+        }
+        var saved = screen.Cmos;
+        int bits = (saved[choice.Index] & choice.Mask) / (choice.Mask & -choice.Mask);
+        Check(screen.Ended && screen.Error == null && bits == option && (saved[choice.MarkIndex] & choice.Mark) == 0, "'" + text + "' saved as " + bits + ", " + screen.Error);
     }
 
     // Two official images with the same build at different addresses must turn into each other byte for byte.
@@ -3167,6 +3396,145 @@ static class ImageRegression
         }
     }
 
+    // a dark palette with four bright backgrounds
+    static readonly byte[] BrightColors = { 0x17, 0x1E, 0x9F, 0x19, 0x87, 0x8B, 0x13, 0x9F };
+    static byte[] OwnShades
+    {
+        get
+        {
+            var shades = new byte[SetupPalette.Size];
+            int[] rgb = { 0x0D1117, 0x161B2E, 0x3FB950, 0x1F6F8B, 0x8B2635, 0x6E40C9, 0xB08800, 0xC9D1D9, 0x21262D, 0x58A6FF, 0x7EE787, 0x79C0FF, 0xFF7B72, 0xD2A8FF, 0xF2CC60, 0xFFFFFF };
+            for (int i = 0; i < 16; i++) SetupPalette.SetRgb(shades, i, rgb[i]);
+            return shades;
+        }
+    }
+
+    /// <summary>Own shades and bright backgrounds of the Setup: in the board's own code, with tabs and the bar in any order, and away again byte for byte.</summary>
+    static void TestSetupPalette(byte[] original, string board)
+    {
+        var before = LayoutFormat.Current;
+        try
+        {
+            var stock = SetupModules(AwardBios.Load(original));
+            var d = stock.Select(x => x.ToArray()).ToArray();
+            bool hadBar = SelectionBar.IsOn(d[2]);
+            byte[] own = OwnShades, other = OwnShades;
+            other[5] ^= 1;
+            Check(SetupPalette.Read(d[2]) == null && SetupPalette.Check(d[2]) == null, board + " can have its own shades");
+            Check(Enumerable.Range(0, 16).All(i => { var s = new byte[SetupPalette.Size]; SetupPalette.SetRgb(s, i, SetupPalette.ToRgb(own, i)); return s.Skip(i * 3).Take(3).SequenceEqual(own.Skip(i * 3).Take(3)); }), "shades survive #RRGGBB");
+
+            // through the fields of the BIOS info window
+            Func<byte[], byte[], List<string>> write = (colors, shades) =>
+            {
+                var fields = BiosInfo.Read(d[0], d[2]);
+                fields.Single(f => f.Kind == BiosInfoKind.SetupColors).Value = BitConverter.ToString(colors).Replace("-", "");
+                fields.Single(f => f.Kind == BiosInfoKind.SetupShades).Value = shades == null ? "" : BitConverter.ToString(shades).Replace("-", "");
+                return BiosInfo.Write(d[0], ref d[2], fields);
+            };
+            int table = BiosInfo.SetupColorsAt(d[0], d[2]);
+            var stockColors = d[0].Skip(table).Take(8).ToArray();
+            bool refused = false;
+            try { write(BrightColors, null); }
+            catch (ArgumentException) { refused = true; }
+            Check(refused && SameModules(d, stock), board + " refuses bright backgrounds without the patch");
+            write(BrightColors, own);
+            Check(d[0].Skip(table).Take(8).SequenceEqual(BrightColors) && SetupPalette.Read(d[2]).SequenceEqual(own), board + " colors and shades are in the image");
+            int length = d[2].Length;
+            write(BrightColors, other);
+            Check(SetupPalette.Read(d[2]).SequenceEqual(other) && d[2].Length == length && write(BrightColors, other).Count == 0, board + " shades change in place");
+            write(stockColors, null);
+            Check(SameModules(d, stock), board + " without them everything is as before");
+
+            // the board's own Setup with the same color table: the same screens, other shades
+            SetupPalette.Set(ref d[2], own);
+            AwardSetupScreen plain = AwardSetupScreen.Load(AwardBios.Load(original)), live = AwardSetupScreen.Load(AwardBios.Load(WithSetupModules(original, d)));
+            bool same = true;
+            Func<char, bool> number = c => c == ' ' || char.IsDigit(c);   // the clock runs on
+            foreach (char key in "DEDDD+DEXDDUXDEDDDDXD>DDDEDDDXDD")
+            {
+                ushort code = (ushort)(key == 'D' ? 0x5000 : key == 'U' ? 0x4800 : key == 'E' ? 0x1C0D : key == 'X' ? 0x011B : key == '>' ? 0x4D00 : 0x4E2B);
+                plain.Press(code);
+                live.Press(code);
+                SetupText a = plain.Draw(), b = live.Draw();
+                if (a.Shades != null || a.BrightBackgrounds || !b.BrightBackgrounds || !b.Shades.SequenceEqual(SetupPalette.Colors(own))) same = false;
+                for (int r = 0; r < 25; r++)
+                    for (int c = 0; c < 80; c++)
+                        if (a.Ch[r, c] != b.Ch[r, c] && !(number(a.Ch[r, c]) && number(b.Ch[r, c])) || ((int)a.Bg[r, c] & 7) != ((int)b.Bg[r, c] & 7) || a.Fg[r, c] != b.Fg[r, c])
+                        {
+                            if (same) Console.WriteLine("  key {0}, row {1}, column {2}: '{3}' and '{4}'", key, r, c, a.Ch[r, c], b.Ch[r, c]);
+                            same = false;
+                        }
+            }
+            Check(same && live.Error == null && plain.Error == null, board + " own Setup loads the shades and draws the same screens " + live.Error);
+
+            // bright backgrounds, and a click on a line with another Selection color
+            write(BrightColors, own);
+            live = AwardSetupScreen.Load(AwardBios.Load(WithSetupModules(original, d)));
+            var model = SetupScreen.Load(d[0], d[1], d[2]);
+            var preview = new SetupScreenUi();
+            preview.SetModel(model, false);
+            SetupText shown = live.Draw(), drawn = preview.Draw();
+            Check(drawn.BrightBackgrounds && drawn.Shades.SequenceEqual(shown.Shades), board + " the preview has the shades");
+            var used = new HashSet<UiColor>();
+            live.Press(0x1C0D);
+            foreach (int row in new[] { 8, 5 }) live.Select(row, 5);
+            shown = live.Draw();
+            foreach (var c in shown.Bg) used.Add(c);
+            Check(live.Error == null && used.Contains(UiColor.LightBlue) && used.Contains(UiColor.DarkGray), board + " bright backgrounds in the board's own Setup");
+            write(stockColors, null);
+            Check(SameModules(d, stock), board + " and back to the stock colors");
+
+            // in front of tabs and the bar, which then go in and out
+            string reason;
+            LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+            bool tabs = ClassicTabs.Plan(d[0], d[1], d[2], out reason) != null;
+            if (SelectionBar.Check(d[2]) == null)
+            {
+                SetupPalette.Set(ref d[2], own);
+                SelectionBar.Set(ref d[2], true);
+                Check(SelectionBar.IsOn(d[2]) && SetupPalette.Read(d[2]).SequenceEqual(own), board + " shades, then the bar");
+                if (tabs)
+                {
+                    ToTabs(d);
+                    int page = SetupTabs.Detect(d[0], d[1], d[2])[0].Page;
+                    string name = SetupTabs.Detect(d[0], d[1], d[2])[0].Label;
+                    SetupTabs.Rename(d[0], ref d[1], ref d[2], page, "Tab");
+                    SetupTabs.Rename(d[0], ref d[1], ref d[2], page, name);
+                    ClassicTabs.Update(d[0], ref d[2]);
+                    Check(SetupPalette.Read(d[2]).SequenceEqual(own) && SelectionBar.IsOn(d[2]), board + " tabs leave the shades and the bar");
+                    live = AwardSetupScreen.Load(AwardBios.Load(WithSetupModules(original, d)));
+                    foreach (ushort key in new ushort[] { 0x4D00, 0x5000, 0x1C0D, 0x011B }) live.Press(key);
+                    Check(live.Error == null && live.Draw().Shades != null, board + " tabs, bar and shades run together");
+                    // the other order gives the same bytes
+                    var e = stock.Select(x => x.ToArray()).ToArray();
+                    SelectionBar.Set(ref e[2], true);
+                    LayoutFormat.Current = LayoutFormat.FromAwardext(e[2]);
+                    ToTabs(e);
+                    SetupPalette.Set(ref e[2], own);
+                    Check(SameModules(d, e), board + " the order makes no difference");
+                    ToMenu(d);
+                }
+                SelectionBar.Set(ref d[2], hadBar);
+                Check(SetupPalette.Read(d[2]).SequenceEqual(own), board + " the shades stay when tabs and bar go");
+                // something else behind it: switched off in place, and on again
+                var on = d[2].ToArray();
+                d[2] = d[2].Concat(new byte[32]).ToArray();
+                SetupPalette.Set(ref d[2], null);
+                Check(SetupPalette.Read(d[2]) == null && SetupPalette.Check(d[2]) == null && d[2].Length == on.Length + 32, board + " shades off with something behind them");
+                SetupPalette.Set(ref d[2], own);
+                Check(d[2].Take(on.Length).SequenceEqual(on), board + " and on again");
+                d[2] = on;
+                SetupPalette.Set(ref d[2], null);
+                Check(SameModules(d, stock), board + " shades away byte for byte");
+            }
+            else Console.WriteLine("  no highlight bar on " + board + ", order not tested");
+            write(stockColors, own);
+            var log = Changelog.Compare(BiosImage.Load(original), BiosImage.Load(WithSetupModules(original, d)), "a.bin", "b.bin");
+            Check(log.PlainText().Contains("own shades of the 16 colors"), board + " changelog names the shades");
+        }
+        finally { LayoutFormat.Current = before; }
+    }
+
     static void TestSetupColorPreset(byte[] stock)
     {
         var bios = AwardBios.Load(stock);
@@ -3177,19 +3545,37 @@ static class ImageRegression
         string path = Path.GetTempFileName();
         try
         {
+            byte[] shades;
+            foreach (var own in new[] { OwnShades, SetupPalette.Standard })
+            {
+                SetupColorPreset.Save(path, BrightColors, own);
+                Check(SetupColorPreset.Load(path, out shades).SequenceEqual(BrightColors) && shades.SequenceEqual(own) &&
+                    File.ReadAllText(path).Contains("version=\"2\""), "A color preset with shades or bright backgrounds reads back unchanged");
+            }
+            SetupColorPreset.Save(path, BrightColors, OwnShades);
+            string two = File.ReadAllText(path);
+            foreach (string bad in new[] { two.Replace("version=\"2\"", "version=\"3\""), two.Replace("rgb=\"#F", "rgb=\"F"), two.Replace("name=\"Blue\"", "name=\"Green\""),
+                two.Replace("name=\"Blue\"", "name=\"Pink\"") })
+            {
+                File.WriteAllText(path, bad);
+                bool refused = false;
+                try { SetupColorPreset.Load(path, out shades); }
+                catch (InvalidDataException) { refused = true; }
+                Check(bad != two && refused, "A wrong shade in a color preset is refused");
+            }
             foreach (var colors in new[] { BiosInfo.ClassicSetupColors, BiosInfo.TabbedSetupColors })
             {
                 SetupColorPreset.Save(path, colors);
-                Check(SetupColorPreset.Load(path).SequenceEqual(colors), "A color preset reads back unchanged");
+                Check(SetupColorPreset.Load(path, out shades).SequenceEqual(colors) && SetupPalette.IsStandard(shades), "A color preset reads back unchanged");
             }
             string good = File.ReadAllText(path);
-            foreach (string bad in new[] { "", "not xml", "<TweakSet/>", good.Replace("version=\"1\"", "version=\"2\""),
+            foreach (string bad in new[] { "", "not xml", "<TweakSet/>", good.Replace("version=\"1\"", "version=\"x\""),
                 good.Replace("\"Help\"", "\"Normal\""), good.Replace("text=\"White\"", "text=\"Pink\""),
                 good.Replace("background=\"Cyan\"", "background=\"Yellow\""), good.Replace("text=\"White\"", "") })
             {
                 File.WriteAllText(path, bad);
                 bool refused = false;
-                try { SetupColorPreset.Load(path); }
+                try { SetupColorPreset.Load(path, out shades); }
                 catch (InvalidDataException) { refused = true; }
                 Check(bad != good && refused, "A wrong color preset is refused");
             }

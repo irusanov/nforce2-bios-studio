@@ -65,6 +65,10 @@ namespace NF2BiosTool.Core
         {
             public HookState State;
             public string Reason;
+            /// <summary>The flash read routine takes the bank only for a target below 1000h (MSI, ASUS, see FlashReader).</summary>
+            public bool LowTarget;
+            /// <summary>Hook code of an older version on such a board: it reads the profile 7 bytes off. Saving the image replaces it.</summary>
+            public bool Shifted;
             public int CheckEntry = -1, CheckSite = -1, FlagFn = -1, SlotVar = -1, ReadFn = -1;
             /// <summary>Every table copy into the slot buffer; [0] follows the Save &amp; Exit check (the update it flags).</summary>
             public List<CopyPoint> Copies = new List<CopyPoint>();
@@ -111,6 +115,7 @@ namespace NF2BiosTool.Core
                         if (Epox != null) return string.Format("{0} profile(s) on CMOS {1:X2}h mask {2:X2}h (0 = Auto); EPoX hook in awardext.rom, called from E000:{3:X4} and E000:{4:X4}; kept from the slot: {5}",
                             Profiles.Count, CmosIndex, CmosMask, Epox.Copy, Epox.Check, KeptText);
                         if (Legacy) return "Older ROMSIP hook. Reapply or remove profiles before saving to prevent repeated flash updates.";
+                        if (Shifted) return "Older ROMSIP hook. On this board it writes the profile tables 7 bytes off. Saving the image repairs it.";
                         return string.Format("{0} profile(s) on CMOS {1:X2}h mask {2:X2}h (0 = Auto); copy hook{3} E000:{4}, check hook E000:{5:X4}; kept from the slot: {6}",
                             Profiles.Count, CmosIndex, CmosMask, Copies.Count > 1 ? "s" : "", Sites, CheckSite, KeptText);
                     case HookState.Ready:
@@ -233,6 +238,7 @@ namespace NF2BiosTool.Core
             int rf = Find(sys, info.CheckEntry, info.CheckSite, new[] { 0x66, 0xB9, 0x20, 0x00, 0x00, 0x00, 0x66, 0x33, 0xFF, 0x0E, 0x68, -1, -1, 0x68, -1, -1, 0xEA, 0x00, 0x80, 0x00, 0xE0 });
             if (rf < 0) { info.Reason = "the flash read call in the check was not found"; return info; }
             info.ReadFn = W(sys, rf + 14);
+            info.LowTarget = FlashReader.BankedOnlyBelow1000(sys, info.ReadFn);
             // the hook passes its counts in bytes
             var reader = FlashReader.Find(sys);
             if (reader != null && reader.Address == info.ReadFn && !reader.Common) { info.Reason = "the flash read routine takes other arguments than the hook code uses"; return info; }
@@ -285,7 +291,7 @@ namespace NF2BiosTool.Core
 
         /// <summary>
         /// Taking the profiles out leaves their room in front of code that was added after them: the splash screen switch, the late
-        /// register writes, the upper CMOS code. Uses that room when it is larger than what is free at the end. Only code of this
+        /// register writes, the upper CMOS code, the extension's defaults. Uses that room when it is larger than what is free at the end. Only code of this
         /// tool is stepped over, FFh bytes further down can belong to the BIOS.
         /// </summary>
         private static void FindRoomBetweenHooks(byte[] sys, Info info)
@@ -297,6 +303,8 @@ namespace NF2BiosTool.Core
             if (late.State == LateHook.HookState.Applied && late.Relocated) hooks.Add(Tuple.Create(late.CodeBegin, late.Stub + late.Length));
             var upper = UpperCmos.Detect(sys);
             if (upper.Applied && upper.Block >= 0x8000) hooks.Add(Tuple.Create(upper.Block, upper.Block + upper.BlockLength));
+            var defaults = DefaultsRoutine.Find(sys);
+            if (defaults != null && defaults.Far) hooks.Add(Tuple.Create(defaults.At, defaults.At + defaults.Length));
 
             int e = MultiplierPost.PaddingEnd(sys);
             while (true)
@@ -400,6 +408,7 @@ namespace NF2BiosTool.Core
             if (b < 0 || (sys[b + 4] > OverrideVersion || sys[b + 4] < 1)) return false;
             info.Format = sys[b + 4];
             info.Legacy = info.Format == 1;
+            info.Shifted = info.LowTarget && !Matches(sys, codeAddr, LowTargetCode);
             info.RequiresSelector = sys[b + DBound] != 0;
             int n = sys[b + DCount], sites = sys[b + DSites];
             if (n < 1 || n > MaxProfiles || sites < 1 || sites > 4) return false;
@@ -659,6 +668,23 @@ namespace NF2BiosTool.Core
         private static int HookOffsets(int n, int sites) { return PtrsOffset(sites) + 8 * n; }   // check hook, then each copy hook (block-relative words)
         private static int CodeSize(int n, int sites) { return HookOffsets(n, sites) + 2 + 2 * sites + 200 + 50 * sites; }
 
+        // push es / push di / push ax / mov ax,es / shr di,4 / add ax,di / mov es,ax / pop ax / pop di / push di / and di,15
+        private static readonly byte[] LowTargetCode =
+            { 0x06, 0x57, 0x50, 0x8C, 0xC0, 0xC1, 0xEF, 0x04, 0x03, 0xC7, 0x8E, 0xC0, 0x58, 0x5F, 0x57, 0x83, 0xE7, 0x0F };
+
+        /// <summary>A copy hook: "call body" in front of the instructions the jump replaced. With LowTarget the body gets the same
+        /// address in ES:DI with DI below 16, where the flash read routine takes the bank.</summary>
+        private static void CopyHook(Asm a, Info info, int k, Action body)
+        {
+            a.L("copy" + k);
+            if (info.LowTarget && !info.Shifted) a.E(LowTargetCode.Select(x => (int)x).ToArray());
+            a.E(0xE8); body();                               // call body
+            if (info.LowTarget && !info.Shifted) a.E(0x5F, 0x07);             // pop di / pop es
+            a.E(0x57);                                       // push di
+            a.E(0x66, 0xB9, 0x00, 0x01, 0x00, 0x00);         // mov ecx,100h
+            a.E(0xE9); a.Rel16To(info.Copies[k].Site + 7);   // jmp rep movsb
+        }
+
         private sealed class Asm
         {
             public readonly List<byte> B = new List<byte>();
@@ -752,14 +778,7 @@ namespace NF2BiosTool.Core
             };
 
             // ---- copy hooks (POST): each replaces "push di / mov ecx,100h" before its rep movsb
-            for (int k = 0; k < sites; k++)
-            {
-                a.L("copy" + k);
-                a.E(0xE8); a.Rel16("body");                  // call body
-                a.E(0x57);                                   // push di
-                a.E(0x66, 0xB9, 0x00, 0x01, 0x00, 0x00);     // mov ecx,100h
-                a.E(0xE9); a.Rel16To(info.Copies[k].Site + 7);   // jmp rep movsb
-            }
+            for (int k = 0; k < sites; k++) CopyHook(a, info, k, () => a.Rel16("body"));
             // body: with a profile selected, read it from flash into ES:DI and point DS:SI there (the copy is then a no-op)
             a.L("body");
             a.E(0x50);                                   // push ax
@@ -898,6 +917,7 @@ namespace NF2BiosTool.Core
             if (info.State != HookState.Applied) return "no profiles installed";
             if (info.Epox != null) return VerifyEpox(sys, ext, image, log);
             if (info.Legacy) return "Reapply the profiles to upgrade the Auto check.";
+            if (info.Shifted) return "On this board the installed hook code reads the profile tables 7 bytes off. Save the image to replace it.";
             var lang = (byte[])null;
             var setup = AwardSetup.Parse(sys, lang);
             SetupItem pairItem = null, fsbItem = null;
@@ -1184,7 +1204,8 @@ namespace NF2BiosTool.Core
                 uint esi = cpu.R[6];
                 if ((esi & 0xFFFF0000) == 0) throw new EmuFault("flash read without the upper ESI bits");
                 uint si = esi & 0xFFFF;
-                uint src = 0xFFF80000u + ((si & 0xF) << 16) + (si & 0xFFF0);
+                bool plain = info.LowTarget && (cpu.R[7] & 0xF000) != 0;
+                uint src = plain ? esi : 0xFFF80000u + ((si & 0xF) << 16) + (si & 0xFFF0);
                 uint dst = (cpu.R[7] & 0xFFFF) + ((uint)cpu.S[X86Cpu.ES] << 4);
                 uint count = cpu.R[1] >> 2;
                 for (uint i = 0; i < count * 4; i++) cpu.Wr8(dst + i, cpu.Rd8(src + i));

@@ -628,23 +628,28 @@ namespace NF2BiosTool
             if (award == null) return;
             var dlg = new BiosInfoDialog(BiosInfoFields(), settings.AutoUpdateDates, (edited, automatic) =>
             {
+                var undo = award.SaveEditState();
                 try
                 {
                     var extModule = award.Modules.FirstOrDefault(m => m.TypeId == 0x407F);
                     byte[] sys = award.SystemModule.GetData(), ext = SafeData(extModule);
                     sys = (byte[])sys.Clone();
                     ext = ext != null ? (byte[])ext.Clone() : null;
-                    var log = BiosInfo.Write(sys, ext, edited);
+                    int oldLength = ext?.Length ?? 0;
+                    var log = BiosInfo.Write(sys, ref ext, edited);
                     settings.SetAutoUpdateDates(automatic);
                     if (log.Count == 0) return true;
                     if (!sys.SequenceEqual(award.SystemModule.GetData())) bios.ReplaceModule(award.SystemModule, sys, null);
                     if (extModule != null && ext != null && !ext.SequenceEqual(extModule.GetData())) bios.ReplaceModule(extModule, ext, null);
+                    if (ext != null && ext.Length > oldLength && !FitMultiplier(award, extModule, ref undo, "Setup color code")) { RefreshAll(); return false; }
                     foreach (var l in log) Log("BIOS info: " + l);
                     RefreshAll();
                     return true;
                 }
                 catch (Exception ex)
                 {
+                    undo();
+                    RefreshAll();
                     ShowError("BIOS info", ex);
                     return false;
                 }
@@ -3954,6 +3959,8 @@ namespace NF2BiosTool
         {
             MultiplierButton.IsEnabled = MultiplierSetupButton.IsEnabled = MultiplierRemoveButton.IsEnabled = false;
             MultiplierSetupButton.Content = "Add and set from Setup";
+            MultiplierItemButton.IsEnabled = false;
+            MultiplierItemButton.Visibility = bios is AmiBios ? Visibility.Collapsed : Visibility.Visible;     // AMI only has the new item
             MultiplierButton.Content = "Add multiplier patch";
             MultiplierCard.State = "Award and AMI BIOS images only.";
             MultiplierCard.Status = PatchStatus.Unavailable;
@@ -3969,6 +3976,7 @@ namespace NF2BiosTool
             if (info.State == MultiplierSmi.State.Applied) MultiplierSetupButton.Content = info.Setup != null ? "Don't set from Setup" : "Set from Setup";
             string why = info.Setup != null || award.SystemModule == null ? null : MultiplierPost.Check(award.SystemModule.GetData());
             MultiplierSetupButton.IsEnabled = info.State != MultiplierSmi.State.Unsupported && !info.AcpiUsesIt && award.SystemModule != null && why == null;
+            MultiplierItemButton.IsEnabled = MultiplierSetupButton.IsEnabled && (info.Setup == null || !info.Setup.OwnItem);
             if (MultiplierPinsMissing(award, info))
             {
                 MultiplierCard.State = "Update needed: with this version the BIOS itself still acts on its multiplier item. On an AN7 a locked CPU could then stop at POST code F1. " + MultiplierCard.State;
@@ -3985,7 +3993,7 @@ namespace NF2BiosTool
             }
             else if (info.State == MultiplierSmi.State.Applied && info.Setup != null && !info.Setup.OwnItem && MultiplierListProblem(award) == null)
             {
-                MultiplierCard.State = "Update available: the multiplier list in Setup can go up to 24x instead of 12.5x. After flashing, choose the multiplier again. " + MultiplierCard.State;
+                MultiplierCard.State = "Update available: the multiplier list in Setup can go up to 24x. After flashing, choose the multiplier again. " + MultiplierCard.State;
                 MultiplierCard.Status = PatchStatus.Update;
                 MultiplierButton.Content = "Update multiplier patch";
                 MultiplierButton.IsEnabled = true;
@@ -3993,10 +4001,10 @@ namespace NF2BiosTool
             if (why != null) MultiplierCard.State += " Setting the multiplier from Setup is not available: " + why;
         }
 
-        /// <summary>Null if the BIOS's own multiplier list can be made longer (ASUS), otherwise the reason why not.</summary>
+        /// <summary>Null if the BIOS's own multiplier list can be made longer (ASUS, MSI), otherwise the reason why not.</summary>
         private string MultiplierListProblem(AwardBios award)
         {
-            return MultiplierList.Check(SafeData(award.SystemModule), SafeData(LanguageModule(award)), SafeData(ExtModule(award)), setup,
+            return MultiplierList.Check(SafeData(award.SystemModule), SafeData(LanguageModule(award)), SafeData(ExtModule(award)), award.BootImage(), setup,
                 pendingExtension == null ? null : pendingExtension.Settings);
         }
 
@@ -4009,7 +4017,7 @@ namespace NF2BiosTool
             AwardModule langModule = LanguageModule(award), extModule = ExtModule(award);
             byte[] lang = langModule.GetData(), ext = extModule.GetData();
             var staged = pendingExtension == null ? null : pendingExtension.Settings;
-            MultiplierList.Extend(sys, ref lang, ext, setup, staged);
+            MultiplierList.Extend(sys, ref lang, ext, award.BootImage(), setup, staged);
             var choice = MultiplierItem.Native(sys, lang, ext, award.BootImage(), AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(award)), staged, previous);
             if (choice == null) throw new InvalidOperationException("The longer multiplier list could not be read back.");
             bios.ReplaceModule(langModule, lang, null);
@@ -4035,10 +4043,12 @@ namespace NF2BiosTool
             MultiplierRemoveButton.IsEnabled = info.CanRemove;
         }
 
-        /// <summary>The patch uses the BIOS's own multiplier item, but the BIOS still sets the CPU's pins from it.</summary>
+        /// <summary>The patch takes the multiplier from Setup, but the BIOS still sets the CPU's pins from its own multiplier item.</summary>
         private bool MultiplierPinsMissing(AwardBios award, MultiplierSmi.Info info)
         {
-            return info.Setup != null && !info.Setup.OwnItem && !MultiplierPins.Kept(SafeData(award.SystemModule), SafeData(ExtModule(award)), award.BootImage());
+            if (info.Setup == null) return false;
+            byte[] sys = SafeData(award.SystemModule), ext = SafeData(ExtModule(award)), image = award.BootImage();
+            return !MultiplierPins.Kept(sys, ext, image) && (!info.Setup.OwnItem || MultiplierPins.Supported(sys, ext, image));
         }
 
         /// <summary>The multiplier patch reads this item itself, so it needs no register writes.</summary>
@@ -4104,7 +4114,14 @@ namespace NF2BiosTool
             }
             var extModule = ExtModule(award);
             byte[] ext = SafeData(extModule), oldExt = ext == null ? null : (byte[])ext.Clone();
-            award.SetMultiplierPins(sys, ext, choice != null && !choice.OwnItem);
+            award.SetMultiplierPins(sys, ext, choice != null && (!choice.OwnItem || MultiplierPins.Supported(sys, ext, award.BootImage())));
+            // With the tool's own item the BIOS's has no effect: it is only there without it
+            var own = choice != null && choice.OwnItem ? choice : info.Setup != null && info.Setup.OwnItem ? info.Setup : null;
+            if (own != null)
+            {
+                byte[] lang = SafeData(LanguageModule(award));
+                MultiplierItem.ShowNative(sys, lang, ext, award.BootImage(), AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(award)), own, own != choice);
+            }
             if (oldExt != null && !ext.SequenceEqual(oldExt)) bios.ReplaceModule(extModule, ext, null);
             byte[] old = smm.GetData();
             byte[] data = choice != null ? MultiplierSmi.ApplySetup(old, IsNForce2(award), choice) : MultiplierSmi.Apply(old, IsNForce2(award));
@@ -4125,12 +4142,34 @@ namespace NF2BiosTool
         {
             if (bios is AmiBios) { AmiMultiplierSetup(); return; }
             var award = bios as AwardBios;
+            if (SmmModule(award) == null) return;
+            var info = MultiplierInfo(award);
+            if (info.Setup != null) RemoveMultiplierItem(info);
+            else AddMultiplierSetup(false);
+        }
+
+        private void MultiplierItemButton_Click(object sender, RoutedEventArgs e) { AddMultiplierSetup(true); }
+
+        /// <summary>
+        /// The patch that also takes the multiplier from Setup: from the BIOS's own item if it has one, otherwise from a new one. newItem = a new one in any case,
+        /// also in place of the BIOS's own item that the patch reads now.
+        /// </summary>
+        private void AddMultiplierSetup(bool newItem)
+        {
+            string done = null;
+            if (AddMultiplierSetup(newItem, false, ref done) && done != null) Dialogs.Show(this, done, "Multiplier patch");
+        }
+
+        /// <summary>around = the Setup extension is off already, a new item needs its place. done = what to tell afterwards. Returns true if the patch was added.</summary>
+        private bool AddMultiplierSetup(bool newItem, bool around, ref string done)
+        {
+            var award = bios as AwardBios;
             var smm = SmmModule(award);
             AwardModule sysModule, langModule;
             byte[] ext;
-            if (smm == null || !SetupModules(out sysModule, out langModule, out ext)) return;
+            if (smm == null || !SetupModules(out sysModule, out langModule, out ext)) return false;
             var info = MultiplierInfo(award);
-            if (info.Setup != null) { RemoveMultiplierItem(info); return; }
+            if (info.Setup != null && info.Setup.OwnItem) return false;
 
             // Everything is prepared on copies; the modules are replaced together or not at all
             Action undo = award.SaveBootState();
@@ -4139,45 +4178,59 @@ namespace NF2BiosTool
                 byte[] sys = sysModule.GetData(), lang = langModule.GetData();
                 var native = BusyWindow.Run("Multiplier patch", "Looking for the BIOS's own multiplier setting...",
                     () => MultiplierItem.Native(sys, lang, ext, award.BootImage(), setup, pendingExtension == null ? null : pendingExtension.Settings));
-                if (native != null) { AddNativeMultiplier(award, smm, sys, info, native); return; }
+                if (native != null && !newItem) { AddNativeMultiplier(award, smm, sys, info, native); return true; }
+                if (!around)
+                {
+                    string text = null;
+                    bool added = AroundExtension(() => AddMultiplierSetup(newItem, true, ref text));
+                    done = text;
+                    return added;
+                }
                 byte[] oldExt = ext == null ? null : (byte[])ext.Clone();
+                var nativeItem = native == null ? null : MultiplierItem.NativeItem(setup, native);
+                string nativeName = nativeItem == null ? null : nativeItem.Name.Trim().TrimStart('-', ' ');
+                if (info.Setup != null) MultiplierList.Restore(sys, ref lang, ext);     // the BIOS's own list goes back to what it was
                 var st = TweaksMenu.Detect(sys, lang);
                 bool relocate = st.Unsupported == null && !st.Relocated && !st.BlanksOnly;
                 string nl = Environment.NewLine;
                 if (!Dialogs.Confirm(this, "Set the multiplier from Setup",
                         "Adds '" + MultiplierItem.Label + "' (Auto, 5x to 24x) to Setup. The BIOS switches to the chosen multiplier during startup, before Setup opens and before Windows. Auto leaves the CPU as it is." + nl + nl +
-                        "If this BIOS also has a multiplier setting of its own, leave that one at the CPU's stock multiplier or 'Default'. A locked CPU may not start with another one there." + nl + nl +
+                        (nativeName != null
+                            ? "It takes the place of the BIOS's own '" + nativeName + "', which is hidden and no longer has any effect. 'Don't set from Setup' takes the new setting out and brings the BIOS's own one back."
+                            : "If this BIOS also has a multiplier setting of its own, leave that one at the CPU's stock multiplier or 'Default'. A locked CPU may not start with another one there.") + nl + nl +
                         "If a start hangs right after the switch, the next one skips it, so you can pick another value in Setup. A multiplier that only fails later, in Windows, has to be changed in Setup." + nl + nl +
                         MultiplierTested +
                         (!relocate ? "" : nl + nl + "This BIOS has no room for new Setup items yet. " + (st.ExtraRange ? ExtraRangeNotice(st) :
                             string.Format("Make room copies the main menu item range (F000:{0:X4}-{1:X4}) to the free area at F000:{2:X4} and moves the references to it. " +
                                           "Before flashing, boot the current BIOS to DOS and check that 'debug' > '{3}' shows only zeros: that area must be unused at run time.",
                                           st.RangeStart, st.RangeEnd, st.FreeStart, st.DebugCommand))),
-                        relocate ? "Make room and add" : "Add", "Cancel")) return;
+                        relocate ? "Make room and add" : "Add", "Cancel")) return false;
                 int index = 0, mask = 0;
                 string page = null;
                 Patch("Multiplier patch", () =>
                 {
-                    page = MultiplierItem.Add(sys, ref lang, ext, setup, pendingExtension == null ? null : pendingExtension.Settings, relocate, out index, out mask);
+                    page = MultiplierItem.Add(sys, ref lang, ext, setup, pendingExtension == null ? null : pendingExtension.Settings, relocate, out index, out mask, nativeItem);
                     var choice = MultiplierItem.Choice(index, mask, setup.Upper);
                     var rom = ReadTableRom();
                     foreach (var m in new[] { sysModule, langModule, smm }.Concat(award.Modules.Where(m => m.TypeId == 0x407F))) undo += m.SaveState();
                     if (rom != null) SyncSetup(rom, sys, ref lang);
                     bios.ReplaceModule(langModule, lang, null);
-                    if (relocate && !ext.SequenceEqual(oldExt)) bios.ReplaceModule(award.Modules.First(m => m.TypeId == 0x407F), ext, null);
+                    if (ext != null && !ext.SequenceEqual(oldExt)) bios.ReplaceModule(award.Modules.First(m => m.TypeId == 0x407F), ext, null);
                     WriteMultiplier(award, smm, sys, info, choice);
                 });
-                if (!FitMultiplier(award, smm, ref undo)) return;
+                if (!FitMultiplier(award, smm, ref undo)) return false;
                 Log(string.Format("Multiplier patch with Setup item '{0}' (CMOS {1:X2}h/{2:X2}h) added, item on {3}{4}", MultiplierItem.Label, index, mask, page,
-                    relocate ? ", after making room for Setup items" : ""));
-                Dialogs.Show(this, "Added '" + MultiplierItem.Label + "' to " + page + ", set to Auto. You can move it to another page in the Setup editor.", "Multiplier patch");
+                    relocate ? ", after making room for Setup items" : "") + (nativeName != null ? ", '" + nativeName + "' hidden" : ""));
+                done = "Added '" + MultiplierItem.Label + "' to " + page + ", set to Auto. You can move it to another page in the Setup editor.";
             }
             catch (Exception ex)
             {
                 undo();
                 ShowError("Multiplier patch", ex);
+                return false;
             }
-            RefreshAll();
+            finally { RefreshAll(); }
+            return true;
         }
 
         private const string MultiplierTested = "Tested on an Abit AN7 with a locked Barton. On other boards it was only simulated so far. Keep a way to reflash the chip at hand.";
@@ -4193,7 +4246,7 @@ namespace NF2BiosTool
             int at = (defaults[1] ?? 0) - item.Min;
             string standard = at >= 0 && at < options.Count ? options[at].Trim() : "";
             // Where the BIOS's own item can be off, the CPU then keeps its multiplier. ASUS has a separate item for that
-            string off = options.FirstOrDefault(o => o.Trim().EndsWith("Default") || o.Trim() == "Auto");
+            string off = options.FirstOrDefault(o => MultiplierItem.Fid(o) == MultiplierSmi.NoFid);
             bool menu = (choice.Mask & ~item.CmosMask) != 0;
             bool longer = MultiplierListProblem(award) == null;
             string counts = menu ? "It only counts while the item before it, 'CPU Frequency Multiple Setting' on a stock BIOS, is on Menu. On Auto the CPU keeps its own multiplier."
@@ -4203,7 +4256,7 @@ namespace NF2BiosTool
                     "'" + name + "' in Setup will also work on a multiplier-locked CPU. The BIOS switches to it during startup, before Setup opens and before Windows. " +
                     "The board no longer sets the CPU's multiplier pins from it. An unlocked CPU also starts with its stock multiplier and is then switched." + nl + nl +
                     counts + nl + nl +
-                    (longer ? "The BIOS's own list ends at 12.5x. It gets the multipliers up to 24x too. After flashing, set the multiplier again: an old setting is read as Auto." + nl + nl : "") +
+                    (longer ? "The BIOS's own list ends at " + options.Last().Trim().TrimStart('x', ' ').Split('/')[0].Trim('x', ' ').Replace(".0", "") + "x. It gets all multipliers from 5x to 24x. After flashing, set the multiplier again: the old setting is not carried over." + nl + nl : "") +
                     "If a start hangs right after the switch, the next one keeps the CPU's own multiplier, so you can pick another value in Setup. A multiplier that only fails later has to be changed in Setup." + nl + nl +
                     MultiplierTested, "Add", "Cancel")) return;
             Action undo = MultiplierUndo(award);
@@ -4235,7 +4288,7 @@ namespace NF2BiosTool
                 try
                 {
                     byte[] sys = award.SystemModule.GetData();
-                    bool shorter = MultiplierList.IsLong(sys, SafeData(ExtModule(award)));
+                    bool shorter = MultiplierList.IsLong(sys, SafeData(LanguageModule(award)), SafeData(ExtModule(award)));
                     if (shorter)
                     {
                         // Without the patch the BIOS's own code reads the item again, which only knows its own list
@@ -4247,9 +4300,9 @@ namespace NF2BiosTool
                     }
                     ReplaceMultiplier(award, smm, sys, info, null);
                     if (!FitMultiplier(award, smm, ref undo, "multiplier list")) return true;
-                    Log("Multiplier patch: no longer takes the multiplier from Setup at startup" + (shorter ? ", the list ends at 12.5x again" : ""));
+                    Log("Multiplier patch: no longer takes the multiplier from Setup at startup" + (shorter ? ", the list is the BIOS's own one again" : ""));
                     if (shorter)
-                        Dialogs.Show(this, "The multiplier list in Setup is back to the BIOS's own one, up to 12.5x. It reads the saved setting differently, so load the Setup defaults after flashing.", "Multiplier patch");
+                        Dialogs.Show(this, "The multiplier list in Setup is back to the BIOS's own one. It doesn't know the saved setting, so load the Setup defaults after flashing.", "Multiplier patch");
                 }
                 catch (Exception ex)
                 {
@@ -4262,9 +4315,9 @@ namespace NF2BiosTool
             var item = MultiplierItem.Find(setup, info.Setup.Index, info.Setup.Mask | info.Setup.Mark);
             if (item != null && item.IsExtension)
                 Dialogs.Show(this, "The item is on the Setup extension page (" + item.ExtensionPath + "). Remove it there first.", "Multiplier patch");
-            else if (item != null) RemoveSetupItem(item.Offset, this);
+            else if (item != null) AroundExtension(() => RemoveSetupItem(item.Offset, this));
             else RefreshAll();
-            return MultiplierInfo(award).Setup != null;
+            return MultiplierInfo((AwardBios)bios).Setup != null;
         }
 
         private void MultiplierButton_Click(object sender, RoutedEventArgs e) { MultiplierPatch(true); }

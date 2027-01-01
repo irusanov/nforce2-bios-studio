@@ -12,6 +12,7 @@ namespace NF2BiosTool.Core
         Date,      // MM/DD/YY, exactly 8 characters
         Year,      // the setup's fallback year (awardext)
         SetupColors,
+        SetupShades,  // the setup's own shades of the 16 colors (SetupPalette)
     }
 
     /// <summary>One editable piece of BIOS information.</summary>
@@ -135,8 +136,19 @@ namespace NF2BiosTool.Core
                 list.Add(new BiosInfoField { Key="setupColors", Name="Setup colors", Kind=BiosInfoKind.SetupColors,
                     Offset=colors, MaxLength=16, Where="F000:"+(colors-F).ToString("X4"),
                     Value=BitConverter.ToString(sys,colors,8).Replace("-","") });
+            if (colors>=0)
+            {
+                var shades=SetupPalette.Read(ext);
+                // empty = the patch isn't there; MaxLength 0 and a reason in Note = it can't be
+                string reason=SetupPalette.Check(ext);
+                list.Add(new BiosInfoField { Key=ShadesKey, Name="Setup shades", Kind=BiosInfoKind.SetupShades, InExt=true,
+                    MaxLength=reason==null ? SetupPalette.Size*2 : 0, Where="awardext", Note=reason,
+                    Value=shades==null ? "" : BitConverter.ToString(shades).Replace("-","") });
+            }
             return list;
         }
+
+        private const string ShadesKey="setupShades";
 
         /// <summary>Stock Setup colors by role: the classic menu's blue ones and the grey ones of ASUS boards with tabs.</summary>
         internal static byte[] ClassicSetupColors => new byte[]{0x1f,0x1e,0x4f,0x1f,0x17,0x17,0x13,0x71};
@@ -183,12 +195,36 @@ namespace NF2BiosTool.Core
             }
         }
 
-        /// <summary>Writes the changed fields. Returns a log line per change.</summary>
+        /// <summary>Writes the changed fields in place. Returns a log line per change. New Setup shades need the other overload.</summary>
         public static List<string> Write(byte[] sys, byte[] ext, IList<BiosInfoField> fields)
         {
+            var same = ext;
+            var log = Write(sys, ref same, fields);
+            if (!ReferenceEquals(same, ext)) throw new InvalidOperationException("Setup shades change the length of awardext.rom.");
+            return log;
+        }
+
+        /// <summary>Writes the changed fields. ext gets another length when Setup shades are added or removed.</summary>
+        public static List<string> Write(byte[] sys, ref byte[] ext, IList<BiosInfoField> fields)
+        {
             var log = new List<string>();
+            var shades = fields.FirstOrDefault(f => f.Kind == BiosInfoKind.SetupShades);
+            if (shades != null)
+            {
+                byte[] old = SetupPalette.Read(ext), wanted = null;
+                string hex = shades.Value ?? "";
+                if (hex != "")
+                {
+                    if (hex.Length != SetupPalette.Size * 2 || !hex.All(Uri.IsHexDigit)) throw new ArgumentException("Invalid Setup shades.");
+                    wanted = Enumerable.Range(0, SetupPalette.Size).Select(i => Convert.ToByte(hex.Substring(i * 2, 2), 16)).ToArray();
+                }
+                SetupPalette.Set(ref ext, wanted);
+                bool on = wanted != null;
+                if (on != (old != null)) log.Add(on ? "Setup loads its own 16 colors, with bright backgrounds" : "Setup uses the graphics card's 16 colors again");
+                else if (on && !wanted.SequenceEqual(old)) log.Add("Setup shades changed");
+            }
             var now = Read(sys, ext).ToDictionary(f => f.Key);
-            foreach (var f in fields)
+            foreach (var f in fields.Where(f => f != shades))
             {
                 BiosInfoField cur;
                 if (!now.TryGetValue(f.Key, out cur) || cur.Offset != f.Offset) throw new InvalidOperationException(f.Name + ": not found in this image any more.");
@@ -201,11 +237,13 @@ namespace NF2BiosTool.Core
                     {
                         if (v.Length!=16 || !v.All(Uri.IsHexDigit)) throw new ArgumentException("Invalid Setup colors.");
                         var colors=Enumerable.Range(0,8).Select(i=>Convert.ToByte(v.Substring(i*2,2),16)).ToArray();
+                        // without the patch bit 7 makes the text blink
+                        bool bright=SetupPalette.Read(ext)!=null;
                         for (int i=0;i<8;i++)
                         {
                             int old=sys[cur.Offset+i], attr=colors[i];
-                            if (((attr^old)&128)!=0) throw new ArgumentException("Preserve the VGA blink bit.");
-                            if (attr!=old && (attr&15)==((attr>>4)&7))
+                            if (!bright && (attr&~old&128)!=0) throw new ArgumentException("Bright backgrounds need the Setup shades.");
+                            if (attr!=old && (attr&15)==((attr>>4)&(bright ? 15 : 7)))
                                 throw new ArgumentException("Choose different text and background colors.");
                         }
                         colors.CopyTo(sys,cur.Offset);

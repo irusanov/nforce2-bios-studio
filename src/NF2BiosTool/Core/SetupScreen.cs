@@ -108,6 +108,9 @@ namespace NF2BiosTool.Core
         public int MainPage { get; private set; }
         internal byte[] Palette { get; private set; }
 
+        /// <summary>The setup's own shades of the 16 colors (SetupPalette), null without them.</summary>
+        internal byte[] Shades { get; private set; }
+
         // Keep the original UTF-8 bytes intact for export. The real-mode renderer
         // needs only a byte count per visible line, including any line terminator.
         internal static IEnumerable<int> HelpLengths(byte[] text)
@@ -197,6 +200,7 @@ namespace NF2BiosTool.Core
             try { s.Tabs = SetupTabs.Detect(sys, lang, ext).Where(t => setup.Items.Any(i => i.Page == t.Page)).ToList(); } catch (Exception) { s.Tabs = new List<SetupTab>(); }
             s.ClassicTabs = s.Tabbed && s.Format.ClassicTabs != null;
             if (s.Tabbed) s.MainPage = s.Tabs[0].Page;
+            s.Shades=SetupPalette.Read(ext);
             int palette=BiosInfo.SetupColorsAt(sys,ext);
             s.Palette=palette>=0 ? sys.Skip(palette).Take(8).ToArray() :
                 s.StockTabs ? BiosInfo.TabbedSetupColors : BiosInfo.ClassicSetupColors;

@@ -22,9 +22,14 @@ namespace NF2BiosTool
         /// <summary>CGA palette.</summary>
         public static Color ToColor(UiColor c)
         {
-            int n=(int)c, bright=n>=8 ? 85 : 0;
-            return Color.FromRgb((byte)(bright+((n&4)!=0 ? 170 : 0)),
-                (byte)(n==6 ? 85 : bright+((n&2)!=0 ? 170 : 0)),(byte)(bright+((n&1)!=0 ? 170 : 0)));
+            return ToColor(c,null);
+        }
+
+        /// <summary>A color of a setup with its own shades (0xRRGGBB); null = the CGA palette.</summary>
+        internal static Color ToColor(UiColor c,int[] shades)
+        {
+            int rgb=shades!=null ? shades[(int)c] : SetupPalette.ToRgb(SetupPalette.Standard,(int)c);
+            return Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb);
         }
 
         public TextScreenView()
@@ -49,7 +54,7 @@ namespace NF2BiosTool
             Func<UiColor, SolidColorBrush> brush = c =>
             {
                 SolidColorBrush b;
-                if (!brushes.TryGetValue(c, out b)) { b = new SolidColorBrush(ToColor(c)); b.Freeze(); brushes[c] = b; }
+                if (!brushes.TryGetValue(c, out b)) { b = new SolidColorBrush(ToColor(c, Screen.Shades)); b.Freeze(); brushes[c] = b; }
                 return b;
             };
             var s = Screen;
