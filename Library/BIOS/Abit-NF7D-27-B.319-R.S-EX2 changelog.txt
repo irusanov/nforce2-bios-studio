@@ -1,0 +1,125 @@
+﻿Abit-NF7D-27-B.319-R.S-EX2.BIN
+==============================
+
+[XOCT Bulgaria] NF7D OC BIOS B.319 R.S X2
+
+Changes from NF7D_27.BIN (dated 11/22/04). New BIOS date: 01/01/27.
+
+
+New settings in Setup (68)
+--------------------------
+[Chipset Settings]
+  - ROMSIP Table: Auto, ED55 Optimal, ED55 Aggressive, D65 Optimal, D65 Aggressive, 619XT Optimal, 619XT Aggressive. Default Auto
+  - Advanced: Auto, Manual. Default Manual
+
+  ROMSIP Settings:
+  - ROMSIP 48h, ROMSIP 4Ch, ROMSIP 4Dh, ROMSIP 50h, ROMSIP 65h, ROMSIP 27 (66h), ROMSIP 67h, ROMSIP 14 (68h), ROMSIP 69h, ROMSIP 6Ah, ROMSIP 23 (6Bh), ROMSIP 1A (6Ch), ROMSIP 1B (6Dh), ROMSIP 6Fh, ROMSIP 74h, ROMSIP 32, ROMSIP 33: a hex value from 00 to FF
+  - ROMSIP 11-12: Auto, 00 61, 40 69, E0 5C. Default Auto
+
+  S2K Settings:
+  - S2K WRCOUNT, S2K RDCOUNT, S2K PRCOUNT, S2K WRDATA Delay: Auto, 0 to 7. Default Auto
+  - S2K WRTORD Delay: Auto, 1, 2. Default Auto
+  - S2K RDTOWR Delay: Auto, 1 to 4. Default Auto
+  - S2K SYSDCOUT Delay: Auto, 0 to 3. Default Auto
+  - S2K SYSDCIN Delay: Auto, 0 to 15. Default Auto
+
+  SIP Delays:
+  - SIP Addr Mux Preload, SIP Data Mux Preload, SIP Addr Clock Delay, SIP Odd Clock Delay, SIP Even Clock Delay, Row Byte 5 High, Row Byte 5 Low: Auto, 0 to 7. Default Auto
+  - SIP Addr Delay, SIP Data Odd Delay, SIP Data Even Delay: Auto, 0 to 3. Default Auto
+
+[Advanced BIOS Features]
+  - Full Screen LOGO Show: Enabled, Disabled. Default Enabled
+
+[Advanced Chipset Features]
+  - HALT Disconnect, AGP Side Band Addressing: Auto, Disabled, Enabled. Default Auto
+  - AGP Controller Latency, AGP Bus Latency: Auto, 0, 32, 64, 96, 128, 192, 248. Default Auto
+
+[Memory Settings]
+  - tRCDWR, DIMM1 Drv Str A, DIMM1 Drv Str B, DIMM1 Slew Rate, DIMM2 Drv Str A, DIMM2 Drv Str B, DIMM2 Slew Rate, DIMM3 Drv Str A, DIMM3 Drv Str B, DIMM3 Slew Rate: Auto, 1 to 15. Default Auto
+  - tRC, tRFC: Auto, 1 to 31. Default Auto
+  - Command Rate: 1T, 2T. Default 1T
+  - tDOE, tRRD, tWTP, tWTR, tRTP, tRTW: Auto, 0 to 7. Default Auto
+  - tREXT: Auto, 0 to 3. Default Auto
+  - tREF: Auto, 0016 Cycles ... 4708 Cycles (31 choices). Default Auto
+  - Auto Precharge, Super Bypass, Sync Mode Bypass: Auto, Disabled, Enabled. Default Auto
+  - Data Scav. Rate: Auto, Fast, Normal. Default Auto
+
+
+Changed settings
+----------------
+  - Page SoftMenu III Setup is now OC Tweaker
+  - Page Standard CMOS Features is now Main
+  - Page PC Health Status is now HW Monitor
+
+[OC Tweaker]
+  - FSB (was External Clock)
+  - Multiplier (was Multiplier Factor): new choices x23.0, x24.0
+  - Voltage Control (was Power Supply Controller)
+  - DDR Voltage (was DDR SDRAM Voltage): new choices 2.8v, 2.9v, 3.0v
+  - Chipset Voltage: new choices 1.84, 1.90, 2.00, 2.15
+
+[Advanced BIOS Features]
+  - First Boot Device: "LAN" is now "USB (Plop)"
+  - Second Boot Device: "LAN" is now "USB (Plop)"
+  - Third Boot Device: "LAN" is now "USB (Plop)"
+
+[Advanced Chipset Features]
+  - PCI Latency Timer: moved here from PnP/PCI Configurations
+  - AGP Spread Spectrum: new choice 1.00 %
+
+[Memory Settings]
+  - Memory Timings: moved here from Advanced Chipset Features; choices are now By SPD, Manual
+  - CAS (was CAS Latency Time): moved here from Advanced Chipset Features
+  - tRCDRD (was RAS-to-CAS delay): moved here from Advanced Chipset Features
+  - tRP (was Row-precharge delay): moved here from Advanced Chipset Features
+  - tRAS (was Row-active delay): moved here from Advanced Chipset Features
+
+[OnChip PCI Device]
+  - USB Boot (was LAN Controller)
+  - PlopBoot ROM (was LAN Boot ROM)
+
+
+Settings that were hidden and now show
+--------------------------------------
+  - CPU Level 1 Cache (Advanced Chipset Features)
+  - CPU Level 2 Cache (Advanced Chipset Features)
+
+
+New defaults (Load Optimized Defaults)
+--------------------------------------
+  - Multiplier: x6.0 (was x7.5)
+  - CPU Interface: Enabled (was Disabled)
+  - CPU Core Voltage: 1.65v (was 1.825v)
+  - Drive A: None (was 1.44M, 3.5 in.)
+  - CPU Thermal-Throttling: Disabled (was 50.0 %)
+  - Enhance PCI Performance: Enabled (was Disabled)
+  - FSB Spread Spectrum: Disabled (was 0.50 %)
+  - AGP Spread Spectrum: Disabled (was 0.50 %)
+  - Onboard FDD Controller: Disabled (was Enabled)
+  - Onboard Serial Port 1: Disabled (was 3F8/IRQ4)
+  - Onboard Serial Port 2: Disabled (was 2F8/IRQ3)
+  - Onboard Parallel Port: Disabled (was 378/IRQ7)
+  - Memory Timings: By SPD (was Optimal)
+  - USB2.0 Device Compatible: Enabled (was Disabled)
+  - Audio Controller: Disabled (was Enabled)
+  - USB Boot: Disabled (was Enabled)
+  - PlopBoot ROM: Enabled (was Disabled)
+  - IEEE1394 Controller: Disabled (was Enabled)
+  - Serial ATA Controller: Disabled (was Enabled)
+
+
+Other changes
+-------------
+  - Memory initialization code (BPL): 3.19 (was 3.02)
+  - The CPU multiplier can be changed from Windows
+  - The multiplier chosen in Setup is set at startup, also on locked CPUs
+  - Command Rate from Setup is set during memory initialization
+  - Setup uses more CMOS memory. After flashing, open Setup once and save with F10
+  - Setup has tabs instead of the main menu
+  - A highlight bar marks the selected line in Setup
+  - New Setup colors
+  - Setup has its own shades of the 16 colors
+  - Startup title: NF7D OCBIOS B.319 R.S X2
+  - Name shown for unknown CPUs: AMD Athlon XP-M
+  - Plop boot manager added in place of NVIDIA Boot Agent, PXE-2.0 (build 082 V1.82)
+  - Added a splash screen

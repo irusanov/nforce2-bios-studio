@@ -1,0 +1,113 @@
+﻿MSI-K7N2-Delta2-B72-B.N435-R.S-EX1.bin
+======================================
+
+[XOCT Bulgaria] MSI K7N2 Delta2 OCBIOS 7B2 B.N435 R.S EX1
+
+Changes from W6570NMS.B72 (W6570NMS V11.7B2 031506 13:41:38, dated 03/15/06). New BIOS date: 01/01/27.
+
+
+New settings in Setup (65)
+--------------------------
+[Cell Menu]
+  - CPU Ratio: CPU Default ... x 24.0 (31 choices). Default CPU Default
+
+[Advanced > Memory Settings]
+  - Memory Timings: Auto, Manual. Default Manual
+  - tRCDWR: Auto, 1 to 15. Default Auto
+  - tRC, tRFC: Auto, 1 to 31. Default Auto
+  - tDOE, tRRD, tWTP, tWTR, tRTP, tRTW: Auto, 0 to 7. Default Auto
+  - tREXT: Auto, 0 to 3. Default Auto
+  - tREF: Auto, 0016 Cycles ... 4708 Cycles (31 choices). Default Auto
+
+  DRAM Drive & Slew:
+  - DIMM1 Drv Str A, DIMM1 Drv Str B, DIMM1 Slew Rate, DIMM2 Drv Str A, DIMM2 Drv Str B, DIMM2 Slew Rate, DIMM3 Drv Str A, DIMM3 Drv Str B, DIMM3 Slew Rate: Auto, 1 to 15. Default Auto
+  - Super Bypass, Sync Mode Bypass: Auto, Disabled, Enabled. Default Auto
+  - Data Scav. Rate: Auto, Fast, Normal. Default Auto
+
+[Advanced > Chipset Settings]
+  ROMSIP Settings:
+  - ROMSIP 48h, ROMSIP 4Ch, ROMSIP 4Dh, ROMSIP 50h, ROMSIP 65h, ROMSIP 27 (66h), ROMSIP 67h, ROMSIP 14 (68h), ROMSIP 69h, ROMSIP 6Ah, ROMSIP 23 (6Bh), ROMSIP 1A (6Ch), ROMSIP 1B (6Dh), ROMSIP 6Fh, ROMSIP 74h, ROMSIP 32, ROMSIP 33: a hex value from 00 to FF
+  - ROMSIP 11-12: Auto, 00 61, 40 69, E0 5C. Default Auto
+
+  S2K Settings:
+  - S2K WRCOUNT, S2K RDCOUNT, S2K PRCOUNT, S2K WRDATA Delay: Auto, 0 to 7. Default Auto
+  - S2K WRTORD Delay: Auto, 1, 2. Default Auto
+  - S2K RDTOWR Delay: Auto, 1 to 4. Default Auto
+  - S2K SYSDCOUT Delay: Auto, 0 to 3. Default Auto
+  - S2K SYSDCIN Delay: Auto, 0 to 15. Default Auto
+
+  SIP Delays:
+  - SIP Addr Mux Preload, SIP Data Mux Preload, SIP Addr Clock Delay, SIP Odd Clock Delay, SIP Even Clock Delay, Row Byte 5 High, Row Byte 5 Low: Auto, 0 to 7. Default Auto
+  - SIP Addr Delay, SIP Data Odd Delay, SIP Data Even Delay: Auto, 0 to 3. Default Auto
+  - CPU Disconnect, HALT Disconnect: Auto, Disabled, Enabled. Default Auto
+  - AGP Controller Latency, AGP Bus Latency: Auto, 0, 32, 64, 96, 128, 192, 248. Default Auto
+
+
+Changed settings
+----------------
+  - Page Standard CMOS Features is now Main
+  - Page Advanced Chipset Features is now Advanced
+  - Page Power Management Setup is now Power
+  - Page H/W Monitor is now HW Monitor
+
+[Cell Menu]
+  - CPU FSB Frequency (was Adjust CPU FSB Frequency)
+  - DRAM Freq (FSB:DRAM) (was Adjust DRAM Freq(FSB:DRAM))
+  - CAS (was CAS Latency)
+  - tRCDRD (was T(RCD))
+  - tRP (was T(RP))
+  - tRAS (was T(RAS))
+
+[Advanced]
+  - FSB Spread Spectrum: moved here from Cell Menu
+  - AGP Spread Spectrum: moved here from Cell Menu
+
+[Power]
+  - Power Management: new choice Disable
+
+
+Settings that were hidden and now show
+--------------------------------------
+  - NV/ATI Speed Up (Cell Menu)
+  - PCI Clock Auto Detect (Cell Menu)
+  - DDR400 Patch (Cell Menu)
+  - Small Logo(EPA) Show (Advanced BIOS Features)
+  - USB Park Mode (Advanced)
+  - USB Perf Mode (Advanced)
+  - ACPI function (Power)
+  - Power Status Led (Power)
+  - Shutdown Temperature (HW Monitor)
+
+
+New defaults (Load Optimized Defaults)
+--------------------------------------
+  - CPU Interface: Aggressive (was Optimal)
+  - NV/ATI Speed Up: Disabled (was Auto)
+  - Drive A: None (was 1.44M, 3.5 in.)
+  - Full Screen LOGO Show: Disabled (was Enabled)
+  - Small Logo(EPA) Show: Disabled (was Enabled)
+  - USB Park Mode: Disabled (was Enabled)
+  - FSB Spread Spectrum: Disabled (was 0.50 %)
+  - Onboard FDC Controller: Disabled (was Enabled)
+  - Onboard Serial Port 1: Disabled (was 3F8/IRQ4)
+  - Onboard Parallel Port: Disabled (was 378/IRQ7)
+  - AC97 Audio: Disabled (was Auto)
+  - MAC Lan(nVIDIA): Disabled (was Auto)
+  - VIA OnBoard 1394: Disabled (was Enabled)
+
+
+No longer in Setup
+------------------
+  - Adjust CPU Ratio (was on Cell Menu)
+
+
+Other changes
+-------------
+  - The CPU multiplier can be changed from Windows
+  - The multiplier chosen in Setup is set at startup, also on locked CPUs
+  - Setup uses more CMOS memory. After flashing, open Setup once and save with F10
+  - Setup has tabs instead of the main menu
+  - A highlight bar marks the selected line in Setup
+  - New Setup colors
+  - Setup has its own shades of the 16 colors
+  - Name shown for unknown CPUs: AMD Athlon XP-M

@@ -1,0 +1,149 @@
+﻿DFI-LPB-N24LDB24-B.319-R.S-EX1.BIN
+==================================
+
+Changes from N24LDB24.BIN (dated 11/24/04). New BIOS date: 01/01/27.
+
+
+New settings in Setup (48)
+--------------------------
+[Chipset Settings]
+  - ROMSIP Table: Auto, ED55 Optimal, ED55 Aggressive, D65 Optimal, D65 Aggressive, 619XT Optimal, 619XT Aggressive. Default Auto
+  - Advanced: Auto, Manual. Default Manual
+
+  ROMSIP Settings:
+  - ROMSIP 48h, ROMSIP 4Ch, ROMSIP 4Dh, ROMSIP 50h, ROMSIP 65h, ROMSIP 27 (66h), ROMSIP 67h, ROMSIP 14 (68h), ROMSIP 69h, ROMSIP 6Ah, ROMSIP 23 (6Bh), ROMSIP 1A (6Ch), ROMSIP 1B (6Dh), ROMSIP 6Fh, ROMSIP 74h, ROMSIP 32, ROMSIP 33: a hex value from 00 to FF
+  - ROMSIP 11-12: Auto, 00 61, 40 69, E0 5C. Default Auto
+
+  S2K Settings:
+  - S2K WRCOUNT, S2K RDCOUNT, S2K PRCOUNT, S2K WRDATA Delay: Auto, 0 to 7. Default Auto
+  - S2K WRTORD Delay: Auto, 1, 2. Default Auto
+  - S2K RDTOWR Delay: Auto, 1 to 4. Default Auto
+  - S2K SYSDCOUT Delay: Auto, 0 to 3. Default Auto
+  - S2K SYSDCIN Delay: Auto, 0 to 15. Default Auto
+
+  SIP Delays:
+  - SIP Addr Mux Preload, SIP Data Mux Preload, SIP Addr Clock Delay, SIP Odd Clock Delay, SIP Even Clock Delay, Row Byte 5 High, Row Byte 5 Low: Auto, 0 to 7. Default Auto
+  - SIP Addr Delay, SIP Data Odd Delay, SIP Data Even Delay: Auto, 0 to 3. Default Auto
+
+[Advanced Chipset Features]
+  - HALT Disconnect, AGP Side Band Addressing: Auto, Disabled, Enabled. Default Auto
+  - AGP Bus Latency, PCI Bus Latency: Auto, 0, 32, 64, 96, 128, 192, 248. Default Auto
+
+[Memory Settings]
+  - Command Rate: 1T, 2T. Default 1T
+  - tREF: Auto, 0016 Cycles ... 4708 Cycles (31 choices). Default Auto
+  - DIMM1 Drive Strength B, DIMM2 Drive Strength B, DIMM3 Drive Strength B: Auto, 1 to 15. Default Auto
+  - Auto Precharge: Auto, Disabled, Enabled. Default Auto
+
+
+Changed settings
+----------------
+  - Page Genie BIOS Setting is now OC Tweaker
+  - Page Standard CMOS Features is now Main
+  - Page PC Health Status is now HW Monitor
+
+[OC Tweaker]
+  - Current CPU Frequency (was Current CPU Frequency is)
+  - Clock Settings (was ======= CPU/DRAM Clock Setting =======)
+  - Current DDR Frequency (was Current DDR Frequency is)
+  - Voltage Control (was ======= OverClocking Control =======)
+
+[Advanced BIOS Features]
+  - Full Screen LOGO Show: moved here from OC Tweaker
+
+[Advanced Chipset Features]
+  - CPU L1 Cache: moved here from Advanced BIOS Features
+  - CPU L2 Cache: moved here from Advanced BIOS Features
+  - AGP Controller Latency (was AGP Latency): moved here from PnP/PCI Configurations
+  - CPU Clock Spread Spectrum: moved here from OC Tweaker
+  - AGP Clock Spread Spectrum: moved here from OC Tweaker
+
+[Integrated Peripherals]
+  - nVidia Lan Chip Control: moved here from OC Tweaker
+  - nVidia Lan MAC Address: moved here from OC Tweaker
+  - IEEE1394 Chip Control: moved here from OC Tweaker
+  - RTM Lan Device Control: moved here from OC Tweaker
+  - RTM Lan Boot ROM: moved here from OC Tweaker
+  - Sil3114 S-ATA Control: moved here from OC Tweaker
+
+[Memory Settings]
+  - System Performance: moved here from Advanced Chipset Features
+  - CPU Interface: moved here from Advanced Chipset Features
+  - Memory Timings: moved here from Advanced Chipset Features
+  - CAS (was CAS Latency): moved here from Advanced Chipset Features
+  - TRCDRD (was T(RCD-Read)): moved here from Advanced Chipset Features
+  - TRCDRW (was T(RCD-Write)): moved here from Advanced Chipset Features
+  - TRP (was T(RP)): moved here from Advanced Chipset Features
+  - TRAS (was T(RAS)): moved here from Advanced Chipset Features
+  - TRC (was T(RC)): moved here from Advanced Chipset Features
+  - TRFC (was T(RFC)): moved here from Advanced Chipset Features
+  - TDOE (was T(DOE)): moved here from Advanced Chipset Features
+  - TRRD (was T(RRD)): moved here from Advanced Chipset Features
+  - TW2P (was T(W2P)): moved here from Advanced Chipset Features
+  - TW2R (was T(W2R)): moved here from Advanced Chipset Features
+  - TREXT (was T(REXT)): moved here from Advanced Chipset Features
+  - TR2P (was T(R2P)): moved here from Advanced Chipset Features
+  - TR2W (was T(R2W)): moved here from Advanced Chipset Features
+  - DIMM1 Drive Strength A (was DIMM1 Driving Strength): moved here from Advanced Chipset Features
+  - DIMM1 Drive Slew Rate (was DIMM1 Driving Slew Rate): moved here from Advanced Chipset Features
+  - DIMM2 Drive Strength A (was DIMM2 Driving Strength): moved here from Advanced Chipset Features
+  - DIMM2 Drive Slew Rate (was DIMM2 Driving Slew Rate): moved here from Advanced Chipset Features
+  - DIMM3 Drive Strength A (was DIMM3 Driving Strength): moved here from Advanced Chipset Features
+  - DIMM3 Drive Slew Rate (was DIMM3 Driving Slew Rate): moved here from Advanced Chipset Features
+  - Super Bypass (was SuperBypass): moved here from Advanced Chipset Features
+  - Sync Mode Memory Bypass: moved here from Advanced Chipset Features
+  - Data Scavenged Rate: moved here from Advanced Chipset Features
+
+
+Settings that were hidden and now show
+--------------------------------------
+  - Latest Auto Backup Config (OC Profiles)
+  - === User Defined Config 1 === (OC Profiles)
+  - Config 1 (OC Profiles)
+  - ROW 1-2 (OC Profiles)
+  - ROW 1-3 (OC Profiles)
+  - === User Defined Config 2 === (OC Profiles)
+  - Config 2 (OC Profiles)
+  - ROW 2-2 (OC Profiles)
+  - ROW 2-3 (OC Profiles)
+  - === User Defined Config 3 === (OC Profiles)
+  - Config 3 (OC Profiles)
+  - ROW 3-2 (OC Profiles)
+  - ROW 3-3 (OC Profiles)
+  - === User Defined Config 4 === (OC Profiles)
+  - Config 4 (OC Profiles)
+  - ROW 4-2 (OC Profiles)
+  - ROW 4-3 (OC Profiles)
+
+
+New defaults (Load Optimized Defaults)
+--------------------------------------
+  - Drive A: None (was 1.44M, 3.5 in.)
+  - Small Logo(EPA) Show: Disabled (was Enabled)
+  - CPU Thermal-Throttling: Disabled (was 50.0 %)
+  - nVidia Lan Chip Control: Disabled (was Enabled)
+  - IEEE1394 Chip Control: Disabled (was Enabled)
+  - RTM Lan Device Control: Disabled (was Enabled)
+  - CPU Interface: Aggressive (was Optimal)
+  - Onboard FDC Controller: Disabled (was Enabled)
+  - Onboard Serial Port 1: Disabled (was 3F8/IRQ4)
+  - Onboard Parallel Port: Disabled (was 378/IRQ7)
+  - ALC-650 AC97 Audio: Disabled (was Auto)
+
+
+No longer in Setup
+------------------
+  - ======= Onboard Device Control ======= (was on Genie BIOS Setting)
+  - Command Per Clock (was on Advanced Chipset Features)
+
+
+Other changes
+-------------
+  - The CPU multiplier can be changed from Windows
+  - The multiplier chosen in Setup is set at startup, also on locked CPUs
+  - Setup uses more CMOS memory. After flashing, open Setup once and save with F10
+  - Setup has tabs instead of the main menu
+  - A highlight bar marks the selected line in Setup
+  - New Setup colors
+  - Setup has its own shades of the 16 colors
+  - Name shown for unknown CPUs: AMD Athlon XP-M

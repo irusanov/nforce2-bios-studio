@@ -1,0 +1,81 @@
+﻿EPoX-RDA6PP-5215-B.319-R.ED55-EX1.BIN
+=====================================
+
+[XOCT Bulgaria] EPoX 8RDA6+ Pro OCBIOS B.319 R.ED55 EX1
+
+Changes from 8RPP5215.BIN (02/15/2005 For nForce2-MCP2S Chipset, dated 02/15/05). New BIOS date: 01/01/27.
+
+
+New settings in Setup (66)
+--------------------------
+[Advanced > Memory Settings]
+  - Memory Timings: Auto, Manual. Default Manual
+  - tRCDWR: Auto, 1 to 15. Default Auto
+  - tRC, tRFC: Auto, 1 to 31. Default Auto
+  - tDOE, tRRD, tWTP, tWTR, tRTP, tRTW: Auto, 0 to 7. Default Auto
+  - tREXT: Auto, 0 to 3. Default Auto
+  - tREF: Auto, 0016 Cycles ... 4708 Cycles (31 choices). Default Auto
+  - Command Rate: 1T, 2T. Default 1T
+
+  DRAM Drive & Slew:
+  - DIMM1 Drv Str A, DIMM1 Drv Str B, DIMM1 Slew Rate, DIMM2 Drv Str A, DIMM2 Drv Str B, DIMM2 Slew Rate, DIMM3 Drv Str A, DIMM3 Drv Str B, DIMM3 Slew Rate: Auto, 1 to 15. Default Auto
+  - Super Bypass, Sync Mode Bypass: Auto, Disabled, Enabled. Default Auto
+  - Data Scav. Rate: Auto, Fast, Normal. Default Auto
+
+[Advanced > Chipset Settings]
+  ROMSIP Settings:
+  - ROMSIP 48h, ROMSIP 4Ch, ROMSIP 4Dh, ROMSIP 50h, ROMSIP 65h, ROMSIP 27 (66h), ROMSIP 67h, ROMSIP 14 (68h), ROMSIP 69h, ROMSIP 6Ah, ROMSIP 23 (6Bh), ROMSIP 1A (6Ch), ROMSIP 1B (6Dh), ROMSIP 6Fh, ROMSIP 74h, ROMSIP 32, ROMSIP 33: a hex value from 00 to FF
+  - ROMSIP 11-12: Auto, 00 61, 40 69, E0 5C. Default Auto
+
+  S2K Settings:
+  - S2K WRCOUNT, S2K RDCOUNT, S2K PRCOUNT, S2K WRDATA Delay: Auto, 0 to 7. Default Auto
+  - S2K WRTORD Delay: Auto, 1, 2. Default Auto
+  - S2K RDTOWR Delay: Auto, 1 to 4. Default Auto
+  - S2K SYSDCOUT Delay: Auto, 0 to 3. Default Auto
+  - S2K SYSDCIN Delay: Auto, 0 to 15. Default Auto
+
+  SIP Delays:
+  - SIP Addr Mux Preload, SIP Data Mux Preload, SIP Addr Clock Delay, SIP Odd Clock Delay, SIP Even Clock Delay, Row Byte 5 High, Row Byte 5 Low: Auto, 0 to 7. Default Auto
+  - SIP Addr Delay, SIP Data Odd Delay, SIP Data Even Delay: Auto, 0 to 3. Default Auto
+  - CPU Disconnect, HALT Disconnect: Auto, Disabled, Enabled. Default Auto
+  - AGP Controller Latency, AGP Bus Latency: Auto, 0, 32, 64, 96, 128, 192, 248. Default Auto
+
+[Advanced Chipset Features]
+  - AGP Side Band Addressing: Auto, Disabled, Enabled. Default Auto
+
+
+Changed settings
+----------------
+  - Page Power BIOS Features is now OC Tweaker
+
+[OC Tweaker]
+  - System Performance: moved here from Advanced Chipset Features
+  - CPU Clock Ratio: moved here from Advanced Chipset Features
+  - FSB Frequency: moved here from Advanced Chipset Features
+  - CPU Interface: moved here from Advanced Chipset Features
+  - Memory Frequency: moved here from Advanced Chipset Features
+  - Resulting Frequency: moved here from Advanced Chipset Features
+  - Memory Timings: moved here from Advanced Chipset Features
+  - CAS Latency: moved here from Advanced Chipset Features
+  - T(RCD): moved here from Advanced Chipset Features
+  - T(RP): moved here from Advanced Chipset Features
+  - T(RAS): moved here from Advanced Chipset Features
+  - Memory Auto Precharge: moved here from Advanced Chipset Features
+  - CPU Core Voltage (was CPU Voltage Regulator)
+  - DIMM Voltage (was DIMM Voltage Regulator)
+  - AGP Voltage (was AGP Voltage Regulator)
+  - Chipset Voltage (was Chipset Voltage Regulator)
+
+
+Other changes
+-------------
+  - Memory initialization code (BPL): 3.19 (was NVMM 4.34 (03/23/04))
+  - Chipset timing tables (ROMSIP): all 6 changed
+  - The CPU multiplier can be changed from Windows
+  - The multiplier chosen in Setup is set at startup, also on locked CPUs
+  - Command Rate from Setup is set during memory initialization
+  - Setup uses more CMOS memory. After flashing, open Setup once and save with F10
+  - A highlight bar marks the selected line in Setup
+  - New Setup colors
+  - Setup has its own shades of the 16 colors
+  - Name shown for unknown CPUs: AMD Athlon XP-M
