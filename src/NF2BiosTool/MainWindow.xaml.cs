@@ -68,7 +68,8 @@ namespace NF2BiosTool
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
 
-            Title = string.Format("nForce2 BIOS Studio {0}", typeof(MainWindow).Assembly.GetName().Version.ToString(3));
+            Title = "nForce2 BIOS Studio " + AboutWindow.AppVersion;
+            SidebarVersion.Text = "v" + AboutWindow.AppVersion;
 
             ScanBplLibrary();
             CreateRomsipEditor();
@@ -490,6 +491,11 @@ namespace NF2BiosTool
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
             }
             catch (Exception ex) { ShowError("Open user guide", ex); }
+        }
+
+        private void About_Click(object sender, RoutedEventArgs e)
+        {
+            new AboutWindow { Owner = this }.ShowDialog();
         }
 
         private void Link_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)

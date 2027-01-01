@@ -104,8 +104,9 @@ first (*Apply and save*) or leave them out (*Save without them*). Closing with u
   two icon buttons, *Setup preview* (eye: the [setup screens](#setup-screen) of the open BIOS, Award or AMI) and *Run real setup*
   (play: the [real setup](#real-setup), Award only), the theme button, *Save* and *Save As...*.
   Before a BIOS is open it has *Guide* and the log button instead.
-- **Left menu:** the pages in the table below, *Modding guide* (the offline user guide), and at the bottom *Discard changes*
-  and *Activity log*, which shows or hides the log. The bar above the log resizes it.
+- **Left menu:** the pages in the table below, *Modding guide* (the offline user guide), and at the bottom *Discard changes*,
+  *Activity log*, which shows or hides the log, *About* (version, links, credits and license), and the app's version. The bar
+  above the log resizes it.
 - **Status bar:** *No changes* or *Modified, not saved*, and the free module space. When the image can't be saved it says why.
 
 | Group | Page | What it does |

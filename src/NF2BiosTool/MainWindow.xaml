@@ -89,6 +89,10 @@
                                     ToolTip="Discard all changes and reload the image as opened" />
                             <ToggleButton x:Name="LogToggle" Style="{StaticResource NavToggle}" Tag="&#xE756;" Content="Activity log"
                                           Click="PanelToggle_Click" ToolTip="Show or hide the activity log" />
+                            <Button x:Name="AboutButton" Style="{StaticResource NavAction}" Tag="&#xE946;" Content="About" Click="About_Click"
+                                    ToolTip="Version, links, credits and license" />
+                            <TextBlock x:Name="SidebarVersion" FontSize="11" HorizontalAlignment="Center" Margin="0,4,0,2"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
                         </StackPanel>
                     </Border>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
