@@ -69,7 +69,7 @@ namespace NF2BiosTool
             catch (UnauthorizedAccessException) { }
 
             Title = "nForce2 BIOS Studio " + AboutWindow.AppVersion;
-            SidebarVersion.Text = "v" + AboutWindow.AppVersion;
+            VersionText.Text = "v" + AboutWindow.AppVersion;
 
             ScanBplLibrary();
             CreateRomsipEditor();

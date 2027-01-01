@@ -144,7 +144,20 @@ namespace NF2BiosTool.Core
             bios.LoadLateCarriers();
             if (bios.SystemModule != null && RomsipProfiles.Detect(bios.SystemModule.GetData(), bios.image).Shifted)
                 bios.Warnings.Add("The ROMSIP profiles in this image were added by an older version, which wrote their tables 7 bytes off on this board. Do not flash this file with a profile selected. Save will repair it.");
+            bios.RepairTexts();
             return bios;
+        }
+
+        /// <summary>See TweaksMenu.MoveEmptyText. The image counts as modified then.</summary>
+        private void RepairTexts()
+        {
+            var texts = Modules.FirstOrDefault(m => m.TypeId == 0x4029);
+            byte[] repaired;
+            try { repaired = texts == null ? null : TweaksMenu.RepairEmptyText(texts.GetData()); }
+            catch (Exception) { return; }          // damaged module, reported elsewhere
+            if (repaired == null) return;
+            texts.SetData(repaired);
+            Warnings.Add("An older version of this program overwrote the empty text of this Setup, so lines without a value show stray characters such as [~`]. Repaired here: save the image and flash the new file.");
         }
 
         /// <summary>The image as stored: no in-memory table ROMs for the late hook's settings.</summary>

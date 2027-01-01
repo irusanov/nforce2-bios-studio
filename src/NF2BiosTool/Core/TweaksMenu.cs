@@ -992,6 +992,11 @@ namespace NF2BiosTool.Core
             // The group's table is the last thing in the file (as this method leaves it): put the new strings where it
             // is and the grown table after them, instead of leaving an old copy of the table behind on every call.
             bool tableLast = gp != 0 && gp + 2 + 2 * count == lang.Length;
+            if (group == LastGroup(lang))
+            {
+                lang = (byte[])lang.Clone();
+                MoveEmptyText(lang);
+            }
             var data = new List<byte>(tableLast ? lang.Take(gp) : lang);
             var offsets = new List<int>();
             foreach (var e in entries)
@@ -1038,6 +1043,42 @@ namespace NF2BiosTool.Core
             for (int i = 0; i < entries.Count; i++) PutW(result, gp + 2 + 2 * (count + i), offsets[i]);
             PutW(result, gp, count + entries.Count);
             return result;
+        }
+
+        /// <summary>
+        /// The pointer of the last group is 0 in a stock module, and so is what follows it. On boards with 15 groups (Gigabyte 7N400 Pro2)
+        /// the BIOS's own empty text starts right there: with a table in that group, every menu entry and info line without a value shows the two bytes
+        /// of its address as text ("[~`]"). Points such entries to the zeros behind the pointer, in place. False if there was nothing to move.
+        /// </summary>
+        internal static bool MoveEmptyText(byte[] lang)
+        {
+            if (lang == null || lang.Length < 0x14) return false;
+            int last = W(lang, 0x10), slot = 0x12 + 2 * last, empty = slot + 2;
+            if (empty >= lang.Length || lang[empty] != 0) return false;
+            bool moved = false;
+            for (int g = 0; g < last; g++)
+            {
+                int table = W(lang, 0x12 + 2 * g);
+                if (table <= slot || table + 2 > lang.Length || table + 2 + 2 * W(lang, table) > lang.Length) continue;
+                for (int i = 0; i < W(lang, table); i++)
+                {
+                    int at = table + 2 + 2 * i, text = W(lang, at);
+                    if (text != slot && text != slot + 1) continue;
+                    PutW(lang, at, empty);
+                    moved = true;
+                }
+            }
+            return moved;
+        }
+
+        /// <summary>Repairs a module where older versions put the group's table without moving the empty text. Null if it is fine.</summary>
+        internal static byte[] RepairEmptyText(byte[] lang)
+        {
+            if (lang == null || lang.Length < 0x14) return null;
+            int slot = 0x12 + 2 * LastGroup(lang);
+            if (slot + 2 > lang.Length || W(lang, slot) == 0) return null;
+            var copy = (byte[])lang.Clone();
+            return MoveEmptyText(copy) ? copy : null;
         }
 
         #endregion

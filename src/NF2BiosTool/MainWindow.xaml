@@ -91,8 +91,6 @@
                                           Click="PanelToggle_Click" ToolTip="Show or hide the activity log" />
                             <Button x:Name="AboutButton" Style="{StaticResource NavAction}" Tag="&#xE946;" Content="About" Click="About_Click"
                                     ToolTip="Version, links, credits and license" />
-                            <TextBlock x:Name="SidebarVersion" FontSize="11" HorizontalAlignment="Center" Margin="0,4,0,2"
-                                       Foreground="{DynamicResource TextMutedBrush}" />
                         </StackPanel>
                     </Border>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -1008,6 +1006,9 @@
         <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderDefaultBrush}" BorderThickness="0,1,0,0" Padding="14,0">
             <DockPanel VerticalAlignment="Center">
                 <TextBlock x:Name="FreeSpaceText" DockPanel.Dock="Right" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                <TextBlock x:Name="VersionText" DockPanel.Dock="Left" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                <Border DockPanel.Dock="Left" Width="1" Height="12" Margin="10,0" VerticalAlignment="Center"
+                        Background="{DynamicResource BorderStrongBrush}" />
                 <TextBlock x:Name="StatusText" Text="Ready" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
             </DockPanel>
         </Border>

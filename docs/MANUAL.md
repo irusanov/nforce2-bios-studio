@@ -105,9 +105,9 @@ first (*Apply and save*) or leave them out (*Save without them*). Closing with u
   (play: the [real setup](#real-setup), Award only), the theme button, *Save* and *Save As...*.
   Before a BIOS is open it has *Guide* and the log button instead.
 - **Left menu:** the pages in the table below, *Modding guide* (the offline user guide), and at the bottom *Discard changes*,
-  *Activity log*, which shows or hides the log, *About* (version, links, credits and license), and the app's version. The bar
-  above the log resizes it.
-- **Status bar:** *No changes* or *Modified, not saved*, and the free module space. When the image can't be saved it says why.
+  *Activity log*, which shows or hides the log, and *About* (version, links, credits and license). The bar above the log
+  resizes it.
+- **Status bar:** the app's version, *No changes* or *Modified, not saved*, and the free module space. When the image can't be saved it says why.
 
 | Group | Page | What it does |
 |---|---|---|
@@ -1042,7 +1042,8 @@ startup, before Setup opens and before the OS loads, also on a locked CPU. On an
 - After the switch the CPU speed that the BIOS measured is corrected, for the system summary and Setup. On Abit
   and EPoX boards the multiplier next to it ("2000MHz (200x10.0)") is calculated from the MHz and the FSB instead of the startup multiplier. The first line of the startup screen is printed
   before the switch and still shows the startup speed. After standby (S3) the CPU runs at its startup multiplier. The Vcore must already suit the choice, the patch does not change it.
-- Not available without the usual table of 150 POST tasks (Gigabyte 7N400 Pro2).
+- Not available without the usual 150 POST tasks. The Gigabyte 7N400 Pro2 has them in two tables and uses 5Eh itself, so there the second command is sent from the empty 5Fh. It has no multiplier
+  setting of its own and gets "CPU Multiplier". Simulated on the stock image and a modified one, not flashed yet.
 - Tested on an AN7 with a multiplier-locked Barton (11x to 9x and 10x), the corrected speed too. The corrected multiplier next to it and all other boards were only simulated so far.
 
 - Source: `Tests/MultiplierSmi.asm`. `Tests/GenerateMultiplier.py` (needs nasm) turns it into `Core/MultiplierSmi.g.cs`.
@@ -1295,6 +1296,8 @@ move the records themselves; a page holds at most 64 (AN7) or 128 items.
 - **Strings:** a changed label, option list or help text is appended to `_EN_CODE.BIN` as an entry of its last string
   group (0Bh on NF7; stock v27 has that slot empty, so a new group table is made at the end of the file). Options are one entry, NUL-separated and padded to one width, as the stock lists are; help
   lines are separated by 0Bh. The group's pointer table moves to the end of the file once it runs out of room.
+- **Stray characters such as [~`] on a Gigabyte 7N400 Pro2:** up to January 1, 2027 the first added text (renamed item, label line, new setting) overwrote the
+  BIOS's own empty text, so menu entries and lines without a value showed these characters. Opening such an image repairs it, and the tool says so. Save it and flash the new file.
 - **Option ROM:** the `$NFT` table after the generic POST routine: per setting, CMOS index and mask, the register
   writes and an optional lookup table. The code before the table is kept byte for byte; the table, size byte and
   checksum are rebuilt (the template round-trips byte-identically).
@@ -1521,7 +1524,7 @@ settings, moved pages, patches, tabs and the Setup extension in it. For AMI imag
 - **Known gaps in the startup:** the summary says *Unknown Flash Type*. A step of the
   startup that needs a missing chip is left out; hold the mouse over the line under the screen to see which. If the startup code isn't
   recognized or stops, setup opens without it, and then has no processor speed and memory size.
-- **Checked** on 22 images: NF7, AN7, DFI LANParty, EPoX 8RDA (256 KB), 8rd34729 and 8RPP5215 (512 KB) and ASUS A7N8X-E with its tabs, stock and modified. On the pages of the
+- **Checked** on 24 images: NF7, AN7, DFI LANParty, Gigabyte 7N400 Pro2, EPoX 8RDA (256 KB), 8rd34729 and 8RPP5215 (512 KB) and ASUS A7N8X-E with its tabs, stock and modified. On the pages of the
   boards without tabs the values match the drawn setup screen, except for the processor lines above, the
   memory size, greyed memory timings (the BIOS fills them in) and lines setup hides on its own. A BIOS
   whose setup code is built differently is refused with a message.

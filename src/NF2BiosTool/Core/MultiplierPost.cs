@@ -10,7 +10,9 @@ namespace NF2BiosTool.Core
     ///   2Eh: after the BIOS measured the CPU clock and took the FSB from it (29h). It divides by the startup multiplier, so an
     ///        earlier switch would give a wrong FSB. The SMM code is in place since task 1Dh. Older versions used 2Ah, but the AN7
     ///        can restart the board in task 2Dh, and the attempt then looked like one that hung.
-    ///   5Eh: after the memory test, before the keyboard can open Setup. The switch counts as survived.
+    ///   5Eh: after the memory test, before the keyboard can open Setup. The switch counts as survived. Gigabyte uses this task
+    ///        itself; there it is the next one, which is empty.
+    /// The Gigabyte 7N400 Pro2 has the same tasks in two tables, 1 to 127 and 130 to 150, each with its own call of the dispatcher.
     /// The handler marks a running attempt in a CMOS bit. The BIOS copied CMOS to ss:[bp+index] in task 02h and
     /// writes that copy back later, so the stub also clears the bit there.
     /// The stub takes the last 16 bytes of the E000 half, which all other patches leave alone. PaddingEnd keeps them out of their
@@ -19,7 +21,9 @@ namespace NF2BiosTool.Core
     public static class MultiplierPost
     {
         private const int Stub = 0xFFF0, StubLength = 13;
-        private const int SwitchTask = 0x2E, OldSwitchTask = 0x2A, SurvivedTask = 0x5E, TaskCount = 150;
+        private const int SwitchTask = 0x2E, OldSwitchTask = 0x2A, TaskCount = 150;
+        private static readonly int[] SurvivedTasks = { 0x5E, 0x5F };
+        private const int SplitAt = 127, SplitResume = 130;
 
         /// <summary>End of the FFh padding of the E000 half: below the stub if there is one.</summary>
         internal static int PaddingEnd(byte[] sys)
@@ -59,7 +63,7 @@ namespace NF2BiosTool.Core
             int table;
             string reason = FindTable(sys, out table);
             if (reason != null || HasStub(sys)) return reason;
-            if (!Empty(sys, Slot(table, SwitchTask)) || !Empty(sys, Slot(table, SurvivedTask))) return "the POST tasks it needs are in use.";
+            if (!Empty(sys, Slot(table, SwitchTask)) || SurvivedSlot(sys, table) < 0) return "the POST tasks it needs are in use.";
             for (int i = Stub; i < 0x10000; i++)
                 if (sys[i] != 0xFF) return "the end of the E000 half of the system BIOS is in use.";
             return null;
@@ -70,7 +74,7 @@ namespace NF2BiosTool.Core
         {
             int table;
             return HasStub(sys) && FindTable(sys, out table) == null &&
-                   Word(sys, Slot(table, SwitchTask)) == Stub && Word(sys, Slot(table, SurvivedTask)) == Stub &&
+                   Word(sys, Slot(table, SwitchTask)) == Stub && SurvivedTasks.Any(t => Word(sys, Slot(table, t)) == Stub) &&
                    sys.Skip(Stub).Take(StubLength).SequenceEqual(Build(port, index, bit));
         }
 
@@ -82,10 +86,11 @@ namespace NF2BiosTool.Core
             if (HasStub(sys)) throw new InvalidOperationException("The startup hook of the multiplier patch is already installed.");
             int table;
             FindTable(sys, out table);
-            var tasks = new[] { Word(sys, Slot(table, SwitchTask)), Word(sys, Slot(table, SurvivedTask)) };
+            int survived = SurvivedSlot(sys, table);
+            var tasks = new[] { Word(sys, Slot(table, SwitchTask)), Word(sys, survived) };
             Build(port, index, bit).CopyTo(sys, Stub);
             SetWord(sys, Slot(table, SwitchTask), Stub);
-            SetWord(sys, Slot(table, SurvivedTask), Stub);
+            SetWord(sys, survived, Stub);
             SetLine(sys, true);
             return tasks;
         }
@@ -101,7 +106,8 @@ namespace NF2BiosTool.Core
                 if (task < 0x1000 || !IsReturn(sys, task)) throw new InvalidOperationException("The startup hook can't be removed: the original POST tasks are not known.");
             foreach (int task in new[] { SwitchTask, OldSwitchTask })
                 if (Word(sys, Slot(table, task)) == Stub) SetWord(sys, Slot(table, task), tasks[0]);
-            if (Word(sys, Slot(table, SurvivedTask)) == Stub) SetWord(sys, Slot(table, SurvivedTask), tasks[1]);
+            foreach (int task in SurvivedTasks)
+                if (Word(sys, Slot(table, task)) == Stub) SetWord(sys, Slot(table, task), tasks[1]);
             for (int i = Stub; i < Stub + StubLength; i++) sys[i] = 0xFF;
             SetLine(sys, false);
         }
@@ -247,7 +253,36 @@ namespace NF2BiosTool.Core
             var post = LateHook.Detect(sys);
             table = post.Table;
             if (table < 0) return post.Reason + ".";
-            return post.FirstTask == 1 && post.Tasks == TaskCount ? null : "its POST task table has a different layout.";
+            if (post.FirstTask == 1 && post.Tasks == TaskCount) return null;
+            if (post.FirstTask == SplitResume && post.Tasks == TaskCount - SplitResume + 1)
+            {
+                table = FirstTable(sys, post.Dispatcher);
+                if (table >= 0) return null;
+            }
+            return "its POST task table has a different layout.";
+        }
+
+        /// <summary>The table with tasks 1 to 127: mov cx,1 / nop / mov di,table / call dispatcher. -1 if it is not there once.</summary>
+        private static int FirstTable(byte[] sys, int dispatcher)
+        {
+            int found = -1;
+            for (int i = 0; i + 10 <= 0x10000; i++)
+            {
+                if (sys[i] != 0xB9 || Word(sys, i + 1) != 1 || sys[i + 3] != 0x90 || sys[i + 4] != 0xBF || sys[i + 7] != 0xE8) continue;
+                int target = (i + 10 + Word(sys, i + 8)) & 0xFFFF, table = Word(sys, i + 5), n = 0;
+                if (target > dispatcher || dispatcher - target > 0x30) continue;
+                while (table + 2 * n + 2 <= 0x10000 && Word(sys, table + 2 * n) != 0) n++;
+                if (n != SplitAt) continue;
+                if (found >= 0) return -1;
+                found = table;
+            }
+            return found;
+        }
+
+        /// <summary>The slot of the first empty task after the memory test, -1 if none is.</summary>
+        private static int SurvivedSlot(byte[] sys, int table)
+        {
+            return SurvivedTasks.Select(t => Slot(table, t)).Where(s => Empty(sys, s)).DefaultIfEmpty(-1).First();
         }
 
         private static int Slot(int table, int task) { return table + 2 * (task - 1); }

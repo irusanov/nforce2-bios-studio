@@ -27,6 +27,8 @@ It also shows current values on a page, with made-up registers and the ROMSIP ta
 
 `ImageRegression.exe multiplier <images>` checks the CPU multiplier patch on any unpatched Award images: added, saved, read again, with the board's own Setup item where it has one, and removed. EPoX 8RPP5215 images use the protected mode variant (`PMODE` in `MultiplierSmi.asm`).
 
+`ImageRegression.exe gigabyte <images>` checks Gigabyte 7N400 Pro2 images: a new text leaves the BIOS's own empty text alone, an image where an older version overwrote it is repaired on opening, and "CPU Multiplier" is added, chosen and saved in the board's own setup, read by the startup, and removed.
+
 `ImageRegression.exe msimultiplier <images>` checks the longer multiplier list on MSI K7N2 images (`Core/MultiplierListMsi.cs`): made longer, chosen and saved in the board's own setup, read by the patch, restored. The older ones (Delta-L, Delta-ILSR) don't get through their save in the emulator, with or without the change, so the saved CMOS is not checked there.
 
 `ImageRegression.exe newmultiplier <images>` does the same for "CPU Multiplier" on boards with a multiplier setting of their own: that one is hidden, the new one shows in its place, and both changes can be taken back. Both modes take an installed patch out first.

@@ -146,6 +146,8 @@ namespace NF2BiosTool.Core
             // the drive types say which floppy drives there are, setup does the same when it saves
             cpu.Wr8(Frame + 0x14, (byte)(values[0x14] & 0x3E | ((values[0x10] & 0xF0) != 0 ? 1 : 0) | ((values[0x10] & 0x0F) != 0 ? 0x40 : 0)));
             Write(Frame + 0x15, 640);                      // base memory, found by POST
+            // Gigabyte reads every byte back and writes it again until it is the same, and the clock has its own century
+            cpu.Wr8(Frame + 0x32, (byte)(clock.Year / 100));
             return Call(writeCmos);
         }
 

@@ -553,6 +553,11 @@ static class ImageRegression
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestMultiplierList(File.ReadAllBytes(file)); }
             return;
         }
+        if (args[0] == "gigabyte")   // gigabyte, then Gigabyte 7N400 Pro2 images: new texts next to the BIOS's own empty one, and "CPU Multiplier"
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestEmptyText(File.ReadAllBytes(file)); TestAddedMultiplierItem(File.ReadAllBytes(file)); }
+            return;
+        }
         if (args[0] == "msimultiplier") // msimultiplier, then MSI K7N2 images: the longer multiplier list, picked in the BIOS's own setup
         {
             foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestMultiplierListMsi(File.ReadAllBytes(file)); }
@@ -3198,6 +3203,87 @@ static class ImageRegression
             MultiplierItem.ShowNative(sys, lang, ext, bios.BootImage(), cmos(), choice, true);
             var back = MultiplierItem.Native(sys, lang, ext, bios.BootImage(), cmos());
             Check(back != null && back.SameAs(native) && !MultiplierPins.Kept(sys, ext, bios.BootImage()) && cmos().Items.Any(i => i.Name.Trim() == nativeName && (i.Flags & 8) == 0), "new item removed, the board's own one is back");
+        }
+        finally { TweaksMenu.PageModuleSource = source; UpperCmos.Current = upper; LayoutFormat.Current = layout; }
+    }
+
+    /// <summary>
+    /// The first new text starts the last string group. On Gigabyte the BIOS's own empty text is where the pointer of that group goes. Images
+    /// where it was overwritten are repaired when they are opened.
+    /// </summary>
+    static void TestEmptyText(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        var texts = bios.Modules.Single(m => m.TypeId == 0x4029);
+        LayoutFormat.Current = LayoutFormat.FromAwardext(bios.Modules.Single(m => m.TypeId == 0x407F).GetData());
+        byte[] old = texts.GetData();
+        Func<byte[], int, int> word = (d, at) => d[at] | d[at + 1] << 8;
+        int last = word(old, 0x10), slot = 0x12 + 2 * last, at0 = word(old, 0x12) + 2, first;
+        Check(bios.Warnings.Any(w => w.Contains("stray characters")) == (word(AwardBios.LoadRaw(stock).Modules.Single(m => m.TypeId == 0x4029).GetData(), at0) == slot && word(old, slot) != 0), "an overwritten empty text is reported");
+        byte[] now = TweaksMenu.AddStrings(old, new[] { "New text" }, out first, last);
+        Check(now[word(now, at0)] == 0 && word(now, at0) != slot && word(now, slot) != 0, "the BIOS's empty text stays empty next to new texts");
+
+        byte[] broken = (byte[])now.Clone();                // as older versions left it
+        broken[at0] = (byte)slot; broken[at0 + 1] = (byte)(slot >> 8);
+        bios.ReplaceModule(texts, broken, null);
+        var opened = AwardBios.Load(bios.Build(null));
+        Check(opened.Warnings.Any(w => w.Contains("stray characters")) && opened.IsModified && opened.Modules.Single(m => m.TypeId == 0x4029).GetData().SequenceEqual(now), "an overwritten empty text is repaired");
+        var saved = AwardBios.Load(opened.Build(null));
+        Check(!saved.IsModified && !saved.Warnings.Any(w => w.Contains("stray characters")), "the repair is saved");
+        var screen = AwardSetupScreen.Load(saved);
+        var drawn = screen.Draw();
+        Check(screen.Error == null && Enumerable.Range(0, SetupText.Rows).All(r => string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => drawn.Ch[r, c])).IndexOf('[') < 0), "no stray values in the main menu");
+    }
+
+    /// <summary>"CPU Multiplier" on a board without a multiplier item: added, chosen and saved in the BIOS's own setup, called at startup, taken out again.</summary>
+    static void TestAddedMultiplierItem(byte[] stock)
+    {
+        var source = TweaksMenu.PageModuleSource;
+        var upper = UpperCmos.Current;
+        var layout = LayoutFormat.Current;
+        try
+        {
+            var bios = AwardBios.Load(stock);
+            Func<ushort, AwardModule> module = id => bios.Modules.Single(m => m.TypeId == id);
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            UpperCmos.Current = UpperCmos.Detect(bios.SystemModule.GetData());
+            LayoutFormat.Current = LayoutFormat.FromAwardext(module(0x407F).GetData());
+            bios = WithoutMultiplierPatch(bios);
+            byte[] sys = bios.SystemModule.GetData(), lang = module(0x4029).GetData(), ext = module(0x407F).GetData(), smm = module(MultiplierSmi.SmmModuleId).GetData();
+            Func<AwardSetup> cmos = () => AwardSetup.ParseCmos(sys, lang, TweaksMenu.PageModuleOf(bios));
+            string why = MultiplierPost.Check(sys);
+            Check(why == null && MultiplierItem.Native(sys, lang, ext, bios.BootImage(), cmos()) == null, "the startup can be hooked, no multiplier item of its own " + why);
+
+            var st = TweaksMenu.Detect(sys, lang);
+            int index, mask;
+            string title = MultiplierItem.Add(sys, ref lang, ext, cmos(), null, st.Unsupported == null && !st.Relocated && !st.BlanksOnly, out index, out mask);
+            var added = MultiplierItem.Find(cmos(), index, mask);
+            var choice = MultiplierItem.Choice(index, mask, cmos().Upper);
+            int port = MultiplierSmi.Detect(smm, null, true).Port;
+            byte[] unhooked = (byte[])sys.Clone();
+            choice.Tasks = MultiplierPost.Install(sys, port, choice.MarkIndex, choice.Mark);
+            choice.Mhz = MultiplierPost.ClockAt(sys);
+            Console.WriteLine("  '{0}' on {1}, CMOS {2:X2}/{3:X2}, CPU clock at {4:X}h", added.Name.Trim(), title, index, mask, choice.Mhz);
+            Check(choice.Mhz != 0, "where the BIOS keeps the CPU clock");
+            bios.ReplaceModule(bios.SystemModule, sys, null);
+            bios.ReplaceModule(module(0x4029), lang, null);
+            bios.ReplaceModule(module(0x407F), ext, null);
+            bios.ReplaceModule(module(MultiplierSmi.SmmModuleId), MultiplierSmi.ApplySetup(smm, true, choice), null);
+            bios = AwardBios.Load(bios.Build(null));
+            sys = bios.SystemModule.GetData(); lang = module(0x4029).GetData(); ext = module(0x407F).GetData();
+            var read = MultiplierSmi.Detect(module(MultiplierSmi.SmmModuleId).GetData(), null, true);
+            Check(read.Setup != null && read.Setup.OwnItem && read.Setup.SameAs(choice) && MultiplierPost.IsInstalled(sys, port, choice.MarkIndex, choice.Mark), "saved with the new item");
+
+            var board = AwardSetupScreen.Open(bios);
+            board.StoreDefaults(true);
+            var startup = board.Startup();
+            startup.Run(false);
+            var steps = startup.SmiCommands.Where(c => c.Item2 == MultiplierSmi.PostCommand).Select(c => c.Item1).ToList();
+            Check(steps.Count == 2 && steps[0] == 0x2E && (steps[1] == 0x5E || steps[1] == 0x5F), "the startup calls the patch after measuring the clock and after the memory test: " + string.Join(", ", steps.Select(s => s.ToString("X2"))));
+            foreach (int option in new[] { 21, 30, 0 }) PickMultiplier(bios, added.Offset, option, choice);
+
+            MultiplierPost.Remove(sys, read.Setup.Tasks);
+            Check(sys.SequenceEqual(unhooked), "startup as before without the patch");
         }
         finally { TweaksMenu.PageModuleSource = source; UpperCmos.Current = upper; LayoutFormat.Current = layout; }
     }

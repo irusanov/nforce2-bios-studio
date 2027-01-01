@@ -41,6 +41,7 @@ namespace NF2BiosTool.Core
         private const int FailureLimit = 60;
         private const byte Sensors = 0x5A;                 // SMBus address of the chip on the ASUS boards
         private static readonly int[] Loop = { 0x2E, 0x8B, 0x05, 0x47, 0x47, 0x0B, 0xC0, 0x74, -1, 0x57, 0x51, 0xE8, -1, -1 };
+        private static readonly int[] FirstCall = { 0xB9, 0x01, 0x00, 0x90, 0xBF, -1, -1, 0xE8, -1, -1 };
         private static readonly int[] Decompressor = { 0x66, 0x50, 0x53, 0x06, 0x8E, 0xDA };
         // E000: mov bx,1000h / mov es,bx / push cs / pop ds / xor di,di: looks for the decompressor there
         private static readonly int[] BlockSearch = { 0xBB, 0x00, -1, 0x8E, 0xC3, 0x0E, 0x1F, 0x33, 0xFF };
@@ -60,6 +61,9 @@ namespace NF2BiosTool.Core
         private int left;                                  // steps that were left, those after a restart as well
         private readonly HashSet<int> resets = new HashSet<int>();     // steps that did it
         private X86Cpu cpu;
+        private readonly List<Tuple<int, byte>> smiCommands = new List<Tuple<int, byte>>();
+        /// <summary>What POST sent to the SMM code: step and command (tests). There is no SMM here.</summary>
+        internal IReadOnlyList<Tuple<int, byte>> SmiCommands { get { return smiCommands; } }
         /// <summary>A byte of the memory POST left, by linear address (tests).</summary>
         internal byte Memory(int address) { return cpu.Mem[address]; }
         private int step;
@@ -95,6 +99,15 @@ namespace NF2BiosTool.Core
             int loop = AwardSetupScreen.Find(system, Loop, 0, 0x10000);
             entry = Enumerable.Range(Math.Max(0, loop - 0x30), loop < 0 ? 0 : 0x30).Where(i => system[i] == 0xB9 && system[i + 1] == 1 && system[i + 2] == 0 && system[i + 3] == 0xBF)
                 .DefaultIfEmpty(-1).Last();                // mov cx,1 / mov di,table
+            // Gigabyte has the first tasks in a table of their own, elsewhere: mov cx,1 / nop / mov di,table / call the loop
+            if (entry < 0 && loop >= 0)
+                for (int i = 0; (i = AwardSetupScreen.Find(system, FirstCall, i, 0x10000)) >= 0; i++)
+                {
+                    int start = i + 10 + (system[i + 8] | system[i + 9] << 8) & 0xFFFF;
+                    if (start > loop || loop - start > 0x30) continue;
+                    entry = i;
+                    break;
+                }
             call = loop < 0 ? -1 : AwardSetupScreen.Find(system, new[] { 0xFF, 0xD0 }, loop + Loop.Length, loop + Loop.Length + 4);
             if (call < 0 || entry < 0 || loader < 0) throw new FormatException("The startup code of this BIOS is not recognized, so it can't be run.");
             Prepare();
@@ -792,6 +805,7 @@ namespace NF2BiosTool.Core
                 case 0x71: cmos[cmosIndex] = value; break;
                 case 0x72: cmosHighIndex = value & 0x7F; break;
                 case 0x73: cmos[0x80 | cmosHighIndex] = value; break;
+                case 0x142E: case 0x442E: smiCommands.Add(Tuple.Create(step, value)); break;
                 case 0xE0: guruChannel = value; break;
                 case 0xE4: guruCommand = value; guruChannel = 0; break;
                 case 0x295: monitor = value; break;
