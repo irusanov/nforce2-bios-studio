@@ -45,6 +45,8 @@ namespace NF2BiosTool.Core
         internal int BarSite { get { return Bar.At; } }
         internal byte[] BarOld { get { return Bar.Old; } }
         internal int BarEntry { get { return start + BarJump; } }
+        /// <summary>The bar of these tabs disappears when the BIOS reads its sensors (SelectionBar.IsOld). Update changes that.</summary>
+        public bool OldBar { get; private set; }
         // behind the five places every version has: a call for the bar, mov si,template for the frame
         private Patch Bar { get { return patches.Skip(5).Take(1).FirstOrDefault(p => p.Old.Length == 3 && p.Old[0] == 0xE8); } }
         private Patch Frame { get { return patches.Skip(5).FirstOrDefault(p => p.Old.Length == 3 && p.Old[0] == 0xBE); } }
@@ -161,6 +163,9 @@ namespace NF2BiosTool.Core
             Set(Symbol.aPUTS, text.Index);
             Set(Symbol.aVALUE, Target(line));
             Set(Symbol.aPLACE, Target(line, "place"));
+            int shown = SelectionBar.ShownTest(ext, SelectionBar.ValueRoutine(ext, Target(line) & 0xFFFF));
+            if (shown < 0) return null;
+            Set(Symbol.aSHOWN, shown);
             return e;
         }
 
@@ -210,6 +215,7 @@ namespace NF2BiosTool.Core
             for (int i = 0; i < count; i++, p += 4) tabs.moved.Add(new Moved { Name = W(ext, p), Layout = W(ext, p + 2) });
             if (tabs.length > at || at - tabs.length > 15 || tabs.patches.Any(x => x.At + x.Old.Length > tabs.length)) throw new FormatException();
             tabs.End = p;
+            tabs.OldBar = tabs.HasBar && !SelectionBar.TestsPage(ext, tabs.BarEntry);
             return tabs;
         }
 

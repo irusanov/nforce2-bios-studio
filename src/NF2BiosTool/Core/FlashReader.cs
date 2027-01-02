@@ -4,7 +4,8 @@ namespace NF2BiosTool.Core
     /// The BIOS's own flash read routine in the F000 half of the system module. ES:DI = target, ESI = source with FFFFh in the
     /// upper half, ECX = count; called through the E000:8000 gate. Award changed its arguments between BIOSes:
     ///  - ABIT, DFI, MSI...: ESI bits 0-3 = the 64 KB bank (7 = the top one of 512 KB), ECX = bytes;
-    ///  - EPoX 512 KB: the same bank code, ECX = dwords;
+    ///  - EPoX and Gigabyte 512 KB: the same bank code, ECX = dwords;
+    ///  - MSI K7N2 Delta2, ASUS A7N8X, most Gigabyte: the bank code only for DI below 1000h (see BankedOnlyBelow1000);
     ///  - 256 KB images: ESI is the plain address, ECX = dwords (EPoX, Shuttle, Gigabyte 7N400-L1, MSI 5.0) or bytes (ASUS, ECS, other MSI 5.x).
     /// Found by its own code, not by its callers: those differ from board to board.
     /// </summary>
@@ -55,12 +56,19 @@ namespace NF2BiosTool.Core
             0x66, 0x0F, 0xB7, 0xDE, 0x66, 0x81, 0xE6, 0xF0, 0xFF, 0x00, 0x00, 0x66, 0x81, 0xCE, 0x00, 0x00, 0xF8, 0xFF,
             0x66, 0x83, 0xE3, 0x0F, 0x66, 0xC1, 0xE3, 0x10, 0x66, 0x03, 0xF3
         };
+        // movzx ecx,cx (Gigabyte, in front of the bank step)
+        private static readonly int[] WordCount = { 0x66, 0x0F, 0xB7, 0xC9 };
+        // push eax / mov eax,edi / and eax,0F000h / cmp eax,0 / pop eax / jnz over the bank step
+        private static readonly int[] LowOnly =
+        {
+            0x66, 0x50, 0x66, 0x8B, 0xC7, 0x66, 0x25, 0x00, 0xF0, 0x00, 0x00, 0x66, 0x83, 0xF8, 0x00, 0x66, 0x58, 0x0F, 0x85, 0x1D, 0x00
+        };
         // movzx ecx,cx / and esi,FFFFh / or esi,FFFF0000h
         private static readonly int[] Plain = { 0x66, 0x0F, 0xB7, 0xC9, 0x66, 0x81, 0xE6, 0xFF, 0xFF, 0x00, 0x00, 0x66, 0x81, 0xCE, 0x00, 0x00, 0xFF, 0xFF };
         // push di / xor edi,edi / pop di / add edi,eax / xor ax,ax / mov ds,ax / mov es,ax
         private static readonly int[] Segments = { 0x57, 0x66, 0x33, 0xFF, 0x5F, 0x66, 0x03, 0xF8, 0x33, 0xC0, 0x8E, 0xD8, 0x8E, 0xC0 };
         private static readonly int[] ToDwords = { 0x66, 0xC1, 0xE9, 0x02 };
-        // add ecx,3 / and ecx,FFFFFFFCh, in front of that on MSI 5.7 and newer
+        // add ecx,3 / and ecx,FFFFFFFCh, in front of that on MSI 5.7 and newer, K7N2 Delta2
         private static readonly int[] RoundUp = { 0x66, 0x83, 0xC1, 0x03, 0x66, 0x83, 0xE1, 0xFC };
         // rep movsd (32-bit addresses) / clc / popad / pop es / pop ds / ret
         private static readonly int[] End = { 0x67, 0xF3, 0x66, 0xA5, 0xF8, 0x66, 0x61, 0x07, 0x1F, 0xC3 };
@@ -87,10 +95,15 @@ namespace NF2BiosTool.Core
             // the gate comes back right behind its jump
             if ((sys[at + 24] | sys[at + 25] << 8) != (p & 0xFFFF)) return null;
             if (!Skip(sys, ref p, Target)) return null;
-            bool banked = Skip(sys, ref p, Bank);
-            if (!banked && !Skip(sys, ref p, Plain)) return null;
+            bool banked = !Skip(sys, ref p, Plain);
+            if (banked)
+            {
+                Skip(sys, ref p, WordCount);
+                Skip(sys, ref p, LowOnly);
+                if (!Skip(sys, ref p, Bank)) return null;
+            }
             if (!Skip(sys, ref p, Segments)) return null;
-            bool rounded = !banked && Skip(sys, ref p, RoundUp), bytes = Skip(sys, ref p, ToDwords);
+            bool rounded = Skip(sys, ref p, RoundUp), bytes = Skip(sys, ref p, ToDwords);
             if (rounded && !bytes) return null;
             return Match(sys, p, End) ? new FlashReader { Address = at & 0xFFFF, Dwords = !bytes, Banked = banked } : null;
         }

@@ -6,23 +6,30 @@ namespace NF2BiosTool.Core
     /// <summary>
     /// The POST side of the multiplier patch with a Setup item (MultiplierSmi, MultiplierItem). Award's POST runs a table of 150 tasks
     /// (LateHook describes the dispatcher). Two of them are empty (clc; ret) on every nForce2 board that has this table, and now
-    /// point to a 13-byte stub that sends SMI command B1h:
+    /// point to a 12-byte stub that sends SMI command B1h:
     ///   2Eh: after the BIOS measured the CPU clock and took the FSB from it (29h). It divides by the startup multiplier, so an
     ///        earlier switch would give a wrong FSB. The SMM code is in place since task 1Dh. Older versions used 2Ah, but the AN7
     ///        can restart the board in task 2Dh, and the attempt then looked like one that hung.
-    ///   5Eh: after the memory test, before the keyboard can open Setup. The switch counts as survived. Gigabyte uses this task
-    ///        itself; there it is the next one, which is empty.
+    ///   The last empty one before the first task that can open Setup: the switch counts as survived. Setup opens in 6Bh on most boards, so
+    ///        that is 6Ah, and in 75h on the AN7, EPoX 8RDA6+ and MSI Delta2, there it is 74h. A restart from Setup must not count as a hang.
+    ///        Up to version 1.0.5 it was 5Eh (5Fh on Gigabyte), right after the memory test, and a start that hung later was not caught.
+    ///        On no known image a task in between restarts the board or writes the mark's CMOS byte.
     /// The Gigabyte 7N400 Pro2 has the same tasks in two tables, 1 to 127 and 130 to 150, each with its own call of the dispatcher.
     /// The handler marks a running attempt in a CMOS bit. The BIOS copied CMOS to ss:[bp+index] in task 02h and
     /// writes that copy back later, so the stub also clears the bit there.
     /// The stub takes the last 16 bytes of the E000 half, which all other patches leave alone. PaddingEnd keeps them out of their
     /// search for free room.
+    /// Version 1.0.5 and older end the stub with clc / ret. They only look for 5Eh and 5Fh when they take it out, which would leave the later task without
+    /// its code. The new stub ends with ret alone (AND clears the carry as well), so they don't take it for theirs and leave it in place.
     /// </summary>
     public static class MultiplierPost
     {
-        private const int Stub = 0xFFF0, StubLength = 13;
+        private const int Stub = 0xFFF0, StubLength = 13;     // the old one; the new one is a byte shorter
         private const int SwitchTask = 0x2E, OldSwitchTask = 0x2A, TaskCount = 150;
-        private static readonly int[] SurvivedTasks = { 0x5E, 0x5F };
+        private const int FirstSurvived = 0x5E, LastSurvived = 0x7E;
+        private static readonly int[] OldSurvivedTasks = { 0x5E, 0x5F }, SurvivedTasks = Enumerable.Range(FirstSurvived, LastSurvived - FirstSurvived + 1).ToArray();
+        // push ds / mov ax,40h / mov ds,ax / test byte [B6h],2 / pop ds: the routine that opens Setup if DEL was pressed
+        private static readonly byte[] OpenSetup = { 0x1E, 0xB8, 0x40, 0x00, 0x8E, 0xD8, 0xF6, 0x06, 0xB6, 0x00, 0x02, 0x1F };
         private const int SplitAt = 127, SplitResume = 130;
 
         /// <summary>End of the FFh padding of the E000 half: below the stub if there is one.</summary>
@@ -40,21 +47,23 @@ namespace NF2BiosTool.Core
             return there;
         }
 
-        private static byte[] Build(int port, int index, int bit)
+        private static byte[] Build(int port, int index, int bit, bool old = false)
         {
-            return new byte[]
+            var stub = new byte[]
             {
                 0xBA, (byte)port, (byte)(port >> 8),                                    // mov dx,port
                 0xB0, MultiplierSmi.PostCommand, 0xEE,                                  // mov al,B1h / out dx,al
                 0x80, 0xA6, (byte)index, 0, (byte)~bit,          // and byte [bp+index],not bit
-                0xF8, 0xC3                                                              // clc / ret
+                0xC3, 0xFF                                                              // ret
             };
+            if (old) { stub[11] = 0xF8; stub[12] = 0xC3; }                              // clc / ret
+            return stub;
         }
 
         private static bool HasStub(byte[] sys)
         {
             return sys != null && sys.Length >= 0x10000 && sys[Stub] == 0xBA && sys[Stub + 3] == 0xB0 && sys[Stub + 4] == MultiplierSmi.PostCommand &&
-                   sys[Stub + 5] == 0xEE && sys[Stub + 6] == 0x80 && sys[Stub + 7] == 0xA6 && sys[Stub + 11] == 0xF8 && sys[Stub + 12] == 0xC3;
+                   sys[Stub + 5] == 0xEE && sys[Stub + 6] == 0x80 && sys[Stub + 7] == 0xA6 && (sys[Stub + 11] == 0xC3 || sys[Stub + 11] == 0xF8 && sys[Stub + 12] == 0xC3);
         }
 
         /// <summary>Null if POST can be hooked (or already is), otherwise the reason why not.</summary>
@@ -75,7 +84,16 @@ namespace NF2BiosTool.Core
             int table;
             return HasStub(sys) && FindTable(sys, out table) == null &&
                    Word(sys, Slot(table, SwitchTask)) == Stub && SurvivedTasks.Any(t => Word(sys, Slot(table, t)) == Stub) &&
-                   sys.Skip(Stub).Take(StubLength).SequenceEqual(Build(port, index, bit));
+                   (sys.Skip(Stub).Take(StubLength).SequenceEqual(Build(port, index, bit)) || sys.Skip(Stub).Take(StubLength).SequenceEqual(Build(port, index, bit, true)));
+        }
+
+        /// <summary>The switch already counts as survived after the memory test (version 1.0.5 or older), although this BIOS has an empty task closer to Setup.</summary>
+        public static bool EndsEarly(byte[] sys)
+        {
+            int table;
+            if (!HasStub(sys) || FindTable(sys, out table) != null) return false;
+            int slot = SurvivedSlot(sys, table);
+            return slot >= 0 && Word(sys, slot) != Stub;
         }
 
         /// <summary>Installs the stub in place and returns the two tasks it replaces, which Remove needs.</summary>
@@ -279,10 +297,29 @@ namespace NF2BiosTool.Core
             return found;
         }
 
-        /// <summary>The slot of the first empty task after the memory test, -1 if none is.</summary>
+        /// <summary>The slot of the last empty task (or the one with the stub) before Setup can open. If that place is not known, of the first one after the memory test. -1 if there is none.</summary>
         private static int SurvivedSlot(byte[] sys, int table)
         {
-            return SurvivedTasks.Select(t => Slot(table, t)).Where(s => Empty(sys, s)).DefaultIfEmpty(-1).First();
+            Func<int, bool> free = t => Empty(sys, Slot(table, t)) || HasStub(sys) && Word(sys, Slot(table, t)) == Stub;
+            int setup = SetupTask(sys, table);
+            int task = setup < 0 ? 0 : SurvivedTasks.Where(t => t < setup && free(t)).DefaultIfEmpty(0).Last();
+            if (task == 0) task = OldSurvivedTasks.Where(free).DefaultIfEmpty(0).First();
+            return task == 0 ? -1 : Slot(table, task);
+        }
+
+        /// <summary>The first task after the memory test that calls the routine which opens Setup, -1 if not found.</summary>
+        private static int SetupTask(byte[] sys, int table)
+        {
+            int open = Single(sys, OpenSetup);
+            if (open < 0) return -1;
+            var starts = Enumerable.Range(1, SplitAt).Select(t => Word(sys, Slot(table, t))).ToList();
+            for (int t = FirstSurvived; t <= LastSurvived + 1; t++)
+            {
+                int from = starts[t - 1], to = Math.Min(starts.Where(s => s > from).DefaultIfEmpty(0x10000).Min(), Math.Min(from + 0x50, 0xFFFD));
+                for (int i = from; i < to; i++)
+                    if (sys[i] == 0xE8 && (i + 3 + Word(sys, i + 1) & 0xFFFF) == open) return t;
+            }
+            return -1;
         }
 
         private static int Slot(int table, int task) { return table + 2 * (task - 1); }

@@ -8,10 +8,10 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 FRAME = ["vFLAG", "vKEY", "vPAGE", "vSEL", "vCURSOR", "vATTR", "vLEFT", "vRIGHT", "vCURRENT", "vCOLORS", "vPLACE"]
 VALUES = ["wLABEL", "wSELECTED", "wHEADER", "wKEYS", "wITEMHELP"]
-CODE = ["aARROWS", "aSETPAGE", "aFIRST", "aTITLE", "aPUTC", "aPUTS", "aVALUE", "aPLACE"]
+CODE = ["aARROWS", "aSETPAGE", "aFIRST", "aTITLE", "aPUTC", "aPUTS", "aVALUE", "aPLACE", "aSHOWN"]
 # class, symbols
 TARGETS = [("ClassicTabs", ["ORIGIN", "TABEND"] + FRAME + VALUES + CODE),
-           ("SelectionBar", ["ORIGIN", "vPAGE", "vCURSOR", "vATTR", "vCURRENT", "vTOP", "vCOUNT", "vBASE", "wLABEL", "wSELECTED", "wMASK", "aVALUE", "aPLACE"])]
+           ("SelectionBar", ["ORIGIN", "vPAGE", "vCURSOR", "vATTR", "vCURRENT", "vTOP", "vCOUNT", "vBASE", "wLABEL", "wSELECTED", "wMASK", "aVALUE", "aPLACE", "aSHOWN"])]
 STEP = 0x0111
 
 

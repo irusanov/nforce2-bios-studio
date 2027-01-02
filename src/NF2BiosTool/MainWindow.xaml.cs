@@ -2805,9 +2805,12 @@ namespace NF2BiosTool
                 var item = AwardSetup.Parse(sys, lang).Items.First(i => i.Offset == offset);
                 var st = TweaksMenu.Detect(sys, lang);
                 var status = new PickDialog.Choice { Label = "Status", Selected = (int)TweaksMenu.GetStatus(sys, offset) };
+                bool needsKey = status.Selected == 0 && TweaksMenu.NeedsCtrlF1(sys, offset);
+                if (needsKey) status.Selected = 3;
                 status.Items.Add(new KeyValuePair<int, string>(0, "Normal (shown, can be changed)"));
                 status.Items.Add(new KeyValuePair<int, string>(1, "Show-only (shown, greyed)"));
-                status.Items.Add(new KeyValuePair<int, string>(2, "Hidden (flag 0008h)"));
+                status.Items.Add(new KeyValuePair<int, string>(2, LayoutFormat.Current.KeyToggles.Contains(offset) && item.Page != 0 ? "Hidden until " + SetupItemTable.NeedsKeys + " (flag 0008h)" : "Hidden (flag 0008h)"));
+                if (LayoutFormat.Current.CtrlF1) status.Items.Add(new KeyValuePair<int, string>(3, "Shown only after Ctrl+F1 on the main menu (flag 0001h)"));
                 var choices = new List<PickDialog.Choice> { status };
                 bool keyIn = TweaksMenu.IsKeyIn(sys, offset);
                 bool canType = item.UsesCmos && !text.NameIsCode && !st.IsSetting(item, true) && (keyIn || (TweaksMenu.ItemKind(sys, offset) == 0 && text.HasOptions));
@@ -2843,13 +2846,15 @@ namespace NF2BiosTool
                 var dlg = new PickDialog("Item status / type", msg, choices, "Apply") { Owner = owner ?? this };
                 if (dlg.ShowDialog() != true) return false;
                 var log = new List<string>();
-                var newStatus = (TweaksMenu.ItemStatus)dlg.Result[0];
-                if (newStatus != TweaksMenu.GetStatus(sys, offset))
+                bool key = dlg.Result[0] == 3;
+                var newStatus = key ? TweaksMenu.ItemStatus.Normal : (TweaksMenu.ItemStatus)dlg.Result[0];
+                if (dlg.Result[0] != status.Selected)
                 {
                     string note = TweaksMenu.SetStatus(sys, lang, offset, newStatus);
                     if (newStatus == TweaksMenu.ItemStatus.Hidden)
                         log.AddRange(TweaksMenu.EnsureNotEmpty(sys, ref lang, item.Page));
-                    log.Add("status " + newStatus);
+                    if (key) TweaksMenu.SetCtrlF1(sys, lang, offset, true);
+                    log.Add(key ? "shown only after Ctrl+F1" : "status " + newStatus);
                     if (note != null) Dialogs.Show(owner ?? this, note, "Item status", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
                 if (kind != null && dlg.Result[1] != kind.Selected)
@@ -3024,7 +3029,7 @@ namespace NF2BiosTool
                 }),
                 StatusMany = (offs, status) => EditSetupItems("Status", offs, (sys, langRef, o) =>
                 {
-                    if (TweaksMenu.GetStatus(sys, o) == status) return new List<string>();
+                    if (TweaksMenu.GetStatus(sys, o) == status && (status != TweaksMenu.ItemStatus.Normal || !TweaksMenu.NeedsCtrlF1(sys, o))) return new List<string>();
                     return new List<string> { TweaksMenu.SetStatus(sys, langRef[0], o, status) };
                 }),
                 KeepVisible = KeepItemsVisible,
@@ -3997,6 +4002,20 @@ namespace NF2BiosTool
                 MultiplierButton.Content = "Update multiplier patch";
                 MultiplierButton.IsEnabled = true;
             }
+            else if (info.State == MultiplierSmi.State.Applied && MultiplierList.HasWrongTexts(SafeData(award.SystemModule), SafeData(ExtModule(award))))
+            {
+                MultiplierCard.State = "Update needed: with an Athlon XP or Barton the multiplier list in Setup repeats 12.5x and then shows other texts. The choices themselves work. " + MultiplierCard.State;
+                MultiplierCard.Status = PatchStatus.Update;
+                MultiplierButton.Content = "Update multiplier patch";
+                MultiplierButton.IsEnabled = true;
+            }
+            else if (info.State == MultiplierSmi.State.Applied && info.Setup != null && MultiplierPost.EndsEarly(SafeData(award.SystemModule)))
+            {
+                MultiplierCard.State = "Update available: if a start hangs with the chosen multiplier after the memory test, a reset doesn't help yet, only a CMOS clear. The update covers the whole startup screen. " + MultiplierCard.State;
+                MultiplierCard.Status = PatchStatus.Update;
+                MultiplierButton.Content = "Update multiplier patch";
+                MultiplierButton.IsEnabled = true;
+            }
             else if (info.State == MultiplierSmi.State.Applied && info.Setup != null && !info.Setup.OwnItem && MultiplierListProblem(award) == null)
             {
                 MultiplierCard.State = "Update available: the multiplier list in Setup can go up to 24x. After flashing, choose the multiplier again. " + MultiplierCard.State;
@@ -4406,10 +4425,18 @@ namespace NF2BiosTool
                 try
                 {
                     byte[] sys = award.SystemModule.GetData();
+                    var extModule = ExtModule(award);
+                    byte[] ext = SafeData(extModule);
+                    bool texts = MultiplierList.HasWrongTexts(sys, ext);
+                    if (texts)
+                    {
+                        MultiplierList.FixTexts(sys, ext);
+                        bios.ReplaceModule(extModule, ext, null);
+                    }
                     bool longer = !info.Setup.OwnItem && MultiplierListProblem(award) == null;
                     ReplaceMultiplier(award, module, sys, info, longer ? ExtendMultiplierList(award, sys, info.Setup) : info.Setup);
                     if (!FitMultiplier(award, module, ref back)) return;
-                    Log("Multiplier patch updated, it still takes the multiplier from Setup" + (longer ? ". The list now goes up to 24x" : ""));
+                    Log("Multiplier patch updated, it still takes the multiplier from Setup" + (longer ? ". The list now goes up to 24x" : "") + (texts ? ". The list shows its own texts on every CPU" : ""));
                 }
                 catch (Exception ex)
                 {

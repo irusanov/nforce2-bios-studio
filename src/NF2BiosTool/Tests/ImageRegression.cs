@@ -646,6 +646,11 @@ static class ImageRegression
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestTabNames(File.ReadAllBytes(file), Path.GetFileName(file)); TestTabOrder(File.ReadAllBytes(file), Path.GetFileName(file)); TestSelectionBar(File.ReadAllBytes(file), Path.GetFileName(file)); TestTabsLook(File.ReadAllBytes(file), Path.GetFileName(file)); }
             return;
         }
+        if (args[0] == "bar")        // bar, then any Award images: only the highlight bar; on an image with the bar of an earlier version its replacement
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestSelectionBar(File.ReadAllBytes(file), Path.GetFileName(file)); }
+            return;
+        }
         if (args[0] == "palette")    // palette, then any Award images: own shades and bright backgrounds of the setup
         {
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestSetupPalette(File.ReadAllBytes(file), Path.GetFileName(file)); }
@@ -671,6 +676,17 @@ static class ImageRegression
             foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestEmptyText(File.ReadAllBytes(file)); TestWordColors(File.ReadAllBytes(file)); TestAddedMultiplierItem(File.ReadAllBytes(file)); }
             return;
         }
+        if (args[0] == "gigabytesetup") // gigabytesetup, Library/BPL, then the same images: how much the flash reads take, items for Ctrl+F1, links and current values
+        {
+            AwardBios.TableRomTemplate = File.ReadAllBytes(Path.Combine(args[1], "..", "ROM", "NF2_OROM_v2.0_table.bin"));
+            foreach (string file in args.Skip(2)) { Console.WriteLine(Path.GetFileName(file)); TestDwordReads(File.ReadAllBytes(file)); TestKeyItems(File.ReadAllBytes(file)); }
+            return;
+        }
+        if (args[0] == "setupkeys") // setupkeys, then Award images: items MSI's Delta2 setup shows after Shift+F2, Alt+F3
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestSetupKeys(File.ReadAllBytes(file)); }
+            return;
+        }
         if (args[0] == "msimultiplier") // msimultiplier, then MSI K7N2 images: the longer multiplier list, picked in the BIOS's own setup
         {
             foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestMultiplierListMsi(File.ReadAllBytes(file)); }
@@ -679,6 +695,11 @@ static class ImageRegression
         if (args[0] == "newmultiplier") // newmultiplier, then Award images: "CPU Multiplier" next to the board's own multiplier item, which is hidden
         {
             foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestNewMultiplierItem(File.ReadAllBytes(file)); }
+            return;
+        }
+        if (args[0] == "recovery")   // recovery, then Award images: from which startup step on a start with the chosen multiplier counts as good
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestHangRecovery(File.ReadAllBytes(file)); }
             return;
         }
         if (args[0] == "multiplier") // multiplier, then Award images: the CPU multiplier patch with and without the board's own Setup item, saved, read again and removed
@@ -1743,6 +1764,7 @@ static class ImageRegression
 
     static void TestSelectionBar(byte[] original, string board)
     {
+        if (SelectionBar.IsOn(SetupModules(AwardBios.Load(original))[2])) { TestOldBar(original, board); return; }
         var before = LayoutFormat.Current;
         try
         {
@@ -1750,7 +1772,10 @@ static class ImageRegression
             var d = stock.Select(x => x.ToArray()).ToArray();
             Action<bool> set = on => { SelectionBar.Set(ref d[2], on); LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]); };
             Check(SelectionBar.Check(d[2]) == null && !SelectionBar.IsOn(d[2]), board + " can have the highlight bar");
+            string noTabs;
+            bool tabsFit = ClassicTabs.Plan(d[0], d[1], d[2], out noTabs) != null;
             set(true);
+            Check(ClassicTabs.Plan(d[0], d[1], d[2], out noTabs) != null == tabsFit, board + " tabs are offered with the bar as without it (" + tabsFit + ")");
             var with = d.Select(x => x.ToArray()).ToArray();
             var model = SetupScreen.Load(d[0], d[1], d[2]);
             Check(model.SelectionBar && d[0].SequenceEqual(stock[0]) && d[1].SequenceEqual(stock[1]), board + " highlight bar changes awardext.rom only");
@@ -1803,6 +1828,8 @@ static class ImageRegression
                 if (rows.Count > 1) same = false;
                 bars += rows.Count;
             }
+            int lost = LostBars(WithSetupModules(original, d));
+            Check(lost == 0, board + " highlight bar stays while the BIOS reads its sensors (" + lost + " lost)");
             Check(same && bars > 10 && live.Error == null, board + " highlight bar in the board's own Setup (" + bars + " screens), nothing else changes");
             string reason;
             if (ClassicTabs.Plan(d[0], d[1], d[2], out reason) != null)
@@ -1815,6 +1842,8 @@ static class ImageRegression
                 ToTabs(d);
                 var tabs = d[2].ToArray();
                 Check(SelectionBar.IsOn(d[2]), board + " tabs bring the bar along");
+                lost = LostBars(WithSetupModules(original, d));
+                Check(lost == 0, board + " highlight bar of the tabs stays while the BIOS reads its sensors (" + lost + " lost)");
                 set(false);
                 Check(!SelectionBar.IsOn(d[2]) && !SetupScreen.Load(d[0], d[1], d[2]).SelectionBar, board + " tabs without the bar");
                 set(true);
@@ -1824,6 +1853,51 @@ static class ImageRegression
             }
             else set(false);
             Check(SameModules(d, stock), board + " without the bar everything is as before");
+        }
+        finally { LayoutFormat.Current = before; }
+    }
+
+    /// <summary>The lines of the first page whose bar is gone after the setup waited for a key for some seconds.</summary>
+    static int LostBars(byte[] image)
+    {
+        var bios = AwardBios.Load(image);
+        var d = SetupModules(bios);
+        LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+        var model = SetupScreen.Load(d[0], d[1], d[2]);
+        var live = AwardSetupScreen.Load(bios);
+        if (!model.Tabbed) live.Press(0x1C0D);
+        var color = (UiColor)(model.Palette[2] >> 4 & 7);
+        Func<int> wide = () => { var s = live.Draw(); return Enumerable.Range(3, 19).Count(r => Enumerable.Range(1, 51).Count(c => s.Bg[r, c].Equals(color)) > 45); };
+        int lost = 0;
+        for (int k = 0; k < 8; k++)
+        {
+            live.Press(0x5000);
+            int shown = wide();
+            live.Wait(4000);
+            if (wide() < shown) lost++;
+        }
+        return lost;
+    }
+
+    /// <summary>An image with the bar of an earlier version: it disappears while the BIOS reads its sensors, and Set or the update of the tabs replaces it.</summary>
+    static void TestOldBar(byte[] original, string board)
+    {
+        var before = LayoutFormat.Current;
+        try
+        {
+            var d = SetupModules(AwardBios.Load(original));
+            bool old = SelectionBar.IsOld(d[2]);
+            int was = LostBars(original);
+            var tabs = ClassicTabs.Read(d[2]);
+            if (tabs != null && tabs.HasBar) ClassicTabs.Update(d[0], ref d[2]);
+            else SelectionBar.Set(ref d[2], true);
+            int now = LostBars(WithSetupModules(original, d));
+            Check(old && SelectionBar.IsOn(d[2]) && !SelectionBar.IsOld(d[2]) && now == 0, board + " bar of an earlier version replaced (" + was + " lost before, " + now + " now)");
+            var with = d[2].ToArray();
+            SelectionBar.Set(ref d[2], false);
+            Check(!SelectionBar.IsOn(d[2]), board + " bar off again");
+            SelectionBar.Set(ref d[2], true);
+            Check(d[2].SequenceEqual(with), board + " bar back on");
         }
         finally { LayoutFormat.Current = before; }
     }
@@ -3188,6 +3262,26 @@ static class ImageRegression
             Check(sys.SequenceEqual(oldSys) && ext.SequenceEqual(oldExt) && back != null && back.SameAs(narrow), "ASUS multiplier list restored");
             MultiplierList.Extend(sys, ref lang, ext, bios.BootImage(), cmos());
             Check(lang.Length == length, "ASUS multiplier list made longer again without new texts");
+
+            // POST must leave the longer list's texts alone. With the step that version 1.0.5 left in, it replaces them on an Athlon XP
+            byte[] before = (byte[])ext.Clone();
+            int item = AwardSetup.Parse(sys, lang).Items.Single(i => !i.IsExtension && (sys[0x10000 + i.Offset + 11] != oldSys[0x10000 + i.Offset + 11] || sys[0x10000 + i.Offset + 12] != oldSys[0x10000 + i.Offset + 12])).Offset, texts = sys[0x10000 + item + 11] | sys[0x10000 + item + 12] << 8;
+            Func<int> afterPost = () =>
+            {
+                var screen = AwardSetupScreen.Open(AwardBios.Load(WithSetupModules(stock, new[] { sys, lang, ext })));
+                screen.StoreDefaults(true);
+                var startup = screen.Startup();
+                startup.EnterSetup();
+                startup.Run(false);
+                return startup.Memory(0xF0000 + item + 11) | startup.Memory(0xF0000 + item + 12) << 8;
+            };
+            int kept = afterPost();
+            int step = Enumerable.Range(0, ext.Length).Single(i => ext[i] != oldExt[i] && oldExt[i] == 0x74 && ext[i] == 0xEB && oldExt[i - 2] == 0xA8 && oldExt[i - 1] == 0x40 && oldExt[i + 2] == 0x0E);
+            ext[step] = 0x74;
+            bool wrong = MultiplierList.HasWrongTexts(sys, ext);
+            int replaced = afterPost();
+            MultiplierList.FixTexts(sys, ext);
+            Check(!MultiplierList.HasWrongTexts(sys, before) && kept == texts && wrong && replaced != texts && ext.SequenceEqual(before), "ASUS multiplier list keeps its texts on an Athlon XP (" + texts.ToString("X") + ", was " + replaced.ToString("X") + "), an older image is repaired");
         }
         finally { TweaksMenu.PageModuleSource = source; UpperCmos.Current = upper; LayoutFormat.Current = layout; }
     }
@@ -3405,6 +3499,312 @@ static class ImageRegression
         Check(sys.SequenceEqual(before), "the stock colors come back byte for byte");
     }
 
+    /// <summary>
+    /// Gigabyte's flash read routine counts dwords. Images from older versions, where the ROMSIP profile hook and the extension page asked for
+    /// four times too much, are reported when they are opened and repaired by saving.
+    /// </summary>
+    static void TestDwordReads(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        byte[] sys = bios.SystemModule.GetData(), ext = bios.Modules.Single(m => m.TypeId == 0x407F).GetData(), image = bios.Build(null);
+        var reader = FlashReader.Detect(sys, image);
+        if (reader == null || !reader.Dwords) { Console.WriteLine("  the flash read routine counts bytes"); Check(stock.Length == 0x40000, "only the 256 KB images count bytes"); }
+        else if (RomsipProfiles.Detect(sys, image).State == RomsipProfiles.HookState.Ready)
+        {
+            byte[] free = (byte[])sys.Clone();
+            var table = (byte[])bios.GetRomsipTables()[0].Clone();
+            table[0x20] ^= 1;
+            var list = new byte[] { 16, 0x4F, 1, 0, 0, 0x14, 0, 0, 0xFF, 0, 0, 0, 1, 0, 0, 0, 0 };
+            RomsipProfiles.Apply(sys, ext, image, new[] { new RomsipProfiles.Profile { Label = "One", Table = table } }, 0x4E, 1, false, list);
+            var info = RomsipProfiles.Detect(sys, image);
+            Check(info.State == RomsipProfiles.HookState.Applied && !info.Outdated && RomsipProfiles.Verify(sys, ext, image, null) == null, "ROMSIP profile hook reads the right amount");
+            byte[] good = (byte[])sys.Clone();
+            int swapped = 0;
+            for (int i = 0; i + 6 <= sys.Length; i++)       // as older versions left it: mov ecx,100h and 20h
+                if (sys[i] != free[i] && sys[i] == 0x66 && sys[i + 1] == 0xB9 && (sys[i + 2] == 0x40 || sys[i + 2] == 8) && sys[i + 3] == 0 && sys[i + 4] == 0 && sys[i + 5] == 0)
+                {
+                    BitConverter.GetBytes(sys[i + 2] * 4).CopyTo(sys, i + 2);
+                    swapped++;
+                }
+            info = RomsipProfiles.Detect(sys, image);
+            Check(swapped == 2 && info.TooLong && info.Outdated, "an older ROMSIP profile hook is recognized");
+            RomsipProfiles.SetOverrides(sys, ext, image, info.Overrides);
+            info = RomsipProfiles.Detect(sys, image);
+            Check(!info.Outdated && sys.SequenceEqual(good), "and replaced");
+        }
+        else Console.WriteLine("  ROMSIP profile hook: " + (RomsipProfiles.Detect(sys, image).Reason ?? "there is one"));
+
+        var source = TweaksMenu.PageModuleSource;
+        var layout = LayoutFormat.Current;
+        try
+        {
+            var field = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = "Setting", Help = "", CmosIndex = 0x4F, CmosMask = 1 } };
+            field.Item.Options.AddRange(new[] { "First", "Second" });
+            byte[] built;
+            try { built = ExtensionLab.Validate(stock, new TweakSet { Name = "Extension", Settings = { field } }, 1, AwardBios.TableRomTemplate, 0).Image; }
+            catch (Exception ex) { Console.WriteLine("  no Setup extension: " + ex.Message); return; }
+            var now = AwardBios.Load(built);
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(now);
+            var parts = SetupModules(now);
+            LayoutFormat.Current = LayoutFormat.FromAwardext(parts[2]);
+            string host = SetupScreen.Load(parts[0], parts[1], parts[2]).Items.First(i => i.OpensPage && i.Target == 1).Name.Trim(':', ' ');
+            var screen = AwardSetupScreen.Open(now);
+            screen.StoreDefaults(true);
+            screen.Start();
+            Func<int, string> row = r => { var s = screen.Draw(); return string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => s.Ch[r, c])); };
+            Func<string, int> find = x => Enumerable.Range(2, 20).Where(r => row(r).Contains(x)).DefaultIfEmpty(-1).First();
+            screen.Select(find(host), row(find(host)).IndexOf(host));
+            screen.Press(AwardSetupScreen.KeyEnter);
+            string entry = find("Extension") < 0 ? "" : row(find("Extension")).Trim();
+            screen.Select(find("Extension"), 6);
+            screen.Press(AwardSetupScreen.KeyEnter);
+            Check(screen.Error == null && entry.Contains("► Extension") && find("First") > 0, "the entry of the extension has its triangle and opens: " + entry);
+            Check(!now.Warnings.Any(w => w.Contains("older version")), "a new extension needs no repair " + string.Join(" ", now.Warnings));
+            reader = FlashReader.Find(now.SystemModule.GetData());
+            if (reader != null && reader.Dwords)
+            {
+                int broken = 0;
+                foreach (var m in now.Modules.Where(x => x.TypeId == 0x4029 || x.TypeId == TweaksMenu.PageModuleId).ToList())
+                {
+                    byte[] d = m.GetData();
+                    for (int i = 0; i + 16 <= d.Length; i++)
+                        if (BitConverter.ToUInt32(d, i) == reader.Source(0) && d[i + 4] == 0x66 && d[i + 5] == 0x0F && d[i + 8] == 0x66 && d[i + 9] == 0xB9 && d[i + 10] == 4) { d[i + 10] = 16; broken++; }
+                    m.SetData(d);
+                }
+                var opened = AwardBios.Load(now.Build(null));
+                Check(broken == 1 && opened.IsModified && opened.Warnings.Any(w => w.Contains("The Setup extension in this image was built by an older version")), "the page of an older extension is repaired");
+                Check(opened.Build(null).SequenceEqual(AwardBios.Load(built).Build(null)), "the same as a new one");
+            }
+        }
+        finally { TweaksMenu.PageModuleSource = source; LayoutFormat.Current = layout; }
+    }
+
+    /// <summary>
+    /// Gigabyte shows some items only after Ctrl+F1. Moved or set to Normal they are always there; "Depends on" and the current values work
+    /// in the board's own setup.
+    /// </summary>
+    static void TestKeyItems(byte[] stock)
+    {
+        var source = TweaksMenu.PageModuleSource;
+        var layout = LayoutFormat.Current;
+        try
+        {
+            var bios = AwardBios.Load(stock);
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            var d = SetupModules(bios);
+            LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+            Check(LayoutFormat.Current.CtrlF1, "the setup has items for Ctrl+F1");
+            if (!TweaksMenu.Detect(d[0], d[1]).Relocated)
+                try { TweaksMenu.Relocate(d[0], d[2]); } catch (InvalidOperationException ex) { Console.WriteLine("  no room made: " + ex.Message); return; }
+            Func<SetupScreen> model = () => SetupScreen.Load(d[0], d[1], d[2]);
+            var at = model();
+            int main = at.Items.First(i => i.OpensPage && i.Name.Contains("Advanced BIOS Features")).Page;
+            var entry = at.Items.First(e => e.Page == main && e.OpensPage && !e.Invisible && !e.NeedsCtrlF1 && at.Items.Any(i => i.Page == e.Target && i.NeedsCtrlF1 && !i.Invisible && !i.OpensPage && i.Options.Count > 1) &&
+                at.Items.Count(i => i.Page == e.Target && !i.Invisible && !i.NeedsCtrlF1 && !i.OpensPage && i.Options.Count > 1) > 1);
+            Func<ScreenItem, bool> plain = i => i.Page == entry.Target && !i.Invisible && !i.OpensPage && i.Options.Count > 1;
+            var child = at.Items.First(i => plain(i) && i.NeedsCtrlF1);
+            var parent = at.Items.First(i => plain(i) && !i.NeedsCtrlF1);
+            var other = at.Items.First(i => plain(i) && !i.NeedsCtrlF1 && i != parent);
+            string name = child.Name.Split(':')[0].Trim();
+            int page = entry.Target;
+            Console.WriteLine("  {0}: '{1}' depends on '{2}'", entry.Name.Trim(), name, parent.Name.Trim());
+
+            Func<string> shown = () => string.Join("\n", model().Lines(page).SelectMany(l => l.Items).Select(i => i.Name.Split(':')[0].Trim()));
+            Check(!shown().Split('\n').Contains(name), "the preview leaves out an item for Ctrl+F1");
+            byte[] hidden = (byte[])d[0].Clone();
+            TweaksMenu.MoveToPage(d[0], d[1], child.Offset, 0);
+            TweaksMenu.MoveToPage(d[0], d[1], child.Offset, page);
+            Check(!TweaksMenu.NeedsCtrlF1(d[0], child.Offset) && shown().Split('\n').Contains(name), "a moved one is always there");
+            d[0] = hidden;
+            TweaksMenu.SetStatus(d[0], d[1], child.Offset, TweaksMenu.ItemStatus.Normal);
+            Check(!TweaksMenu.NeedsCtrlF1(d[0], child.Offset) && shown().Split('\n').Contains(name), "status Normal shows it");
+
+            // the page in the board's own setup: the color of the child's value, and the whole page as text
+            Func<int, Tuple<string, string>> run = child0 =>
+            {
+                var screen = AwardSetupScreen.Open(AwardBios.Load(WithSetupModules(stock, d)));
+                screen.StoreDefaults(true);
+                screen.Start();
+                Func<int, string> row = r => { var s = screen.Draw(); return string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => s.Ch[r, c])); };
+                int line = Enumerable.Range(2, 20).First(r => row(r).Contains(entry.Name.Trim()));
+                screen.Select(line, row(line).IndexOf(entry.Name.Trim()));
+                screen.Press(AwardSetupScreen.KeyEnter);
+                string color = "";
+                var pages = new List<string>();
+                for (int k = 0; k < 30; k++)
+                {
+                    var s = screen.Draw();
+                    pages.Add(string.Join("\n", Enumerable.Range(3, 17).Select(row)));
+                    int r = Enumerable.Range(3, 17).Where(x => { int c = row(x).IndexOf(name); return c > 0 && c < 8; }).DefaultIfEmpty(-1).First();
+                    int value0 = r < 0 ? -1 : Enumerable.Range(30, 20).First(c => s.Ch[r, c] > ' ' && s.Ch[r, c] != '[');
+                    if (r >= 0 && color == "" && s.Bg[r, value0] == s.Bg[r, 3]) color = ((int)s.Fg[r, value0]).ToString();
+                    screen.Press(AwardSetupScreen.KeyDown);
+                }
+                Check(screen.Error == null, "the page opens in the board's own setup " + screen.Error);
+                return Tuple.Create(color, string.Join("\n", pages));
+            };
+            if (at.Items.Any(i => i.Extension != null)) { Console.WriteLine("  the Setup extension takes the room of the links"); return; }
+            var info = LiveValues.Detect(d[0], d[1], d[2]);
+            Check(info.Unsupported == null, "the setup code takes links and current values " + info.Unsupported);
+            string without = run(0).Item1;
+            var defaults = TweaksMenu.ReadDefaults(d[0], parent.Offset);
+            int value = defaults[1] ?? 0;
+            byte[] sys0 = (byte[])d[0].Clone(), lang0 = (byte[])d[1].Clone();
+            var colors = new List<string>();
+            foreach (var kind in new[] { LinkKind.EnableWhenEqual, LinkKind.DisableWhenEqual })
+            {
+                d[0] = (byte[])sys0.Clone(); d[1] = (byte[])lang0.Clone();
+                var link = new ItemLink { Parent = parent.Offset, Kind = kind, Value = value };
+                link.Children.Add(child.Offset);
+                var links = LiveValues.Detect(d[0], d[1], d[2]).Links.Select(l => l.Copy()).ToList();
+                links.Add(link);
+                LiveValues.SetLinks(d[0], ref d[1], d[2], links);
+                Check(LiveValues.Detect(d[0], d[1], d[2]).Links.Any(l => l.Parent == parent.Offset && l.Kind == kind && l.Children.Contains(child.Offset)), "a link is stored: " + kind);
+                colors.Add(run(0).Item1);
+            }
+            Check(without != "" && colors[0] == without && colors[1] != "" && colors[1] != without, "the board greys the item by its parent: " + without + " " + string.Join(" ", colors));
+
+            d[0] = (byte[])sys0.Clone(); d[1] = (byte[])lang0.Clone();
+            var lines = new[]
+            {
+                new LiveLine { Label = "Reading", PciAddress = 0x8000019C, Shift = 0, Mask = 0x7F, Digits = 3, After = other.Offset },
+                new LiveLine { Label = "Inline", PciAddress = 0x8000019C, Shift = 0, Mask = 0x3F, Digits = 2, After = parent.Offset, Inline = true },
+            };
+            LiveValues.Apply(d[0], ref d[1], d[2], page, lines);
+            Check(LiveValues.Detect(d[0], d[1], d[2]).Lines.Count == 2, "two current values are stored");
+            string text = run(0).Item2;
+            var read = text.Split('\n').Where(r => r.Contains("Reading")).Distinct().ToList();
+            var inline = text.Split('\n').Where(r => r.Contains(parent.Name.Trim())).Distinct().ToList();
+            Check(read.Any(r => r.Contains("127")) && inline.Any(r => r.Contains("(63)")), "the board prints them: " + string.Join(" / ", read.Concat(inline).Select(r => r.Trim())));
+        }
+        finally { TweaksMenu.PageModuleSource = source; LayoutFormat.Current = layout; }
+    }
+
+    /// <summary>
+    /// MSI K7N2 Delta2: Shift+F2, Alt+F3 turn the hidden flag of a list of items around. The board's own setup shows and hides what the model
+    /// says, with its main menu and with converted tabs; other boards have no list.
+    /// </summary>
+    static void TestSetupKeys(byte[] image)
+    {
+        var source = TweaksMenu.PageModuleSource;
+        var layout = LayoutFormat.Current;
+        try
+        {
+            var bios = AwardBios.Load(image);
+            TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
+            var d = SetupModules(bios);
+            LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+            var model = SetupScreen.Load(d[0], d[1], d[2]);
+            bool delta2 = Encoding.ASCII.GetString(d[0]).Contains("6A61BM4K");
+            var toggled = model.Items.Where(i => i.KeyToggles).ToList();
+            Check(toggled.Count == LayoutFormat.Current.KeyToggles.Count && (delta2 ? toggled.Count >= 10 : toggled.Count == 0), "items for Shift+F2, Alt+F3: " + toggled.Count);
+            if (toggled.Count == 0) return;
+            Console.WriteLine("  hidden: " + string.Join(", ", toggled.Where(i => i.NeedsKeys).Select(i => i.Name.Trim())));
+            Console.WriteLine("  visible: " + string.Join(", ", toggled.Where(i => !i.Invisible).Select(i => i.Name.Trim())));
+            Check(toggled.Where(i => i.NeedsKeys).All(i => !model.Lines(i.Page).Any(l => l.Items.Contains(i))), "the preview leaves out the hidden ones");
+            KeysInSetup(image, d, "main menu");
+            // one the other way around, as the status list and the check box do it
+            var one = toggled.First(i => i.Options.Count > 1 && i.Page == 1);
+            TweaksMenu.SetStatus(d[0], d[1], one.Offset, one.Invisible ? TweaksMenu.ItemStatus.Normal : TweaksMenu.ItemStatus.Hidden);
+            var after = SetupScreen.Load(d[0], d[1], d[2]).Items.First(i => i.Offset == one.Offset);
+            Check(after.KeyToggles && after.Invisible != one.Invisible && after.NeedsKeys != one.NeedsKeys, "status turns one around");
+            KeysInSetup(image, d, "one turned around");
+            if (ClassicTabs.Read(d[2]) != null) return;
+            using (new TweaksMenu.PageSelectionEdit())
+            {
+                ToTabs(d);
+                LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+                Check(LayoutFormat.Current.KeyToggles.Count == toggled.Count, "converted tabs keep the list");
+                KeysInSetup(image, d, "tabs");
+            }
+        }
+        finally { TweaksMenu.PageModuleSource = source; LayoutFormat.Current = layout; }
+    }
+
+    // Page 1 (Cell Menu) in the board's own setup before the keys, after them, and after them again
+    static void KeysInSetup(byte[] image, byte[][] d, string what)
+    {
+        var model = SetupScreen.Load(d[0], d[1], d[2]);
+        var items = model.Items.Where(i => i.KeyToggles && i.Page == 1).ToList();
+        var screen = AwardSetupScreen.Open(AwardBios.Load(WithSetupModules(image, d)));
+        screen.StoreDefaults(true);
+        screen.Start();
+        Func<int, string> row = r => { var s = screen.Draw(); return string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => s.Ch[r, c])); };
+        string label = model.Tabs.Count > 0 ? model.Tabs.First(t => t.Page == 1).Label : model.Items.First(i => i.OpensPage && i.Target == 1).Name.Trim();
+        if (model.Tabs.Count > 0) for (int k = model.Tabs.Select(t => t.Page).ToList().IndexOf(1); k > 0; k--) screen.Press(AwardSetupScreen.KeyRight);
+        else
+        {
+            int line = Enumerable.Range(2, 20).First(r => row(r).Contains(label));
+            screen.Select(line, row(line).IndexOf(label));
+            screen.Press(AwardSetupScreen.KeyEnter);
+        }
+        Func<string> page = () =>
+        {
+            var text = new List<string>();
+            for (int k = 0; k < 24; k++) { text.AddRange(Enumerable.Range(3, 17).Select(row)); screen.Press(AwardSetupScreen.KeyDown); }
+            return string.Join("\n", text);
+        };
+        Action<bool, string> compare = (pressed, when) =>
+        {
+            string text = page();
+            var wrong = items.Where(i => text.Contains(i.Name.Trim()) != (i.Invisible == pressed)).Select(i => i.Name.Trim()).ToList();
+            Check(screen.Error == null && text.Trim().Length > 0 && wrong.Count == 0, what + ", " + when + ": " + (wrong.Count == 0 ? "as the model says" : string.Join(", ", wrong)) + " " + screen.Error);
+        };
+        compare(false, "before the keys");
+        screen.Press(0x5500); screen.Press(0x6A00);
+        compare(true, "after the keys");
+        screen.Press(0x5500); screen.Press(0x6A00);
+        compare(false, "after the keys again");
+    }
+
+    /// <summary>The startup hook of the multiplier patch: its second call comes in the last empty step before Setup opens, and a hook of version 1.0.5 (right after the memory test) is replaced.</summary>
+    static void TestHangRecovery(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        bool before = MultiplierPost.EndsEarly(bios.SystemModule.GetData()), had = MultiplierPost.PaddingEnd(bios.SystemModule.GetData()) < 0x10000;
+        bios = WithoutMultiplierPatch(bios);
+        byte[] clean = bios.SystemModule.GetData(), sys = (byte[])clean.Clone();
+        string why = MultiplierPost.Check(sys);
+        if (why != null) { Console.WriteLine("  not available: " + why); return; }
+        int port = MultiplierSmi.Detect(bios.Modules.Single(m => m.TypeId == MultiplierSmi.SmmModuleId).GetData(), null, true).Port;
+        const int index = 0xD0, bit = 0x80;
+        var tasks = MultiplierPost.Install(sys, port, index, bit);
+        Check(MultiplierPost.IsInstalled(sys, port, index, bit) && !MultiplierPost.EndsEarly(sys), "startup hook installed" + (had ? ", the image had one that ended " + (before ? "early" : "late") : ""));
+        bios.ReplaceModule(bios.SystemModule, sys, null);
+
+        foreach (bool del in new[] { true, false })
+        {
+            var screen = AwardSetupScreen.Open(bios);
+            screen.StoreDefaults(true);
+            var startup = screen.Startup();
+            if (del) startup.EnterSetup();
+            startup.Run(false);
+            var steps = startup.SmiCommands.Where(c => c.Item2 == MultiplierSmi.PostCommand).Select(c => c.Item1).ToList();
+            // the call in step 74h is only right if setup doesn't open in 6Bh: then there would be one command
+            Check(steps.Count == 2 && steps[0] == 0x2E && (steps[1] == 0x6A || steps[1] == 0x74) && (!del || startup.Status == AwardStartup.State.Setup),
+                (del ? "with DEL" : "without a key") + " the patch is called in steps " + string.Join(", ", steps.Select(s => s.ToString("X2"))) + ", " + startup.Status);
+        }
+
+        var hook = LateHook.Detect(clean);
+        if (hook.FirstTask == 1)
+        {
+            // the same hook as version 1.0.5 made it
+            byte[] old = (byte[])sys.Clone();
+            int slot = hook.Table + 2 * (0x5E - 1), now = Enumerable.Range(0x5F, 0x20).Select(t => hook.Table + 2 * (t - 1)).Single(s => old[s] == 0xF0 && old[s + 1] == 0xFF);
+            var first = new[] { tasks[0], clean[slot] | clean[slot + 1] << 8 };
+            old[now] = clean[now]; old[now + 1] = clean[now + 1];
+            old[slot] = 0xF0; old[slot + 1] = 0xFF;
+            old[0xFFFB] = 0xF8; old[0xFFFC] = 0xC3;
+            bool known = MultiplierPost.IsInstalled(old, port, index, bit) && MultiplierPost.EndsEarly(old);
+            MultiplierPost.Remove(old, first);
+            bool back = old.SequenceEqual(clean);
+            MultiplierPost.Install(old, port, index, bit);
+            Check(known && back && old.SequenceEqual(sys), "the hook of an earlier version is found and replaced");
+        }
+        MultiplierPost.Remove(sys, tasks);
+        Check(sys.SequenceEqual(clean), "startup as before without the hook");
+    }
+
     /// <summary>"CPU Multiplier" on a board without a multiplier item: added, chosen and saved in the BIOS's own setup, called at startup, taken out again.</summary>
     static void TestAddedMultiplierItem(byte[] stock)
     {
@@ -3449,7 +3849,7 @@ static class ImageRegression
             var startup = board.Startup();
             startup.Run(false);
             var steps = startup.SmiCommands.Where(c => c.Item2 == MultiplierSmi.PostCommand).Select(c => c.Item1).ToList();
-            Check(steps.Count == 2 && steps[0] == 0x2E && (steps[1] == 0x5E || steps[1] == 0x5F), "the startup calls the patch after measuring the clock and after the memory test: " + string.Join(", ", steps.Select(s => s.ToString("X2"))));
+            Check(steps.Count == 2 && steps[0] == 0x2E && (steps[1] == 0x6A || steps[1] == 0x74), "the startup calls the patch after measuring the clock and right before Setup can open: " + string.Join(", ", steps.Select(s => s.ToString("X2"))));
             foreach (int option in new[] { 21, 30, 0 }) PickMultiplier(bios, added.Offset, option, choice);
 
             MultiplierPost.Remove(sys, read.Setup.Tasks);

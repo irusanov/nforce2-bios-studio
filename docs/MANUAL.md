@@ -80,7 +80,8 @@ Colours are named tokens in `src/NF2BiosTool/Theme.cs`, each with a light and a 
 `src/NF2BiosTool/Themes/Controls.xaml`, merged in `App.xaml`: implicit styles for the standard controls, and keyed ones such
 as `PrimaryButton`, `DangerButton`, `GhostButton`, `CommandBar`, `NavItem`, `ToolTile` and the `PatchCard` template. Use
 `DynamicResource` for brushes in XAML and `Theme.Brush("Token")` in code, so they follow a theme change. Fonts are Segoe UI,
-and Consolas for hex.
+and Consolas for hex. The icons come from Windows (Segoe Fluent Icons or Segoe MDL2 Assets). Windows 7 and 8 have neither, so a small font with the same
+icons is built in for them: `Assets/Icons/StudioIcons.ttf`, made by `Tests/GenerateIconFont.py`. Add new icons there too.
 
 The main window draws its own header (`ShellWindowTemplate`), and all other windows get a themed title bar (`App.ApplyChrome`).
 Messages, questions and errors use `Dialogs` (`Dialogs.cs`) instead of `MessageBox`: a card with a coloured badge, selectable
@@ -240,6 +241,10 @@ Not available on EPoX 8RGA, 8RDA+ before BIOS 3827 and Jetway N2PAP: their BIOSe
 
 On MSI K7N2 Delta2 and ASUS A7N8X boards, versions of the tool up to December 2026 wrote the chosen table 7 bytes off, so the board may not start with a profile
 selected (*Auto* is fine). Opening such an image shows a warning, and saving it puts the corrected code in.
+
+On 512 KB Gigabyte boards, versions up to January 2, 2027 read four times too much from the flash chip with a profile or a ROMSIP table setting
+selected, and wrote that back after the table: the board may not start again. Don't flash such an image, or keep all of them on *Auto*.
+Opening it shows a warning, and saving it puts the corrected code in.
 
 On AMI there is room for 9 tables, and the window makes the setup item itself. See [ROMSIP settings on AMI](#romsip-settings-on-ami).
 
@@ -840,7 +845,7 @@ the relocated records also use (a separate line costs a 25-byte record, an inlin
 that all areas the log names (`d f000:...` and `d e000:...`) are zero on the current BIOS. Checked by simulation on
 NF7 v27/v20, X1 and AN7 19 (AN7 has fewer free records: about 10 lines with the full set): 50 random register values
 per line through the emulator with the BIOS print routines stubbed, every printed value right, images rebuilt and
-verified. Not tested on a board; a wrong line could show garbage or hang setup (power off, nothing is saved).
+verified. On Gigabyte boards checked in their own setup, run by the emulator. Not tested on a board; a wrong line could show garbage or hang setup (power off, nothing is saved).
 
 On a Setup extension page the value always stands beside the setting. Switch it per setting with **Show the current value** in the
 setting's own window, or for the whole page with *Current values...*.
@@ -1035,7 +1040,10 @@ startup, before Setup opens and before the OS loads, also on a locked CPU. On an
   item shows the CPU's startup multiplier correctly above 12.5x too. After flashing, choose the multiplier again: a setting saved by the old BIOS is read as Auto.
   If an image already has the patch with the short list, the card shows *Update available*. *Don't set from Setup* and *Remove patch* bring the short list back;
   load the Setup defaults after flashing that, because the same CMOS bits then mean something else. If the list can't be made longer, for example because no CMOS bits are free,
-  it stays at 12.5x and everything else works as before. The code is in `Core/MultiplierList.cs`. Simulated on 31 A7N8X, A7N8X-X and A7N8X-E images, not flashed yet.
+  it stays at 12.5x and everything else works as before. The code is in `Core/MultiplierList.cs`. Simulated on 31 A7N8X, A7N8X-X and A7N8X-E images.
+  Images made with version 1.0.5 or older repeat 12.5x and then show texts such as *Disabled* when the CPU is an Athlon XP or Barton: at startup the BIOS gives the
+  item its own list of 16 texts for these CPUs. The choices behind the texts are right. The card shows *Update needed*; *Update multiplier patch* corrects it,
+  and the chosen multiplier stays.
 - On MSI K7N2 boards "CPU Ratio" ("Adjust CPU Ratio") has four CMOS bits (55h, 0Fh): "CPU Default" or "By H/W", then 7x to 13x. The tool makes that list longer too: the same first option, then
   30 multipliers from 5x to 24x. The Delta2 uses the next bits of 55h for "Shutdown Temperature", so the item moves to five free bits in another byte. The old four bits stay reserved for going back.
   Only the boot block read them, and with the patch it no longer does. Otherwise it works as on ASUS, also for images that have the patch with the short list: choose the multiplier again after flashing,
@@ -1048,16 +1056,19 @@ startup, before Setup opens and before the OS loads, also on a locked CPU. On an
   (on ASUS both items are). It has "Auto" on every board, also on Abit. If other lines would come in between (AN7), it goes to the end of the page. It also works on an image that already takes the multiplier
   from the BIOS's own setting. *Don't set from Setup* takes it out and shows the BIOS's own setting again. It needs room for one more Setup item. Where a Setup extension already fills that room, it is refused and nothing changes.
 - If the CPU already started with the chosen multiplier (MSR C0010015h), or the option is Auto, it is not touched during startup.
-- POST tasks 2Eh and 5Eh, both empty in the stock BIOS, send SMI command B1h through a 13-byte stub at E000:FFF0. 2Eh comes after the BIOS measured the
-  CPU clock and calculated the FSB from the startup multiplier, 5Eh after the memory test. The first versions used 2Ah, but the AN7 can restart the board in task 2Dh.
+- Two POST tasks that are empty in the stock BIOS send SMI command B1h through a 12-byte stub at E000:FFF0. The first one, 2Eh, comes after the BIOS measured the
+  CPU clock and calculated the FSB from the startup multiplier. The second one is the last empty task before Setup can open: 6Ah on most boards, 74h on the AN7, EPoX 8RDA6+ and MSI Delta2. The first versions used 2Ah, but the AN7 can restart the board in task 2Dh.
   That start then counted as a hang, and the next one kept the startup multiplier.
 - The handler sets a mark in one free CMOS bit before it switches, and the second command clears it. If a start hangs in between, the next one finds the mark,
   clears it and keeps the startup multiplier, so Setup can be opened. The start after that tries again. A multiplier that only fails later, in Setup or in the OS, is not caught.
+  If you reset the board yourself while the startup screen is still up, the next start counts that as a hang too and keeps the startup multiplier once.
+- Up to version 1.0.5 the mark was cleared right after the memory test (task 5Eh). A start that hung later, for example while the drives were detected, hung again after every reset until the CMOS
+  was cleared. The card shows *Update available* for such images; *Update multiplier patch* changes it. Don't edit the multiplier patch of an updated image with an older version of Studio. Only simulated so far.
 - With a wrong CMOS checksum the CPU is not touched during startup.
 - After the switch the CPU speed that the BIOS measured is corrected, for the system summary and Setup. On Abit
   and EPoX boards the multiplier next to it ("2000MHz (200x10.0)") is calculated from the MHz and the FSB instead of the startup multiplier. The first line of the startup screen is printed
   before the switch and still shows the startup speed. After standby (S3) the CPU runs at its startup multiplier. The Vcore must already suit the choice, the patch does not change it.
-- Not available without the usual 150 POST tasks. The Gigabyte 7N400 Pro2 has them in two tables and uses 5Eh itself, so there the second command is sent from the empty 5Fh. It has no multiplier
+- Not available without the usual 150 POST tasks. The Gigabyte 7N400 Pro2 has them in two tables and the patch handles both. It has no multiplier
   setting of its own and gets "CPU Multiplier". The 7N400-L1, 7N400-VL, 7N400 Pro and 7NNXP get it the same way. Simulated on images of each, not flashed yet.
 - Tested on an AN7 with a multiplier-locked Barton (11x to 9x and 10x), the corrected speed too. The corrected multiplier next to it and all other boards were only simulated so far.
 
@@ -1130,6 +1141,7 @@ A7N8X, and back. Only run in an emulator so far, with the BIOS's own setup code,
 - The frame, title, tab bar and key lines are drawn like those of the ASUS setups: single lines, and the same roles of the
   [Setup colors](#bios-info-award). With the stock classic colors most of that looks as before. Values keep the *Highlight* color of the classic setup.
   Tabs made by an earlier version have the old look; *Update the look* on the card changes them and keeps names, order and settings.
+  If only their highlight bar is an older one, the button is *Fix the highlight bar*.
 - Left and Right switch tabs. Esc on a tab asks to quit, on a page below it goes back. The other keys work as before.
 - Settings, CMOS bits, values, defaults and the pages below stay as they are. A Setup extension opens from its tab as before.
 - *Back to classic menu...* takes the patch out. Without edits in between, the image has the same modules as before. Edits made while the
@@ -1159,11 +1171,14 @@ another page and row in their records. The added block also holds the replaced b
   of ASUS. AMI BIOSes have another setup program and are not supported.
 - Date and time rows have several fields, so only the field is marked there. On the classic main menu, which has two
   halves, the bar fills the half of the selected line. Images that got the bar before this was added: clear the box and tick it again.
+- In images made with version 1.0.5 or older the bar disappears after about a second on some lines, most often near the top of a page: the BIOS reads the sensors
+  of the hardware monitor once a second on every page, and that wiped the bar on the same rows. The card shows *Update needed*: clear the box and tick it again, or use
+  *Fix the highlight bar* on the *Setup with tabs* card if the setup was converted.
 - The pages of a Setup extension follow the box. An extension built before the bar existed needs *Manage set...*, *Validate and apply*
   once; the card says so.
 - Clearing the box takes the code out again. Converting to tabs and back keeps a bar that was there before.
 
-How it works: one call in the setup engine in awardext.rom, the one that draws the value of a line, leads to a routine of 174 bytes at the
+How it works: one call in the setup engine in awardext.rom, the one that draws the value of a line, leads to a routine of 180 bytes at the
 end of the module (`Tests/SelectionBar.asm`). It draws the value and then colors the row. Converted setups have the same routine in the
 code of the tabs, so there only the call changes.
 
@@ -1320,6 +1335,8 @@ move the records themselves; a page holds at most 64 (AN7) or 128 items.
   lines are separated by 0Bh. The group's pointer table moves to the end of the file once it runs out of room.
 - **Stray characters such as [~`] on a Gigabyte 7N400 Pro2 or 7N400-VL:** up to January 1, 2027 the first added text (renamed item, label line, new setting) overwrote the
   BIOS's own empty text, so menu entries and lines without a value showed these characters. Opening such an image repairs it, and the tool says so. Save it and flash the new file.
+- **A Setup extension page on a Gigabyte board stops after the first ROMSIP values:** up to January 2, 2027 the page read more from the flash chip than it had
+  room for. Opening such an image repairs it, and the tool says so. Save it and flash the new file.
 - **Option ROM:** the `$NFT` table after the generic POST routine: per setting, CMOS index and mask, the register
   writes and an optional lookup table. The code before the table is kept byte for byte; the table, size byte and
   checksum are rebuilt (the template round-trips byte-identically).
@@ -1378,7 +1395,7 @@ The *Setup editor* page shows every setup item of the image, stock and custom, i
 - **Items** of the page in the middle, in screen order, with type (list, number, [Press Enter], label line), CMOS bits,
   optimized / fail-safe defaults, status, what applies the setting at boot (BIOS, Early hook, Late hook, ISA ROM, Command
   Rate hook, ROMSIP profile, or CMOS only when nothing does), its number of register writes, the parent it depends on, and
-  marks (sub-item, gap above, parent of, current value, kept visible, options hidden). An item with a gap above also has an empty line
+  marks (sub-item, gap above, parent of, current value, kept visible, hidden by Shift+F2, Alt+F3, options hidden). An item with a gap above also has an empty line
   above its row. BIOS pages, extension pages and the extension's
   *Manage set* dialog share these columns and their wording (`SetupItemTable.cs`). The Page column shows only when the rows
   are on different pages. Hover over a cut-off cell to read all of it.
@@ -1387,6 +1404,14 @@ The *Setup editor* page shows every setup item of the image, stock and custom, i
   status, and buttons for options, options shown, type, depends on, move, hide, remove and label lines. With several
   items selected it changes them all at once: move to one page, hide, sub-item mark on/off, blank line on/off, status.
   Batch changes are all or nothing.
+- **Items that show only after Ctrl+F1 (Gigabyte):** setup leaves out the stock memory timings and some other items until Ctrl+F1 is pressed in its main menu.
+  The setup preview leaves them out too, the table shows the status *Ctrl+F1* and the setup screen's *Editor view* draws them in grey. Status *Normal*, or a move to another page,
+  makes an item show all the time; *Show only after Ctrl+F1* in the edit panel is ticked until then, and F9 can set it again. With converted tabs there is no main menu, so
+  Ctrl+F1 does nothing there: set the items you need to *Normal*.
+- **Items that show only after Shift+F2, Alt+F3 (MSI K7N2 Delta2):** on any setup page, Shift+F2 and then Alt+F3 show eleven more items (ten in version B30), such as
+  DDR400 Patch, NV/ATI Speed Up and USB Park Mode, until the next start. The table shows the status *Shift+F2, Alt+F3* for them, and the setup preview leaves them out. Status *Normal* makes an
+  item show all the time. The keys turn the hidden mark around, so they hide an item of that list that is set to *Normal*; the mark *hidden by Shift+F2, Alt+F3* tells which. Pressing
+  them again puts everything back. They also work with converted tabs. Delta-L and Delta-ILSR don't have them.
 - **Right-click** shows the same actions for the selection, with their keys. The keys are the setup screen window's: F2 texts, F3 move to page, F4 defaults, F8 options shown, F9 status/type, Ins blank line above, Ctrl+Ins label line below, Ctrl+- sub-item mark, Ctrl+D depends on, Ctrl+Up/Down reorder, Del hide, Shift+Del remove, Enter opens the item in the setup screen. Ins, Ctrl+-, Ctrl+D, Del, Shift+Del, F3 and Ctrl+Up/Down work on several selected items at once.
 - **Pages and settings:** the buttons above the items and the *Page* menu next to them act on the selected page; a right-click on
   the page in the tree shows the same list. A command that does not fit the page is left out:
@@ -1439,7 +1464,8 @@ subpages and, in the tabbed layout, tabs.
    takes that tab away and keeps its settings. *Remove* on a [Press Enter] page asks whether its settings move up a level or go too.
 3. *Validate and apply* builds the pages, tests them in the emulator and puts them into the image after you confirm.
    The entry gets the same triangle in front of it as Award's own [Press Enter] entries. An extension made before this needs
-   *Manage set...* > *Validate and apply* once. The triangle takes 7 bytes in F000 and is left out when they are not there.
+   *Manage set...* > *Validate and apply* once. The triangle takes 7 bytes in F000 and is left out when they are not there. On Gigabyte boards
+  extensions made up to January 2, 2027 have none: the same step adds it.
 
 After that the extension's pages are in the Setup editor's tree and work like BIOS pages, with the same commands and keys. The
 difference is that changes wait: a bar above the items says they are not in the image yet, with *Validate and apply* (F10) to

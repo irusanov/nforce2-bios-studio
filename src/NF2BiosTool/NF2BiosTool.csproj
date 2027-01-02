@@ -9,7 +9,7 @@
     <AssemblyName>nForce2BiosStudio</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.0.5</Version>
+    <Version>1.0.6</Version>
     <Product>nForce2 BIOS Studio</Product>
     <AssemblyTitle>nForce2 BIOS Studio</AssemblyTitle>
     <Description>Award 6.00PG BIOS modding tool for nForce2 boards: ROMSIP, BPL and option ROMs</Description>
@@ -29,6 +29,8 @@
     <Resource Include="Assets\app.ico" />
     <!-- The generic picture of the splash screen patch (Core/SplashLogo.cs) -->
     <Resource Include="Assets\splash-generic.bmp" />
+    <!-- The icons for Windows 7 and 8 (Tests/GenerateIconFont.py) -->
+    <Resource Include="Assets\Icons\StudioIcons.ttf" />
     <!-- Assets\Fonts (Public Sans, JetBrains Mono) is no longer used: the UI uses the standard Segoe UI / Consolas.
          The folder could not be deleted remotely and can be deleted by hand. -->
     <!-- Themes\Light.xaml was replaced by Themes\Controls.xaml (Dec 21 redesign). The old file could not be deleted remotely:

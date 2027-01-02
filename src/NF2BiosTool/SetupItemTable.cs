@@ -119,9 +119,15 @@ namespace NF2BiosTool
         public const string HiddenAtBoot = "Hidden at boot";
         /// <summary>The mark of an item taken off the list of those.</summary>
         public const string KeptVisible = "kept visible";
-        public static string Status(bool hidden, bool showOnly, bool hiddenAtBoot = false) => hidden ? "Hidden" : hiddenAtBoot ? HiddenAtBoot : showOnly ? "Show-only" : null;
+        /// <summary>The status of an item Gigabyte's Setup shows only after Ctrl+F1 on the main menu.</summary>
+        public const string NeedsCtrlF1 = "Ctrl+F1";
+        /// <summary>The status of an item MSI's Setup shows only after Shift+F2 and then Alt+F3.</summary>
+        public const string NeedsKeys = "Shift+F2, Alt+F3";
+        /// <summary>The mark of a visible item those keys hide.</summary>
+        public const string KeysHide = "hidden by " + NeedsKeys;
+        public static string Status(bool hidden, bool showOnly, bool hiddenAtBoot = false, bool needsCtrlF1 = false, bool needsKeys = false) => needsKeys ? NeedsKeys : hidden ? "Hidden" : needsCtrlF1 ? NeedsCtrlF1 : hiddenAtBoot ? HiddenAtBoot : showOnly ? "Show-only" : null;
 
-        public static string Marks(bool subItem, bool gap, int children, bool current, int hiddenOptions, bool keptVisible = false)
+        public static string Marks(bool subItem, bool gap, int children, bool current, int hiddenOptions, bool keptVisible = false, bool keysHide = false)
         {
             var marks = new List<string>();
             if (subItem) marks.Add("sub-item");
@@ -129,6 +135,7 @@ namespace NF2BiosTool
             if (children > 0) marks.Add("parent of " + children);
             if (current) marks.Add("current value");
             if (keptVisible) marks.Add(KeptVisible);
+            if (keysHide) marks.Add(KeysHide);
             if (hiddenOptions > 0) marks.Add(hiddenOptions + (hiddenOptions == 1 ? " option hidden" : " options hidden"));
             return marks.Count == 0 ? null : string.Join(", ", marks);
         }

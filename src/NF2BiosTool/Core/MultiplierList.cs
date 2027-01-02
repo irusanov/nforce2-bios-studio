@@ -10,9 +10,12 @@ namespace NF2BiosTool.Core
     /// (55h, 0Fh), because the board only drives four of the CPU's five multiplier pins. The bit above them (10h) is "CPU Frequency Multiple
     /// Setting", Auto or Menu. The FID codes themselves are the usual ones. The multiplier patch switches the CPU from the SMM and doesn't need the
     /// pins, so with it the list can go up to 24x: the item gets five bits, the Auto/Menu item the bit above them. The first 16 options keep their values.
-    /// Two places in awardext.rom belong to it:
+    /// Three places in awardext.rom belong to it:
     ///   On Auto, a callback of the page writes the startup FID (CMOS 8Eh) into the item, with four bits. It now takes five.
     ///   A POST step hides both items if input 44ECh bit 6 is 0. It no longer does: the patch works without the board's own way to set the pins.
+    ///   Another POST step gives the item other texts on every Athlon XP (CPUID 660h and up) and on one older CPU (644h): there the stock list starts
+    ///   with 13.0x, because the fifth pin of those CPUs is fixed. That list has 16 options as well, so the longer one showed unrelated texts from
+    ///   12.5x on. The step is skipped now. Images from before that are recognized (HasWrongTexts) and repaired by FixTexts.
     /// Restore puts all of it back.
     /// MSI K7N2 boards have a short list too, stored in another way: MultiplierListMsi.
     /// </summary>
@@ -33,7 +36,11 @@ namespace NF2BiosTool.Core
         // mov dx,44ECh / in al,dx / out EBh,al / test al,40h / jne visible / push ds / push F000h / pop ds / push cs / push / push / jmp far / mov word [gate],8 / mov word [item],8
         private static readonly int[] Hide = Parse("BA EC 44 EC E6 EB A8 40 ?? ?? 1E 68 00 F0 1F 0E 68 ?? ?? 68 ?? ?? EA 00 80 00 E0 C7 06 ?? ?? 08 00 C7 06 ?? ?? 08 00");
         private const int HideJump = 8, HideGate = 29, HideItem = 35;
-        private const byte Jnz = 0x75, Jmp = 0xEB;
+        // in al,dx (44ECh) / out EBh,al / test al,40h / je end / push cs / push / push / jmp far: CPUID / and ax,FFFh / mov bx,texts / cmp ax,644h / jne / mov bx,texts / jmp /
+        // cmp ax,660h / jb / mov bx,texts / push ds / push F000h / pop ds / push cs / push / push / jmp far / mov [item+0Bh],bx
+        private static readonly int[] Swap = Parse("A8 40 ?? 46 0E 68 ?? ?? 68 ?? ?? EA ?? ?? 00 F0 25 FF 0F BB ?? ?? 3D 44 06 75 05 BB ?? ?? EB 08 3D 60 06 72 03 BB ?? ?? 1E 68 00 F0 1F 0E 68 ?? ?? 68 ?? ?? EA 00 80 00 E0 89 1E ?? ??");
+        private const int SwapJump = 2, SwapItem = 59;
+        private const byte Jnz = 0x75, Jmp = 0xEB, Jz = 0x74;
 
         private sealed class Place
         {
@@ -41,11 +48,26 @@ namespace NF2BiosTool.Core
             public int Gate, Item;
             /// <summary>In awardext.rom.</summary>
             public int Show, Jump;
+            /// <summary>The jump in front of the step that changes the texts, -1 if the BIOS has none.</summary>
+            public int Texts;
             public bool Long;
         }
 
         /// <summary>The list of this BIOS is the longer one.</summary>
         public static bool IsLong(byte[] sys, byte[] lang, byte[] ext) { return IsLongAsus(sys, ext) || MultiplierListMsi.IsLong(sys, lang); }
+
+        /// <summary>The list is the longer one, but on an Athlon XP the BIOS still puts its own 16 texts on it at every start (made by version 1.0.5 or older).</summary>
+        public static bool HasWrongTexts(byte[] sys, byte[] ext)
+        {
+            var at = Find(sys, ext);
+            return at != null && at.Long && at.Texts >= 0 && ext[at.Texts] == Jz;
+        }
+
+        /// <summary>Makes the BIOS leave the texts of the longer list alone, in place. The choices keep their values.</summary>
+        public static void FixTexts(byte[] sys, byte[] ext)
+        {
+            if (HasWrongTexts(sys, ext)) ext[Find(sys, ext).Texts] = Jmp;
+        }
 
         private static bool IsLongAsus(byte[] sys, byte[] ext)
         {
@@ -60,6 +82,7 @@ namespace NF2BiosTool.Core
             var at = Find(sys, ext);
             if (at == null) return "this BIOS doesn't have a multiplier list the tool can make longer.";
             if (at.Long) return "the list is already the longer one.";
+            if (at.Texts < 0 && ChangesTexts(ext, at.Item)) return "the BIOS changes the texts of its multiplier item at startup in a way the tool doesn't know.";
             if (lang == null || cmos == null) return "the Setup items of this BIOS could not be read.";
             if (!Has(sys, at.Item, StockMask, StockOptions - 1) || !Has(sys, at.Gate, StockGate, 1)) return "its multiplier items were changed.";
             if (LayoutFormat.Current.TextsInSystemBios(sys, at.Item)) return "the texts of the multiplier item are in the system BIOS.";
@@ -97,6 +120,7 @@ namespace NF2BiosTool.Core
             SetWord(ext, show + 39, draw);
             SetWord(ext, show + 42, call - (show + 44));
             ext[at.Jump] = Jmp;
+            FixTexts(sys, ext);
             if (!IsLongAsus(sys, ext)) throw new InvalidOperationException("The longer multiplier list could not be read back.");
         }
 
@@ -120,6 +144,7 @@ namespace NF2BiosTool.Core
             SetWord(ext, show + 34, show + 44);
             SetWord(ext, show + 37, draw);
             ext[at.Jump] = Jnz;
+            if (at.Texts >= 0) ext[at.Texts] = Jz;
             TweaksMenu.RestoreExtension(sys, ref lang, tail);
         }
 
@@ -140,9 +165,20 @@ namespace NF2BiosTool.Core
                     if (Matches(ext, h, Hide) && Word(ext, h + HideGate) == at.Gate && Word(ext, h + HideItem) == at.Item && ext[h + HideJump] == (isLong ? Jmp : Jnz)) jump = h + HideJump;
                 if (jump < 0 || found != null) return null;
                 at.Jump = jump;
+                at.Texts = -1;
+                for (int s = 0; s + Swap.Length <= ext.Length && at.Texts < 0; s++)
+                    if (Matches(ext, s, Swap) && Word(ext, s + SwapItem) == at.Item + OptionsAt && (ext[s + SwapJump] == Jz || ext[s + SwapJump] == Jmp)) at.Texts = s + SwapJump;
                 found = at;
             }
             return found;
+        }
+
+        /// <summary>mov [item+0Bh],register or value.</summary>
+        private static bool ChangesTexts(byte[] ext, int item)
+        {
+            for (int p = 0; p + 4 <= ext.Length; p++)
+                if (Word(ext, p + 2) == item + OptionsAt && (ext[p] == 0xC7 && ext[p + 1] == 0x06 || ext[p] == 0x89 && (ext[p + 1] & 0xC7) == 0x06) || ext[p] == 0xA3 && Word(ext, p + 1) == item + OptionsAt) return true;
+            return false;
         }
 
         /// <summary>The routine for calls into E000 behind "read item" in the callback at p: push function / call routine / ret. -1 if it looks different.</summary>

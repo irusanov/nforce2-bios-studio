@@ -142,9 +142,12 @@ namespace NF2BiosTool.Core
             var bios = LoadRaw(data);
             bios.TakeOutRomsipEpox();
             bios.LoadLateCarriers();
-            if (bios.SystemModule != null && RomsipProfiles.Detect(bios.SystemModule.GetData(), bios.image).Shifted)
-                bios.Warnings.Add("The ROMSIP profiles in this image were added by an older version, which wrote their tables 7 bytes off on this board. Do not flash this file with a profile selected. Save will repair it.");
+            var profiles = bios.SystemModule == null ? null : RomsipProfiles.Detect(bios.SystemModule.GetData(), bios.image);
+            if (profiles != null && profiles.Outdated)
+                bios.Warnings.Add("The ROMSIP profiles in this image were added by an older version. On this board their code " + profiles.OutdatedText +
+                    ". Do not flash this file, or keep the ROMSIP profile and table settings on Auto. Save will repair it.");
             bios.RepairTexts();
+            bios.RepairExtensionRead();
             return bios;
         }
 
@@ -158,6 +161,24 @@ namespace NF2BiosTool.Core
             if (repaired == null) return;
             texts.SetData(repaired);
             Warnings.Add("An older version of this program overwrote the empty text of this Setup, so lines without a value show stray characters such as [~`]. Repaired here: save the image and flash the new file.");
+        }
+
+        /// <summary>See ExtensionRenderer.RepairRead. The image counts as modified then.</summary>
+        private void RepairExtensionRead()
+        {
+            var reader = SystemModule == null ? null : FlashReader.Find(SystemModule.GetData());
+            if (reader == null || !reader.Dwords) return;
+            bool repaired = false;
+            foreach (var m in Modules.Where(x => x.TypeId == 0x4029 || x.TypeId == TweaksMenu.PageModuleId).ToList())
+            {
+                byte[] data;
+                try { data = m.GetData(); }
+                catch (Exception) { continue; }     // damaged module, reported elsewhere
+                if (!ExtensionRenderer.RepairRead(data, reader)) continue;
+                m.SetData(data);
+                repaired = true;
+            }
+            if (repaired) Warnings.Add("The Setup extension in this image was built by an older version. On this board its page stops with an error after the first ROMSIP values. Repaired here: save the image and flash the new file.");
         }
 
         /// <summary>The image as stored: no in-memory table ROMs for the late hook's settings.</summary>

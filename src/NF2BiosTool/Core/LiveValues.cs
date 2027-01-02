@@ -125,6 +125,8 @@ namespace NF2BiosTool.Core
             public int Guard { get; set; } = -1;
             public int PrintFar { get; set; } = -1;   // far entries: 2, 3, 4, 5 digits at +0, +0Eh, +18h, +22h
             public int PutsFar { get; set; } = -1;    // far: print ds:si
+            /// <summary>The setup's variables: cursor column at [bp+this], row behind it, number buffer 4 further. 101h, on Gigabyte 102h.</summary>
+            public int Cursor { get; set; } = 0x101;
             public int Slot { get; set; } = -1;       // F000 offset of the main range's (list1, list2) pointers
             public int ListTable { get; set; } = -1;  // F000: (list1, list2) pointers of every range
             public int ListTableEnd { get; set; } = -1;
@@ -222,10 +224,11 @@ namespace NF2BiosTool.Core
             }
             int p2 = FindPattern(sys, F, F + 0x10000, new int[] { 0xE8, 0x01, 0x00, 0xCB, 0x57, 0x32, 0xE4, 0xBF });
             if (p2 >= 0 && Match(sys, p2 + 0x0E, 0xE8, 0x01, 0x00, 0xCB) && Match(sys, p2 + 0x18, 0xE8, 0x01, 0x00, 0xCB) && Match(sys, p2 + 0x22, 0xE8, 0x01, 0x00, 0xCB)) info.PrintFar = p2;
-            // number buffer printer: push ds; mov si,bp; add si,105h; push ss; pop ds; call puts
-            int pb = FindPattern(sys, F, F + 0x10000, new int[] { 0x1E, 0x8B, 0xF5, 0x81, 0xC6, 0x05, 0x01, 0x16, 0x1F, 0xE8 });
-            if (pb >= 0)
+            // number buffer printer: push ds; mov si,bp; add si,105h (Gigabyte 106h); push ss; pop ds; call puts
+            int pb = FindPattern(sys, F, F + 0x10000, new int[] { 0x1E, 0x8B, 0xF5, 0x81, 0xC6, -1, 0x01, 0x16, 0x1F, 0xE8 });
+            if (pb >= 0 && (sys[pb + 5] == 5 || sys[pb + 5] == 6))
             {
+                info.Cursor = W(sys, pb + 5) - 4;
                 int puts = pb + 12 + (short)W(sys, pb + 10);
                 for (int i = F; i + 4 <= F + 0x10000 && info.PutsFar < 0; i++)
                     if (sys[i] == 0xE8 && sys[i + 3] == 0xCB && i + 3 + (short)W(sys, i + 1) == puts) info.PutsFar = i;
@@ -819,7 +822,7 @@ namespace NF2BiosTool.Core
                 bodies.AddRange(new byte[16 * lines.Count]);   // filled once the F000 addresses are known
             }
             int formatter = e0 + bodies.Count;
-            if (lines.Any(l=>l.Format!=0)) bodies.AddRange(Formatter(info.PutsFar));
+            if (lines.Any(l=>l.Format!=0)) bodies.AddRange(Formatter(info.PutsFar, info.Cursor));
             var maps = new Dictionary<string,int>();
             foreach (var l in lines)
             {
@@ -1021,9 +1024,10 @@ namespace NF2BiosTool.Core
         /// <summary>Far handler body in E000: read the register, shift, mask, add, print.</summary>
         private static byte[] Body(LiveLine l, Info info)
         {
+            byte column = (byte)info.Cursor, buffer = (byte)(info.Cursor + 4);     // 1xxh
             var c = new List<byte>();
             c.AddRange(new byte[] { 0x66, 0x60, 0x1E });                 // pushad; push ds
-            if (l.Inline) c.AddRange(new byte[] { 0xFF, 0xB6, 0x01, 0x01 }); // push word [bp+101h] (cursor column, row)
+            if (l.Inline) c.AddRange(new byte[] { 0xFF, 0xB6, column, 0x01 }); // push word [bp+101h] (cursor column, row)
             c.AddRange(new byte[] { 0x66, 0xB8 }); AddD(c, l.PciAddress); // mov eax, addr
             c.AddRange(new byte[] { 0xBA, 0xF8, 0x0C, 0x66, 0xEF });     // mov dx,0CF8h; out dx,eax
             c.AddRange(new byte[] { 0xB2, 0xFC, 0x66, 0xED });           // mov dl,0FCh; in eax,dx
@@ -1035,19 +1039,19 @@ namespace NF2BiosTool.Core
                 // "(value)" right-aligned in ss:[bp+105h], W characters, printed so that one blank is left before the option's "["
                 int w = l.InlineWidth;
                 c.AddRange(new byte[] { 0xBB, (byte)(l.Hex ? 16 : 10), 0x00 });           // mov bx, base
-                c.AddRange(new byte[] { 0x8D, 0xB6 }); AddW(c, 0x105 + w);              // lea si, [bp+105h+W]
+                c.AddRange(new byte[] { 0x8D, 0xB6 }); AddW(c, info.Cursor + 4 + w);              // lea si, [bp+105h+W]
                 c.AddRange(new byte[] { 0x36, 0xC6, 0x04, 0x00, 0x4E, 0x36, 0xC6, 0x04, 0x29 }); // mov ss:[si],0; dec si; mov ss:[si],')'
                 foreach (char ch in (l.Suffix ?? "").Reverse()) c.AddRange(new byte[] { 0x4E, 0x36, 0xC6, 0x04, (byte)ch }); // dec si; mov ss:[si],ch
                 c.AddRange(new byte[] { 0x4E, 0x33, 0xD2, 0xF7, 0xF3, 0x80, 0xC2, 0x30, 0x80, 0xFA, 0x39, 0x76, 0x03, 0x80, 0xC2, 0x07,
                                         0x36, 0x88, 0x14, 0x85, 0xC0, 0x75, 0xE9 });     // L: dec si; xor dx,dx; div bx; digit; mov ss:[si],dl; test ax,ax; jnz L
                 c.AddRange(new byte[] { 0x4E, 0x36, 0xC6, 0x04, 0x28 });                // dec si; mov ss:[si],'('
-                c.AddRange(new byte[] { 0x8D, 0xBE, 0x05, 0x01 });                      // lea di, [bp+105h]
+                c.AddRange(new byte[] { 0x8D, 0xBE, buffer, 0x01 });                      // lea di, [bp+105h]
                 c.AddRange(new byte[] { 0x3B, 0xF7, 0x76, 0x07, 0x4E, 0x36, 0xC6, 0x04, 0x20, 0xEB, 0xF5 }); // pad left with spaces
-                c.AddRange(new byte[] { 0x80, 0xAE, 0x01, 0x01, (byte)(w + 2) });       // sub byte [bp+101h], W+2 (a blank before "[")
+                c.AddRange(new byte[] { 0x80, 0xAE, column, 0x01, (byte)(w + 2) });       // sub byte [bp+101h], W+2 (a blank before "[")
                 c.AddRange(new byte[] { 0x16, 0x1F });                                  // push ss; pop ds (si = bp+105h)
                 int t = info.PutsFar;
                 c.AddRange(new byte[] { 0x9A, (byte)t, (byte)(t >> 8), 0x00, 0xF0 }); // call far F000:puts
-                c.AddRange(new byte[] { 0x8F, 0x86, 0x01, 0x01 });                      // pop word [bp+101h]
+                c.AddRange(new byte[] { 0x8F, 0x86, column, 0x01 });                      // pop word [bp+101h]
             }
             else if (!l.Hex)
             {
@@ -1062,13 +1066,13 @@ namespace NF2BiosTool.Core
                 int pre = 16 - 4 * l.Digits;
                 if (pre > 0) c.AddRange(new byte[] { 0xC1, 0xE3, (byte)pre }); // shl bx, pre
                 c.AddRange(new byte[] { 0xB9, (byte)l.Digits, 0x00 });   // mov cx, n
-                c.AddRange(new byte[] { 0x8D, 0xB6, 0x05, 0x01 });       // lea si, [bp+105h]
+                c.AddRange(new byte[] { 0x8D, 0xB6, buffer, 0x01 });       // lea si, [bp+105h]
                 int loop = c.Count;
                 c.AddRange(new byte[] { 0xC1, 0xC3, 0x04, 0x8A, 0xC3, 0x24, 0x0F, 0x3C, 0x0A, 0x1C, 0x69, 0x2F }); // rol bx,4; mov al,bl; and al,0Fh; cmp al,0Ah; sbb al,69h; das
                 c.AddRange(new byte[] { 0x36, 0x88, 0x04, 0x46 });       // mov ss:[si], al; inc si
                 c.Add(0xE2); c.Add((byte)(loop - (c.Count + 1)));        // loop
                 c.AddRange(new byte[] { 0x36, 0xC6, 0x04, 0x00 });       // mov byte ss:[si], 0
-                c.AddRange(new byte[] { 0x8D, 0xB6, 0x05, 0x01, 0x16, 0x1F }); // lea si,[bp+105h]; push ss; pop ds
+                c.AddRange(new byte[] { 0x8D, 0xB6, buffer, 0x01, 0x16, 0x1F }); // lea si,[bp+105h]; push ss; pop ds
                 int t = info.PutsFar;
                 c.AddRange(new byte[] { 0x9A, (byte)t, (byte)(t >> 8), 0x00, 0xF0 }); // call far F000:puts
             }
@@ -1078,8 +1082,9 @@ namespace NF2BiosTool.Core
 
         /// <summary>Reads a line back from its stub and body.</summary>
         // Tests/AwardLive.asm, assembled with Keystone in 16-bit mode.
-        internal static byte[] Formatter(int puts)
+        internal static byte[] Formatter(int puts, int cursor)
         {
+            byte column = (byte)cursor;
             return new byte[] {
                 0x9c,0x66,0x60,0x1e,0x06,0x0e,0x1f,0x16,0x07,0xfc,0x9c,0xfa,0xba,0xf8,0x0c,0x66,
                 0xed,0x66,0x50,0x66,0x8b,0x04,0x66,0xef,0xb2,0xfc,0x66,0xed,0x66,0x89,0xc1,0x66,
@@ -1092,8 +1097,8 @@ namespace NF2BiosTool.Core
                 0x00,0xf6,0xc3,0x20,0x74,0x02,0xb1,0x10,0x31,0xd2,0xf7,0xf1,0x80,0xc2,0x30,0x80,
                 0xfa,0x39,0x76,0x03,0x80,0xc2,0x07,0x4f,0x26,0x88,0x15,0x85,0xc0,0x75,0xe9,0x89,
                 0xfe,0x16,0x1f,0x84,0xff,0x74,0x13,0x4e,0xc6,0x04,0x28,0x89,0xe0,0x83,0xc0,0x19,
-                0x29,0xf0,0xff,0xb6,0x01,0x01,0x28,0x86,0x01,0x01,0x53,0x9a,(byte)puts,(byte)(puts>>8),0x00,0xf0,
-                0x5b,0x84,0xff,0x74,0x04,0x8f,0x86,0x01,0x01,0x83,0xc4,0x18,0x07,0x1f,0x66,0x61,
+                0x29,0xf0,0xff,0xb6,column,0x01,0x28,0x86,column,0x01,0x53,0x9a,(byte)puts,(byte)(puts>>8),0x00,0xf0,
+                0x5b,0x84,0xff,0x74,0x04,0x8f,0x86,column,0x01,0x83,0xc4,0x18,0x07,0x1f,0x66,0x61,
                 0x9d,0x5e,0xcb,
             };
         }
@@ -1150,7 +1155,8 @@ namespace NF2BiosTool.Core
                 string suffix = "";
                 while (sys[q] == 0x4E && sys[q + 1] == 0x36) { suffix = (char)sys[q + 4] + suffix; q += 5; }
                 l.Suffix = suffix;
-                l.Digits = W(sys, p + 5) - 0x105 - 2 - suffix.Length;
+                int buffer = W(sys, p + 3 + 4 + 9 + 5 * suffix.Length + 23 + 5 + 2);       // lea di,[bp+105h], 106h on Gigabyte
+                l.Digits = W(sys, p + 5) - buffer - 2 - suffix.Length;
             }
             else if (sys[p] == 0x9A)
             {
@@ -1422,7 +1428,7 @@ namespace NF2BiosTool.Core
             var d = new Dictionary<LinkKind, int> { { LinkKind.EnableWhenEqual, -1 }, { LinkKind.DisableWhenEqual, -1 }, { LinkKind.DisableWhenBelow, -1 }, { LinkKind.DisableWhenAbove, -1 } };
             if (sys != null && ext != null && sys.Length >= 0x20000)
             {
-                var pat = new int[] { 0x52, 0x32, 0xD2, 0x3C, 0xAA, 0x74, -1, 0x60, 0x66, 0xFF, 0xB6, 0x00, 0x01, 0x52, 0x51, 0xE8 };
+                var pat = new int[] { 0x52, 0x32, 0xD2, 0x3C, 0xAA, 0x74, -1, 0x60, 0x66, 0xFF, 0xB6, -1, -1, 0x52, 0x51, 0xE8 };     // the displacement is 0101h on Gigabyte
                 for (int a = FindPattern(ext, 0, ext.Length, pat); a >= 0; a = FindPattern(ext, a + 1, ext.Length, pat))
                 {
                     // which way: the routine loaded into SI first is the grey-out one when it sets flag 8 through a call

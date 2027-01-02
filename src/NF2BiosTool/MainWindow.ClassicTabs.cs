@@ -25,7 +25,8 @@ namespace NF2BiosTool
                 if (tabs != null)
                 {
                     ClassicTabsCard.State = "Tabs: " + TabNames(tabs) + "." + (tabs.StockLook ? "" :
-                        " An earlier version made them; 'Update the look' gives them the frame, title and tab bar of the ASUS setups.");
+                        " An earlier version made them; 'Update the look' gives them the frame, title and tab bar of the ASUS setups.") + (!SelectionBar.IsOld(ext) || !tabs.OldBar ? "" :
+                        " Their highlight bar disappears after about a second on some lines; '" + (tabs.StockLook ? "Fix the highlight bar" : "Update the look") + "' corrects that.");
                     ClassicTabsButton.Content = "Back to classic menu...";
                 }
                 else
@@ -38,7 +39,11 @@ namespace NF2BiosTool
                 if (!award.CanSave) { ClassicTabsCard.State = "Unavailable. Studio cannot save this image."; return; }
                 ClassicTabsCard.Status = StatusOf(true, tabs != null);
                 ClassicTabsButton.IsEnabled = true;
-                if (tabs != null && !tabs.StockLook) ClassicTabsUpdateButton.Visibility = Visibility.Visible;
+                if (tabs != null && (!tabs.StockLook || tabs.OldBar))
+                {
+                    ClassicTabsUpdateButton.Content = tabs.StockLook ? "Fix the highlight bar" : "Update the look";
+                    ClassicTabsUpdateButton.Visibility = Visibility.Visible;
+                }
             }
             catch (Exception ex) { ClassicTabsCard.State = ex.Message; }
         }
@@ -60,7 +65,7 @@ namespace NF2BiosTool
                     return new System.Collections.Generic.List<string>();
                 });
                 if (!FitMultiplier(award, extModule, ref undo, "tabs")) { RefreshAll(); return; }
-                Log("Setup: tabs drawn like those of ASUS");
+                Log("Setup: tabs updated to the current version");
             }
             catch (Exception ex)
             {

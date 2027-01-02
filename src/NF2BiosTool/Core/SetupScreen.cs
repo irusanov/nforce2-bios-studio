@@ -32,6 +32,12 @@ namespace NF2BiosTool.Core
 
         /// <summary>Flag 0008h: not shown (century).</summary>
         public bool Invisible { get { return (Flags & 0x0008) != 0; } }
+        /// <summary>Gigabyte, flag 0001h: shown only after Ctrl+F1 on the main menu (LayoutFormat.CtrlF1).</summary>
+        public bool NeedsCtrlF1 { get; internal set; }
+        /// <summary>MSI K7N2 Delta2: Shift+F2, Alt+F3 show the item when it is hidden and hide it when it is not (LayoutFormat.KeyToggles).</summary>
+        public bool KeyToggles { get; internal set; }
+        /// <summary>Hidden until Shift+F2, Alt+F3.</summary>
+        public bool NeedsKeys { get { return KeyToggles && Invisible && Page != 0; } }
         /// <summary>POST hides the item at every start, whatever its flags say here (BootHiddenItems).</summary>
         public bool HiddenAtBoot { get; internal set; }
         /// <summary>POST would hide the item, but it was taken off that list.</summary>
@@ -169,7 +175,7 @@ namespace NF2BiosTool.Core
                     while (p != page) path.Add(p = child[p]);
                     return path;
                 }
-                foreach (var item in Items.Where(i => i.OpensPage && i.Target == p && i.Page != 0 && (ShowHidden || !i.Invisible)))
+                foreach (var item in Items.Where(i => i.OpensPage && i.Target == p && i.Page != 0 && (ShowHidden || !i.Invisible && !i.NeedsCtrlF1)))
                 {
                     if (child.ContainsKey(item.Page)) continue;
                     child.Add(item.Page, p);
@@ -219,6 +225,8 @@ namespace NF2BiosTool.Core
                     UnreadableHelp = t.UnreadableHelp,
                     NameIsCode = t.NameIsCode,
                     Flags = it.Flags,
+                    NeedsCtrlF1 = setup.Format.CtrlF1 && (it.Flags & 0x0001) != 0,
+                    KeyToggles = setup.Format.KeyToggles.Contains(it.Offset),
                     HiddenAtBoot = boot != null && boot.Hidden.Contains(it.Offset),
                     KeptVisible = boot != null && boot.Visible.Contains(it.Offset),
                     HexInput = (it.Flags >> 8) == 7,
@@ -529,7 +537,7 @@ namespace NF2BiosTool.Core
         {
             var lines = new List<ScreenLine>();
             ScreenLine field = null;
-            foreach (var it in Items.Where(i => i.Page == page && (ShowHidden || !i.Invisible)).OrderBy(i => i.Row))
+            foreach (var it in Items.Where(i => i.Page == page && (ShowHidden || !i.Invisible && !i.NeedsCtrlF1)).OrderBy(i => i.Row))
             {
                 if (it.NameIsCode || string.IsNullOrEmpty(it.Name))
                 {

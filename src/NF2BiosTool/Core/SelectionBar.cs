@@ -17,8 +17,8 @@ namespace NF2BiosTool.Core
         private const string Signature = "NF2LINE";
         private const int SignatureAt = 3, VersionAt = SignatureAt + 7, LengthAt = VersionAt + 1, SiteAt = LengthAt + 2, OldAt = SiteAt + 2;
         private const int CallSize = 3;
-        /// <summary>Version 1 left the classic main menu as it was.</summary>
-        private const int FirstLength = 135;
+        /// <summary>Version 1 left the classic main menu as it was. In version 2 the bar disappeared about a second later on rows that the sensors have on their own page.</summary>
+        private const int FirstLength = 135, SecondLength = 174;
 
         private static readonly Encoding Bytes = Encoding.GetEncoding(28591);
         private static readonly Regex
@@ -46,11 +46,38 @@ namespace NF2BiosTool.Core
             return tabs != null && tabs.HasBar && Leads(ext, tabs.BarSite, tabs.BarEntry);
         }
 
-        /// <summary>The bar is on, from a version that didn't mark the classic main menu.</summary>
+        /// <summary>The bar is on, from a version whose bar disappears when the BIOS reads its sensors. Set replaces it, except the one of converted tabs: ClassicTabs.Update.</summary>
         public static bool IsOld(byte[] ext)
         {
             int at = Find(ext);
-            return at >= 0 && ext[at + VersionAt] == 1 && Leads(ext, W(ext, at + SiteAt), at) && ClassicTabs.Read(ext) == null;
+            if (at >= 0 && Leads(ext, W(ext, at + SiteAt), at)) return ext[at + VersionAt] < Code[VersionAt];
+            var tabs = ClassicTabs.Read(ext);
+            return tabs != null && tabs.OldBar && IsOn(ext);
+        }
+
+        /// <summary>The bar code at entry (a jump to it) leaves items of other pages alone: pusha / call value / popa / call shown / jz +1 / ret.</summary>
+        internal static bool TestsPage(byte[] ext, int entry)
+        {
+            int at = entry + CallSize + W(ext, entry + 1) & 0xFFFF;
+            return at + 11 <= ext.Length && ext[at] == 0x60 && ext[at + 4] == 0x61 && ext[at + 5] == 0xE8 && ext[at + 8] == 0x74 && ext[at + 10] == 0xC3;
+        }
+
+        /// <summary>
+        /// The routine that tells if an item is on the open page (ZF = 1). The value routine starts with it: call shown / jne end. -1 if it looks different.
+        /// </summary>
+        internal static int ShownTest(byte[] ext, int value)
+        {
+            if (value + 6 > ext.Length || ext[value] != 0xE8 || ext[value + 3] != 0x75 && (ext[value + 3] != 0x0F || ext[value + 4] != 0x85)) return -1;
+            int at = value + CallSize + W(ext, value + 1) & 0xFFFF;
+            // push ds / push ax / push word cs:[..] / pop ds / mov al,[bx+11h] / and al,page bits / cmp al,[bp+page]
+            int[] known = { 0x1E, 0x50, 0x2E, 0xFF, 0x36, -1, -1, 0x1F, 0x8A, 0x47, 0x11, 0x24, -1, 0x3A, 0x86 };
+            return at + known.Length <= ext.Length && known.Select((b, i) => b < 0 || ext[at + i] == b).All(x => x) ? at : -1;
+        }
+
+        /// <summary>The BIOS's own value routine. With the bar on, the line routine calls the bar's block instead (at); the call it replaced is kept there.</summary>
+        internal static int ValueRoutine(byte[] ext, int at)
+        {
+            return Find(ext) == at ? W(ext, at + SiteAt) + CallSize + W(ext, at + OldAt + 1) & 0xFFFF : at;
         }
 
         /// <summary>Null when the bar can be switched on, or the reason why not.</summary>
@@ -69,9 +96,10 @@ namespace NF2BiosTool.Core
         /// <summary>Switches the bar on or off. Off gives back the bytes from before.</summary>
         public static void Set(ref byte[] ext, bool on)
         {
-            if (IsOn(ext) == on) return;
+            if (IsOn(ext) == on && !(on && Find(ext) >= 0 && IsOld(ext))) return;
             var work = (byte[])ext.Clone();
             var shades = SetupPalette.Detach(ref work);
+            if (on && IsOn(work)) SetBlock(ref work, false);     // an older one
             SetBlock(ref work, on);
             if (shades != null) SetupPalette.Set(ref work, shades);
             if (IsOn(work) != on) throw new InvalidOperationException("The bar code could not be read back.");
@@ -93,7 +121,7 @@ namespace NF2BiosTool.Core
                 // behind something else the block stays, unused
                 if (at + Length(work, at) == work.Length) work = work.Take(W(work, at + LengthAt)).ToArray();
             }
-            else if (at >= 0) Lead(work, W(work, at + SiteAt), at);
+            else if (at >= 0 && work[at + VersionAt] == Code[VersionAt]) Lead(work, W(work, at + SiteAt), at);
             else work = Append(work);
         }
 
@@ -164,7 +192,8 @@ namespace NF2BiosTool.Core
             values[(int)Symbol.wMASK] = classic.Success ? Word(classic, "mask") : 0xFFFF;
             values[(int)Symbol.aVALUE] = Target(line, "rel");
             values[(int)Symbol.aPLACE] = Target(line, "place");
-            return true;
+            values[(int)Symbol.aSHOWN] = ShownTest(ext, values[(int)Symbol.aVALUE]);
+            return values[(int)Symbol.aSHOWN] >= 0;
         }
 
         private static int Target(Match m, string group) { var g = m.Groups[group]; return g.Index + 2 + Word(m, group) & 0xFFFF; }
@@ -172,18 +201,20 @@ namespace NF2BiosTool.Core
 
         private static int Find(byte[] ext)
         {
-            if (ext == null) return -1;
+            int found = -1;
+            if (ext == null) return found;
+            // the last one: an older one can stay in front of it, unused
             for (int at = 0; at + FirstLength <= ext.Length; at += 16)
             {
                 if (ext[at] != 0xE9) continue;
                 int k = 0;
                 while (k < Signature.Length && ext[at + SignatureAt + k] == Signature[k]) k++;
-                if (k == Signature.Length && (ext[at + VersionAt] == 1 || ext[at + VersionAt] == Code[VersionAt]) && at + Length(ext, at) <= ext.Length && W(ext, at + SiteAt) + CallSize <= at && W(ext, at + LengthAt) <= at) return at;
+                if (k == Signature.Length && ext[at + VersionAt] >= 1 && ext[at + VersionAt] <= Code[VersionAt] && at + Length(ext, at) <= ext.Length && W(ext, at + SiteAt) + CallSize <= at && W(ext, at + LengthAt) <= at) found = at;
             }
-            return -1;
+            return found;
         }
 
-        private static int Length(byte[] ext, int at) { return ext[at + VersionAt] == 1 ? FirstLength : Code.Length; }
+        private static int Length(byte[] ext, int at) { return ext[at + VersionAt] == 1 ? FirstLength : ext[at + VersionAt] == 2 ? SecondLength : Code.Length; }
 
         private static bool Leads(byte[] ext, int site, int entry) { return ext[site] == 0xE8 && (site + CallSize + W(ext, site + 1) & 0xFFFF) == entry; }
         private static void Lead(byte[] ext, int site, int entry)

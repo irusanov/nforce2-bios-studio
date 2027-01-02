@@ -6,9 +6,15 @@
 FIRSTCOL equ 1
 WIDTH equ 51                    ; up to the scroll bar
 MENUSPLIT equ 40                ; column of the line between the halves of the classic main menu
+; The BIOS comes here as well for items of other pages: about once a second it reads the sensors of the hardware monitor, whatever
+; page is open. It draws nothing for them then, but their rows are those of other lines on the open page.
 bar:    pusha
         call aVALUE
         popa
+        call aSHOWN             ; ZF = 1: the item is on the open page
+        jz .here
+        ret
+.here:
         pusha
         push ds
         push es

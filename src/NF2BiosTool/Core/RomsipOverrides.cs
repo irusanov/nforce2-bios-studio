@@ -263,7 +263,7 @@ namespace NF2BiosTool.Core
             int sites = info.Copies.Count;
             int code = block + OverrideCodeAt(info, n, sites);
             byte[] body = (byte[])OverrideCode(info.Format).Clone();
-            if (info.Dwords)
+            if (info.CountsDwords)
                 for (int i = 0; i + 6 <= body.Length; i++)
                     if (Match(body, i, new[] { 0x66, 0xB9, -1, -1, 0x00, 0x00 })) WriteU16(body, i + 2, (ushort)(W(body, i + 2) / 4));   // mov ecx,100h / 20h
             if (info.Small) body[Find(body, 0, body.Length, new[] { 0x83, 0xCE, 0x07 }) + 2] = 0;      // or si,7: no bank in the address

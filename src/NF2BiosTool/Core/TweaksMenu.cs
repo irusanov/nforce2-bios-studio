@@ -1668,9 +1668,18 @@ namespace NF2BiosTool.Core
             return (w & 0x0008) != 0 ? ItemStatus.Hidden : (w & 0x0004) != 0 ? ItemStatus.ShowOnly : ItemStatus.Normal;
         }
 
+        /// <summary>Gigabyte: the item shows only after Ctrl+F1 on the main menu (flag 0001h, LayoutFormat.CtrlF1).</summary>
+        public static bool NeedsCtrlF1(byte[] sys, int offset) { return LayoutFormat.Current.CtrlF1 && (W(sys, F + offset) & 0x0001) != 0; }
+
+        public static void SetCtrlF1(byte[] sys, byte[] lang, int offset, bool on)
+        {
+            CheckRecord(sys, lang, offset);
+            if (LayoutFormat.Current.CtrlF1) PutW(sys, F + offset, W(sys, F + offset) & ~0x0001 | (on ? 1 : 0));
+        }
+
         /// <summary>
         /// Sets an item's status. Normal on a stock show-only or hidden item forces it to show and be changeable (as
-        /// modbin did). Runtime dependencies and register programming are left alone.
+        /// modbin did), on Gigabyte also without Ctrl+F1. Runtime dependencies and register programming are left alone.
         /// </summary>
         public static string SetStatus(byte[] sys, byte[] lang, int offset, ItemStatus status)
         {
@@ -1679,6 +1688,7 @@ namespace NF2BiosTool.Core
             int w = W(sys, p) & ~0x000C;
             if (status == ItemStatus.ShowOnly) w |= 0x0004;
             if (status == ItemStatus.Hidden) w |= 0x0008;
+            if (status == ItemStatus.Normal && LayoutFormat.Current.CtrlF1) w &= ~0x0001;
             PutW(sys, p, w);
             return W(sys, p + 0x04) != 0xFFFF && sys[p + 8] != 0xFD
                 ? string.Format("The register field remains {0:X4}h. Changing visibility does not disconnect firmware programming.", W(sys, p + 0x04))
@@ -2263,10 +2273,10 @@ namespace NF2BiosTool.Core
         /// <summary>The routine that draws the triangle, or null when this BIOS's text routine does not know the control codes.</summary>
         internal static byte[] EntryMarkCode(byte[] sys)
         {
-            // cmp al,15h / jbe +5 / call print / jmp / xor bh,bh / shl al,1 / mov bl,al / call cs:[bx+table]
+            // cmp al,15h (Gigabyte 17h, two more codes) / jbe +5 / call print / jmp / xor bh,bh / shl al,1 / mov bl,al / call cs:[bx+table]
             for (int p = F; p + 22 <= sys.Length; p++)
             {
-                if (sys[p] != 0x3C || sys[p + 1] != 0x15 || sys[p + 2] != 0x76 || sys[p + 3] != 5 || sys[p + 4] != 0xE8 || sys[p + 7] != 0xEB ||
+                if (sys[p] != 0x3C || sys[p + 1] < 0x15 || sys[p + 1] > 0x1F || sys[p + 2] != 0x76 || sys[p + 3] != 5 || sys[p + 4] != 0xE8 || sys[p + 7] != 0xEB ||
                     sys[p + 9] != 0x32 || sys[p + 10] != 0xFF || sys[p + 11] != 0xD0 || sys[p + 12] != 0xE0 || sys[p + 13] != 0x8A || sys[p + 14] != 0xD8 ||
                     sys[p + 15] != 0x2E || sys[p + 16] != 0xFF || sys[p + 17] != 0x97) continue;
                 int print = (p - F + 7 + W(sys, p + 5)) & 0xFFFF, table = F + W(sys, p + 18);
@@ -2773,6 +2783,7 @@ namespace NF2BiosTool.Core
             PutW(sys, at, fmt.Make(page, 0, target));
             if (page != 0)
             {
+                if (fmt.CtrlF1) PutW(sys, F + offset, W(sys, F + offset) & ~0x0001);     // moved to be seen, see NeedsCtrlF1
                 var order = setup.Items.Where(i => i.Page == page).OrderBy(i => i.Row).Select(i => i.Offset).ToList();
                 order.Add(offset);
                 SetPageOrder(sys, lang, page, order);

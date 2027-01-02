@@ -5,7 +5,7 @@ bits 16
 org ORIGIN
 %define MENU
         jmp near bar
-        db "NF2LINE",2         ; version 1 had no bar on the classic main menu
+        db "NF2LINE",3         ; version 1 had no bar on the classic main menu, 2 lost the bar when the BIOS read its sensors
         dw 0                    ; length of awardext.rom without this block
         dw 0                    ; the changed place (filled in by SelectionBar.cs)
         db 0,0,0                ; and what was there

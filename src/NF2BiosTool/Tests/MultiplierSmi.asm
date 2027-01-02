@@ -623,7 +623,7 @@ gp_fault:                         ; no IRET (it would unmask NMI inside SMM), th
 
 %ifdef SETUP
 ; ---------------------------------------------------------------------------
-; The variant that takes the multiplier from a Setup item, the BIOS's own one or "CPU Multiplier". POST sends B1h after it measured the CPU clock, and again after the memory test.
+; The variant that takes the multiplier from a Setup item, the BIOS's own one or "CPU Multiplier". POST sends B1h after it measured the CPU clock, and again shortly before Setup can open.
 ; First time:  switch to the multiplier chosen in Setup. The CPU is not touched at all if the option has none (Auto, Default), if
 ;              the CPU started with that multiplier anyway, or if the CMOS checksum is wrong.
 ;              A mark is set in CMOS before the switch. If it is found set, the last start didn't get to the second command: it is

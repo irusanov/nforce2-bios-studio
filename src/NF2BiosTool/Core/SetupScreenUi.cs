@@ -225,7 +225,7 @@ namespace NF2BiosTool.Core
             if (!model.IsMenu(root) && !model.Tabs.Any(t => t.Page == root)) return false;
             for (int k = 1; k < stack.Count; k++)
                 if (!model.Items.Any(i => i.Page == stack[k - 1].Page && i.OpensPage &&
-                    i.Target == stack[k].Page && (model.ShowHidden || !i.Invisible))) return false;
+                    i.Target == stack[k].Page && (model.ShowHidden || !i.Invisible && !i.NeedsCtrlF1))) return false;
             return true;
         }
 
@@ -479,7 +479,7 @@ namespace NF2BiosTool.Core
                 if (it.OpensPage || it.Extension != null) s.Put(r, 1, "►", Normal);
                 if (line.Items.Any(i => Marked.Contains(i.Offset))) s.Put(r, 2, "•", Highlight);
                 string label = SetupText.FromBios(line.Label);
-                bool hidden = line.Items.All(i => i.Invisible);
+                bool hidden = line.Items.All(i => i.Invisible || i.NeedsCtrlF1);
                 int width = it.CmosIndex == 0xFD && !it.OpensPage && model.LineValue(line).Length == 0 ? 50 : 27; // label lines
                 s.Put(r, 3, label, hidden || !line.Selectable ? ShowOnly : Normal, Math.Min(width, Math.Max(label.Length, 1)));
                 int iw;

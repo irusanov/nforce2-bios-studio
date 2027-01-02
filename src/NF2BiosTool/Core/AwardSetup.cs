@@ -82,8 +82,54 @@ namespace NF2BiosTool.Core
             var classic = ClassicTabs.Read(ext);
             var texts = ReadTextRanges(ext);
             bool bar = Core.SelectionBar.IsOn(ext);
-            return tables.Length == 0 && classic == null && texts.Count == 0 && !bar ? format :
-                new LayoutFormat(format.PageBits, format.RowBits) { TabTables = tables, ClassicTabs = classic, SelectionBar = bar, textRanges = texts };
+            bool key = HidesUntilKey(ext);
+            var toggles = ReadKeyToggles(ext);
+            return tables.Length == 0 && classic == null && texts.Count == 0 && !bar && !key && toggles.Count == 0 ? format :
+                new LayoutFormat(format.PageBits, format.RowBits) { TabTables = tables, ClassicTabs = classic, SelectionBar = bar, CtrlF1 = key, KeyToggles = toggles, textRanges = texts };
+        }
+
+        /// <summary>Gigabyte: items with record flag 0001h show only after Ctrl+F1 on the main menu. A setup with tabs has no main menu, so never there.</summary>
+        internal bool CtrlF1 { get; private set; }
+
+        // "test byte [bp+x],80h / jnz / or cx,1" in front of every test of the hidden flag: the Ctrl+F1 key sets bit 7
+        private static bool HidesUntilKey(byte[] ext)
+        {
+            for (int i = 0; ext != null && i + 10 <= ext.Length; i++)
+                if (ext[i] == 0xF6 && ext[i + 1] == 0x86 && ext[i + 4] == 0x80 && ext[i + 5] == 0x75 && ext[i + 6] == 0x03 &&
+                    ext[i + 7] == 0x83 && ext[i + 8] == 0xC9 && ext[i + 9] == 0x01) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// MSI K7N2 Delta2: the records whose hidden flag (0008h) Shift+F2 and then Alt+F3 turn around, on any page. Hidden ones
+        /// show until the next start, visible ones go. A second time puts all of them back.
+        /// </summary>
+        internal HashSet<int> KeyToggles { get; private set; } = new HashSet<int>();
+
+        // The two keys (scan codes 55h and 6Ah) and the loop behind them:
+        // "mov si,list / mov bx,cs:[si] / cmp bx,-1 / jz / xor word [bx],8"
+        private static HashSet<int> ReadKeyToggles(byte[] ext)
+        {
+            var list = new HashSet<int>();
+            if (ext == null) return list;
+            bool first = false, second = false;
+            int start = -1;
+            for (int i = 0; i + 13 <= ext.Length; i++)
+            {
+                if (ext[i] == 0xC7 && ext[i + 1] == 0x86 && ext[i + 4] == 0x00 && ext[i + 5] == 0x55) first = true;
+                else if (ext[i] == 0x81 && ext[i + 1] == 0xBE && ext[i + 4] == 0x00 && ext[i + 5] == 0x6A) second = true;
+                else if (ext[i] == 0xBE && ext[i + 3] == 0x2E && ext[i + 4] == 0x8B && ext[i + 5] == 0x1C && ext[i + 6] == 0x83 && ext[i + 7] == 0xFB &&
+                    ext[i + 8] == 0xFF && ext[i + 9] == 0x74 && ext[i + 11] == 0x83 && ext[i + 12] == 0x37 && i + 13 < ext.Length && ext[i + 13] == 0x08)
+                    start = ext[i + 1] | ext[i + 2] << 8;
+            }
+            if (!first || !second || start < 0) return list;
+            for (int p = start; p + 2 <= ext.Length && list.Count < 64; p += 2)
+            {
+                int offset = ext[p] | ext[p + 1] << 8;
+                if (offset == 0xFFFF) return list;
+                list.Add(offset);
+            }
+            return new HashSet<int>();                       // no end: not such a list
         }
 
         // Record ranges with a handler of their own: start, end, segment and offset of the handler, and for a handler in

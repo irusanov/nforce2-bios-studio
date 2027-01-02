@@ -174,14 +174,14 @@ namespace NF2BiosTool.Core
             {
                 more = false;
                 foreach (var i in screen.Items)
-                    if (i.OpensPage && !i.Invisible && !i.HiddenAtBoot && reached.Contains(i.Page) && reached.Add(i.Target)) more = true;
+                    if (i.OpensPage && !i.Invisible && !i.NeedsCtrlF1 && !i.HiddenAtBoot && reached.Contains(i.Page) && reached.Add(i.Target)) more = true;
             }
             foreach (var i in screen.Items.OrderBy(x => x.Page).ThenBy(x => x.Row))
             {
                 if (i.NameIsCode) continue;
                 string name = Clean(i.Name);
                 if (!name.Any(char.IsLetter)) continue;      // the lines of a drive list, drawn at run time
-                bool shown = !i.Invisible && !i.HiddenAtBoot && i.Page != 0 && reached.Contains(i.Page);
+                bool shown = !i.Invisible && !i.NeedsCtrlF1 && !i.HiddenAtBoot && i.Page != 0 && reached.Contains(i.Page);
                 if (i.Extension != null) { if (shown) AddExtension(side, i, name); }
                 else if (!i.IsEntry && i.Mask != 0) side.Settings.Add(Read(i, name, Clean(screen.Title(i.Page)), null, shown));
             }

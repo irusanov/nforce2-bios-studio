@@ -103,7 +103,7 @@
         <Setter Property="Focusable" Value="False" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-        <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
+        <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets, /nForce2BiosStudio;component/Assets/Icons/#Studio Icons" />
         <Setter Property="FontSize" Value="10" />
         <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
         <Setter Property="Template">
@@ -1014,7 +1014,8 @@
     </Style>
 
     <!-- ===== Command surfaces: command bar, menu strip, menus, icon and menu buttons, pending bar ===== -->
-    <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    <!-- Windows 7 and 8 have neither Segoe font. The last one is the app's own (Tests/GenerateIconFont.py) -->
+    <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets, /nForce2BiosStudio;component/Assets/Icons/#Studio Icons</FontFamily>
 
     <!-- The bar at the top of a tab: white strip with a bottom rule. -->
     <Style x:Key="CommandBar" TargetType="Border">

@@ -1,0 +1,32 @@
+<!-- Setup Tweaks settings for nForce2 BIOS Studio. Numbers are hex. Option 0 is Auto; Lookup entries map inputs starting at 1. Inputs past the last entry skip writes. Without Lookup the input is used directly. early="1": written right after memory init (boot hook) instead of by the option ROM. Write romsip="offset": changes the ROMSIP table instead of a register (rows="all": every multiplier row from there). keyin="max": a typed number 0..max instead of options (0 = Auto). -->
+<NF2Tweaks version="2" name="SET_DDR400_Patch (CAS 2-2.5)">
+  <Setting label="DDR400 Patch (MSI)" cmos="4E" mask="08" early="1" failSafe="0" optimized="0" status="Normal" blankLineAbove="0" subItem="0" hiddenOptions="00">
+    <Help>EXPERIMENTAL. The 24 memory registers of MSI's DDR400 Patch for CAS 2 / 2.5. Only for 200 MHz memory and up. Auto keeps the BIOS values.</Help>
+    <Option label="Auto" />
+    <Option label="CAS 2 / 2.5" />
+    <Write bus="00" dev="00" fn="1" reg="78" mask="FFFFFFFF" multiplier="01000746" />
+    <Write bus="00" dev="00" fn="1" reg="7C" mask="FFFFFFFF" multiplier="01000644" />
+    <Write bus="00" dev="00" fn="3" reg="40" mask="FFFFFFFF" multiplier="00000030" />
+    <Write bus="00" dev="00" fn="3" reg="44" mask="FFFFFFFF" multiplier="00009000" />
+    <Write bus="00" dev="00" fn="3" reg="48" mask="FFFFFFFF" multiplier="000000DA" />
+    <Write bus="00" dev="00" fn="3" reg="4C" mask="FFFFFFFF" multiplier="00000970" />
+    <Write bus="00" dev="00" fn="3" reg="50" mask="FFFFFFFF" multiplier="00000690" />
+    <Write bus="00" dev="00" fn="3" reg="54" mask="FFFFFFFF" multiplier="00006578" />
+    <Write bus="00" dev="00" fn="3" reg="58" mask="FFFFFFFF" multiplier="00006648" />
+    <Write bus="00" dev="00" fn="4" reg="60" mask="FFFFFFFF" multiplier="44AA11AA" />
+    <Write bus="00" dev="00" fn="4" reg="64" mask="FFFFFFFF" multiplier="33AA33AA" />
+    <Write bus="00" dev="00" fn="4" reg="68" mask="FFFFFFFF" multiplier="11AA11AA" />
+    <Write bus="00" dev="00" fn="4" reg="6C" mask="FFFFFFFF" multiplier="88AA22AA" />
+    <Write bus="00" dev="00" fn="4" reg="70" mask="FFFFFFFF" multiplier="44AA44AA" />
+    <Write bus="00" dev="00" fn="4" reg="7C" mask="FFFFFFFF" multiplier="11AA44AA" />
+    <Write bus="00" dev="00" fn="4" reg="80" mask="FFFFFFFF" multiplier="000044AA" />
+    <Write bus="00" dev="00" fn="4" reg="B0" mask="FFFFFFFF" multiplier="C898B7BC" />
+    <Write bus="00" dev="00" fn="4" reg="B4" mask="FFFFFFFF" multiplier="AADCDACC" />
+    <Write bus="00" dev="00" fn="4" reg="B8" mask="FFFFFFFF" multiplier="B897C8AC" />
+    <Write bus="00" dev="00" fn="4" reg="BC" mask="FFFFFFFF" multiplier="97ABBCDC" />
+    <Write bus="00" dev="00" fn="4" reg="C0" mask="FFFFFFFF" multiplier="07580669" />
+    <Write bus="00" dev="00" fn="4" reg="C4" mask="FFFFFFFF" multiplier="00000321" />
+    <Write bus="00" dev="00" fn="4" reg="C8" mask="FFFFFFFF" multiplier="009ABABA" />
+    <Write bus="00" dev="00" fn="3" reg="74" mask="FFFFFFFF" multiplier="0000006A" />
+  </Setting>
+</NF2Tweaks>

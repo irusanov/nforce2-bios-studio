@@ -35,6 +35,27 @@ namespace NF2BiosTool.Core
             return code;
         }
 
+        /// <summary>
+        /// Older versions did not know that Gigabyte's flash read routine counts dwords: an installed page read 64 bytes into 16 on the
+        /// stack. Puts the right count into its code; false when there is nothing to repair.
+        /// </summary>
+        internal static bool RepairRead(byte[] page, FlashReader reader)
+        {
+            // or esi,source / movzx edi,di / mov ecx,16 / push cs / call flashgate ... push routine
+            byte[] old = { 0x66, 0x0F, 0xB7, 0xFF, 0x66, 0xB9, FlashReadSize, 0, 0, 0, 0x0E, 0xE8 };
+            bool found = false;
+            for (int i = 0; i + 32 <= page.Length; i++)
+            {
+                if (BitConverter.ToUInt32(page, i) != reader.Source(0) || (page[i + 30] | page[i + 31] << 8) != reader.Address) continue;
+                int k = 0;
+                while (k < old.Length && page[i + 4 + k] == old[k]) k++;
+                if (k < old.Length) continue;
+                Put(page, i + 10, reader.Count(FlashReadSize));
+                found = true;
+            }
+            return found;
+        }
+
         /// <summary>The installed renderer (somewhere from start on) draws the selection bar: "sub si,3517", its look at the host page.</summary>
         internal static bool HasBar(byte[] page, int start)
         {

@@ -48,6 +48,8 @@ namespace NF2BiosTool.Core
         private byte port61, timer, guruCommand, monitor, guruChannel;
         private uint configAddress;
         private bool waiting;
+        private int idle = IdlePolls;
+        private readonly List<int> records;                // the items, in F000
         private DateTime clock;
 
         /// <summary>The program ended itself (saved or not) and would restart the board now.</summary>
@@ -91,6 +93,7 @@ namespace NF2BiosTool.Core
             try { flash = bios.ProfileSnapshot(); }
             catch (InvalidOperationException) { flash = bios.BootImage(); }
 
+            records = AwardSetup.Parse(system, texts).Items.Where(i => !i.IsExtension && i.Offset + 0x0D <= 0x10000).Select(i => i.Offset).ToList();
             var items = SetupScreen.Load(system, texts, ext, TweaksMenu.PageModuleOf(bios));
             asus = items.StockTabs;
             optimal = (byte[])items.Cmos.Clone();
@@ -161,6 +164,9 @@ namespace NF2BiosTool.Core
             {
                 cpu.Load(0, (int)Frame, startup.Variables);
                 foreach (var part in startup.Notes) cpu.Load(0, (uint)part.Key, part.Value);
+                // POST gives some items other texts, such as the multiplier list of the ASUS boards, which depends on the processor
+                foreach (int texts in records.Select(r => 0xF0000 + r + 0x0B))
+                    cpu.Load(0, (uint)texts, new[] { startup.Memory(texts), startup.Memory(texts + 1) });
             }
             before = (byte[])cmos.Clone();
             if (!Call(readCmos)) return;                   // what POST did with CMOS before it starts setup
@@ -254,7 +260,7 @@ namespace NF2BiosTool.Core
             long limit = cpu.Count + KeyLimit;
             try
             {
-                while (!waiting && (polls < IdlePolls || keys.Count > 0))
+                while (!waiting && (polls < idle || keys.Count > 0))
                 {
                     ushort cs = cpu.S[X86Cpu.CS];
                     if (cs == 0xE000 && cpu.Ip == loader) AwardStartup.LoadModule(cpu, modules);
@@ -287,6 +293,14 @@ namespace NF2BiosTool.Core
             }
             cpu.SetReg(7, 16, (uint)di & 0xFFFF);
             if (di >= 0xFF00) cpu.Ip += SearchEnd;
+        }
+
+        /// <summary>Lets setup run without a key, for the work it does in between: about once a second, every thousand or so polls, it reads the sensors again.</summary>
+        internal void Wait(int emptyPolls)
+        {
+            idle = emptyPolls;
+            try { Run(); }
+            finally { idle = IdlePolls; }
         }
 
         /// <summary>Presses a key (scan code in the high byte, character in the low one) and runs until setup waits again.</summary>

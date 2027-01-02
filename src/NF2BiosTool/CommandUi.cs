@@ -31,7 +31,7 @@ namespace NF2BiosTool
             catch (Exception ex) { Dialogs.Error(owner != null ? Window.GetWindow(owner) : null, title, ex.Message, ex.ToString()); }
         }
 
-        private static object Content(string text, string glyph, bool chevron)
+        internal static object Content(string text, string glyph, bool chevron)
         {
             if (glyph == null && !chevron) return text;
             var p = new StackPanel { Orientation = Orientation.Horizontal };

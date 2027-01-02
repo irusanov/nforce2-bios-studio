@@ -79,8 +79,14 @@ namespace NF2BiosTool.Core
             public bool LowTarget;
             /// <summary>Hook code of an older version on such a board: it reads the profile 7 bytes off. Saving the image replaces it.</summary>
             public bool Shifted;
-            /// <summary>The flash read routine counts dwords, not bytes (Chaintech 7NJS, MSI 7.0).</summary>
+            /// <summary>The flash read routine counts dwords, not bytes (Chaintech 7NJS, MSI 7.0, Gigabyte).</summary>
             public bool Dwords;
+            /// <summary>Hook code of an older version on such a board: it reads four times too much, over what follows the table. Saving the image replaces it.</summary>
+            public bool TooLong;
+            /// <summary>Hook code that has to be replaced, and why.</summary>
+            public bool Outdated { get { return Shifted || TooLong; } }
+            internal string OutdatedText { get { return TooLong ? "reads four times too much and overwrites what follows the profile table in the flash chip" : "reads the profile tables 7 bytes off"; } }
+            internal bool CountsDwords { get { return Dwords && !TooLong; } }
             /// <summary>FlagFn is the update routine itself: Save &amp; Exit writes the table, not the next POST.</summary>
             public bool Direct;
             /// <summary>A 256 KB image: plain flash addresses, an update of A000h bytes, the records behind the BPL.</summary>
@@ -133,7 +139,7 @@ namespace NF2BiosTool.Core
                         if (Epox != null) return string.Format("{0} profile(s) on CMOS {1:X2}h mask {2:X2}h (0 = Auto); EPoX hook in awardext.rom, called from E000:{3:X4} and E000:{4:X4}; kept from the slot: {5}",
                             Profiles.Count, CmosIndex, CmosMask, Epox.Copy, Epox.Check, KeptText);
                         if (Legacy) return "Older ROMSIP hook. Reapply or remove profiles before saving to prevent repeated flash updates.";
-                        if (Shifted) return "Older ROMSIP hook. On this board it writes the profile tables 7 bytes off. Saving the image repairs it.";
+                        if (Outdated) return "Older ROMSIP hook. On this board it " + OutdatedText + ". Saving the image repairs it.";
                         return string.Format("{0} profile(s) on CMOS {1:X2}h mask {2:X2}h (0 = Auto); copy hook{3} E000:{4}, check hook E000:{5:X4}; kept from the slot: {6}",
                             Profiles.Count, CmosIndex, CmosMask, Copies.Count > 1 ? "s" : "", Sites, CheckSite, KeptText);
                     case HookState.Ready:
@@ -542,6 +548,10 @@ namespace NF2BiosTool.Core
             // Reconstruct v1 too. Never clear a length taken on trust from an old header.
             var expected = Build(info, b, info.Profiles, info.CmosIndex, info.CmosMask,
                 sys[b + DShift], raw, image);
+            if (expected.Length == info.BlockLength && Matches(sys, b, expected)) return true;
+            if (!info.Dwords) return false;
+            info.TooLong = true;
+            expected = Build(info, b, info.Profiles, info.CmosIndex, info.CmosMask, sys[b + DShift], raw, image);
             return expected.Length == info.BlockLength && Matches(sys, b, expected);
         }
 
@@ -873,7 +883,7 @@ namespace NF2BiosTool.Core
             a.E(0x32, 0xE4, 0x8B, 0xD8, 0xC1, 0xE3, 0x02);   // xor ah,ah / mov bx,ax / shl bx,2
             a.E(0x2E, 0x66, 0x8B, 0xB7); a.Abs16("ptrs");     // mov esi,cs:[ptrs+bx]
             a.E(0x66, 0x0F, 0xB7, 0xFF);                 // movzx edi,di
-            a.E(0x66, 0xB9); a.D(info.Dwords ? 0x40u : 0x100u);   // mov ecx,100h
+            a.E(0x66, 0xB9); a.D(info.CountsDwords ? 0x40u : 0x100u);   // mov ecx,100h
             a.E(0x0E, 0x68); a.Abs16("c1");              // push cs / push c1
             a.E(0x68); a.W(info.ReadFn);                 // push readFn
             a.E(0xEA, 0x00, 0x80, 0x00, 0xE0);           // jmp far E000:8000 (Award's F000 call gate)
@@ -925,7 +935,7 @@ namespace NF2BiosTool.Core
             a.E(0x83, 0xCE, info.Small ? 0 : 7);         // or si,7 (top bank; none in a plain address)
             a.E(0x68, 0x00, 0x30, 0x07);                 // push 3000h / pop es
             a.E(0x6A, 0x00, 0x1F);                       // push 0 / pop ds
-            a.E(0x66, 0xB9); a.D(info.Dwords ? 8u : 0x20u);       // mov ecx,20h
+            a.E(0x66, 0xB9); a.D(info.CountsDwords ? 8u : 0x20u);       // mov ecx,20h
             a.E(0x66, 0x33, 0xFF);                       // xor edi,edi
             a.E(0x0E, 0x68); a.Abs16("k3");              // push cs / push k3
             a.E(0x68); a.W(info.ReadFn);                 // push readFn
@@ -1000,7 +1010,7 @@ namespace NF2BiosTool.Core
             if (info.State != HookState.Applied) return "no profiles installed";
             if (info.Epox != null) return VerifyEpox(sys, ext, image, log);
             if (info.Legacy) return "Reapply the profiles to upgrade the Auto check.";
-            if (info.Shifted) return "On this board the installed hook code reads the profile tables 7 bytes off. Save the image to replace it.";
+            if (info.Outdated) return "On this board the installed hook code " + info.OutdatedText + ". Save the image to replace it.";
             var lang = (byte[])null;
             var setup = AwardSetup.Parse(sys, lang);
             SetupItem pairItem = null, fsbItem = null;

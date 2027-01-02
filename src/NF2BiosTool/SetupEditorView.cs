@@ -532,6 +532,8 @@ namespace NF2BiosTool
             if (SetupText.FromBios(i.Name ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             // from three letters on, while the words are typed; "boot" alone looks for labels only
             Func<string, bool> begins = text => q.Length >= 3 && text.StartsWith(q, StringComparison.OrdinalIgnoreCase);
+            if (i.NeedsCtrlF1 && begins(SetupItemTable.NeedsCtrlF1)) return true;
+            if (i.KeyToggles && (begins(SetupItemTable.NeedsKeys) || begins("Alt+F3"))) return true;
             if (i.HiddenAtBoot && begins(SetupItemTable.HiddenAtBoot)) return true;
             if (i.KeptVisible && (begins(SetupItemTable.KeptVisible) || begins("visible"))) return true;
             string h = q.TrimEnd('h', 'H');
@@ -563,7 +565,7 @@ namespace NF2BiosTool
                 int fs = (i.FailSafe & fm) >> Shift(fm), op = (i.Optimized & i.Mask) >> i.Shift;
                 r.Defaults = SetupItemTable.Defaults(Short(i, op), Short(i, fs));
             }
-            r.Status = SetupItemTable.Status((i.Flags & 8) != 0, showOnly, i.HiddenAtBoot);
+            r.Status = SetupItemTable.Status((i.Flags & 8) != 0, showOnly, i.HiddenAtBoot, i.NeedsCtrlF1, i.NeedsKeys);
             if (!i.IsEntry)
             {
                 if (writes == null)
@@ -581,7 +583,7 @@ namespace NF2BiosTool
             var links = model.ParentLinks(i);
             if (links.Count > 0) r.DependsOn = string.Join("; ", links.Select(model.RuleText));
             r.Marks = SetupItemTable.Marks(i.Name != null && i.Name.StartsWith("Ä"), i.GapBefore,
-                model.Links.Where(k => k.Parent == i.Offset).Sum(k => k.Children.Count), model.InlineValues.ContainsKey(i.Offset), i.Hidden.Count(h => h), i.KeptVisible);
+                model.Links.Where(k => k.Parent == i.Offset).Sum(k => k.Children.Count), model.InlineValues.ContainsKey(i.Offset), i.Hidden.Count(h => h), i.KeptVisible, i.KeyToggles && !i.Invisible && i.Page != 0);
             return r;
         }
 
@@ -673,6 +675,21 @@ namespace NF2BiosTool
                 panel.Children.Add(Text(it.HiddenAtBoot ? "The BIOS hides this item at every start, although it looks normal here. Ticked, it stays visible." +
                     " The BIOS may then use the value saved in CMOS instead of the fail-safe default." :
                     "The BIOS of this board hides this item at every start. It was taken off that list. Clear the box to put it back.", "Hint"));
+            }
+
+            if (actions.StatusMany != null && it.NeedsCtrlF1 && !it.Invisible)
+            {
+                panel.Children.Add(Check("Show only after Ctrl+F1", true, on => actions.StatusMany(new List<int> { it.Offset }, TweaksMenu.ItemStatus.Normal)));
+                panel.Children.Add(Text("This BIOS shows the item only after Ctrl+F1 on the main menu" + (model.Tabbed ? ", and a setup with tabs has none, so it never shows" : "") +
+                    ". Clear the box to always show it.", "Hint"));
+            }
+
+            if (it.KeyToggles && it.Page != 0)
+            {
+                if (it.NeedsKeys && actions.StatusMany != null)
+                    panel.Children.Add(Check("Show only after " + SetupItemTable.NeedsKeys, true, on => actions.StatusMany(new List<int> { it.Offset }, TweaksMenu.ItemStatus.Normal)));
+                panel.Children.Add(Text(it.NeedsKeys ? "This BIOS shows the item after Shift+F2 and then Alt+F3, on any setup page, until the next start. Clear the box to always show it." :
+                    "Shift+F2 and then Alt+F3 in setup hide this item until the next start, because those keys turn the hidden mark around. Pressing them again shows it.", "Hint"));
             }
 
             // label and help
@@ -915,6 +932,12 @@ namespace NF2BiosTool
         /// <summary>For items the BIOS hides at every start: keep them visible, or put those back that are.</summary>
         private void AddKeepVisible(List<Tuple<string, Func<bool>>> list, IList<ScreenItem> items)
         {
+            var key = items.Where(i => i.NeedsCtrlF1 && !i.Invisible).Select(i => i.Offset).ToList();
+            if (actions.StatusMany != null && key.Count > 0)
+                list.Add(Tuple.Create("Show without Ctrl+F1", (Func<bool>)(() => Run(() => actions.StatusMany(key, TweaksMenu.ItemStatus.Normal)))));
+            var keys = items.Where(i => i.NeedsKeys).Select(i => i.Offset).ToList();
+            if (actions.StatusMany != null && keys.Count > 0)
+                list.Add(Tuple.Create("Show without " + SetupItemTable.NeedsKeys, (Func<bool>)(() => Run(() => actions.StatusMany(keys, TweaksMenu.ItemStatus.Normal)))));
             if (actions.KeepVisible == null) return;
             var hidden = items.Where(i => i.HiddenAtBoot).Select(i => i.Offset).ToList();
             var kept = items.Where(i => i.KeptVisible).Select(i => i.Offset).ToList();
@@ -1150,7 +1173,7 @@ namespace NF2BiosTool
             foreach (var a in acts.Take(3)) { var b = Btn(a.Item1, a.Item2, false); b.Margin = new Thickness(0, 0, 6, 0); toolbar.Children.Add(b); }
             if (acts.Count > 3)
             {
-                var more = new Button { Content = "Page ▾", Margin = new Thickness(0, 0, 6, 0) };
+                var more = new Button { Content = CommandUi.Content("Page", null, true), Margin = new Thickness(0, 0, 6, 0) };
                 var menu = new ContextMenu();
                 foreach (var a in acts.Skip(3))
                 {

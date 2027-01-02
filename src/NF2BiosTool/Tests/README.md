@@ -28,10 +28,15 @@ It also shows current values on a page, with made-up registers and the ROMSIP ta
 `ImageRegression.exe multiplier <images>` checks the CPU multiplier patch on any unpatched Award images: added, saved, read again, with the board's own Setup item where it has one, and removed. EPoX 8RPP5215 images use the protected mode variant (`PMODE` in `MultiplierSmi.asm`).
 
 `ImageRegression.exe gigabyte <images>` checks Gigabyte 7N400 and 7NNXP images: the Setup colors are found, changed (with the coloured words of the help) and restored byte for byte, a new text leaves the BIOS's own empty text alone, an image where an older version overwrote it is repaired on opening, and "CPU Multiplier" is added, chosen and saved in the board's own setup, read by the startup, and removed.
+`ImageRegression.exe gigabytesetup <Library/BPL> <images>` checks the same boards: the ROMSIP profile hook and the Setup extension page read the right amount from the flash chip, and older images that read too much are recognized and repaired. The entry of the extension has its triangle and opens the page. An item that shows only after Ctrl+F1 is left out of the preview, and shows after a move or with status Normal. In the board's own setup a *Depends on* link greys its item and two current values are printed. The mode is for stock images; with a Setup extension in the image the links are skipped.
+
+`ImageRegression.exe setupkeys <images>` checks the items that MSI's K7N2 Delta2 setup shows after Shift+F2 and then Alt+F3: the list is read from the image, the preview leaves the hidden ones out, and the keys show the hidden ones and hide the visible ones in the board's own setup, also with converted tabs. Images of other boards must have no such list.
 
 `ImageRegression.exe msimultiplier <images>` checks the longer multiplier list on MSI K7N2 images (`Core/MultiplierListMsi.cs`): made longer, chosen and saved in the board's own setup, read by the patch, restored. The older ones (Delta-L, Delta-ILSR) don't get through their save in the emulator, with or without the change, so the saved CMOS is not checked there.
 
 `ImageRegression.exe newmultiplier <images>` does the same for "CPU Multiplier" on boards with a multiplier setting of their own: that one is hidden, the new one shows in its place, and both changes can be taken back. Both modes take an installed patch out first.
+
+`ImageRegression.exe recovery <images>` checks the startup hook of the multiplier patch: the second call must come in the last empty step before Setup opens (6Ah or 74h), and the hook of version 1.0.5 must be recognized and replaced.
 
 `ImageRegression.exe epoxromsip "..\..\Library\BPL" <images>` checks only the ROMSIP profile hook of EPoX images (`Core/RomsipEpox.cs`; the `epox` run includes it).
 `RomsipEpox.asm` (assembled by `GenerateRomsipEpox.py`) is that code.
@@ -77,6 +82,12 @@ With a pending ROMSIP edit, switch to Modules and replace the system BIOS with a
 For the BPL prompt, export the NF7 BPL and select a copy truncated to 0x1600 bytes. Repeat with the truncated copy padded to the original length with FF bytes. Cancel the completeness warning. Export again and compare with the original BPL. Never flash the truncated test data.
 
 The NF7 tests also convert the classic main menu to tabs and back (Core/ClassicTabs.cs). Without edits every module must come back byte for byte; the same edits made with and without tabs must end in the same modules, also with a Setup extension. `ClassicTabs.asm` (assembled by `GenerateClassicTabs.py`) is the code added to awardext.rom. The same script assembles `SelectionBar.asm`, the highlight bar without the tabs (Core/SelectionBar.cs); both include `SelectionBar.inc`.
+
+`ImageRegression.exe bar <images>` runs only the highlight bar tests on any Award images: every screen, and whether the bar stays while the BIOS waits for a key and reads its sensors. On an image with the bar of an earlier version it replaces that bar.
+
+`ImageRegression.exe asusmultiplier <images>` makes the multiplier list of ASUS A7N8X images longer and restores it. It also starts the image with an Athlon XP and checks that the BIOS leaves the texts of the longer list alone.
+
+`GenerateIconFont.py` makes `Assets/Icons/StudioIcons.ttf`, the icons for Windows versions without Segoe MDL2 Assets, from the font and JSON file of Microsoft's Fluent UI System Icons. The characters are those of Segoe MDL2 Assets.
 
 `ImageRegression.exe palette <images>` puts other shades and bright backgrounds into the setup of any Award images (Core/SetupPalette.cs). The board's own Setup must draw the same screens with them, they must go together with the tabs and the highlight bar in any order, and without them every module must be as before. `SetupPalette.asm` is the code added to awardext.rom; `nasm -f bin` assembles it, and the bytes from `start` on are in SetupPalette.cs.
 
