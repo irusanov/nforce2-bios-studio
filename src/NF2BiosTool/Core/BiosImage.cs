@@ -100,6 +100,8 @@ namespace NF2BiosTool.Core
         public abstract BiosVendor Vendor { get; }
         public abstract bool CanSave { get; }
         public abstract bool IsModified { get; }
+        /// <summary>A warning on opening said that saving repairs the image, so it can be saved without any change.</summary>
+        public bool NeedsRepair { get; protected set; }
         public abstract int FreeSpace { get; }
         public abstract IReadOnlyList<BiosModule> AllModules { get; }
 

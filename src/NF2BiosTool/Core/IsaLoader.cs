@@ -12,8 +12,8 @@ namespace NF2BiosTool.Core
     /// (MSI K7N2 Delta-L 5.9 and Delta-ILSR 7.x, DFI LANParty) hold the same routine but leave that call out, so an ISA ROM
     /// in the image never runs. Apply puts it back without needing room: the scan calls the loader where it called C, and the
     /// loader's RET (followed by the filler 2E 8B C0) becomes JMP C. The order is then the one of the other boards.
-    /// The loader also loses ES while it runs a ROM, so it finds only the first one (on the boards that call it too). Apply swaps its
-    /// first instructions so that every round sets ES again.
+    /// The loader also loses ES while it runs a ROM, so it finds only the first one, on the boards that call it too. RunAll swaps its
+    /// first instructions so that every round sets ES again (9 bytes, no room needed). Apply includes that.
     /// </summary>
     internal static class IsaLoader
     {
@@ -25,6 +25,7 @@ namespace NF2BiosTool.Core
             public bool Applied;         // ... because of this patch
             public int Call = -1;        // the scan's call to C
             public int Next = -1;        // C
+            public bool RunsAll;         // every round sets ES: all ROMs run, not only the first
             public bool CanEnable { get { return !Called && Call >= 0; } }
         }
 
@@ -52,7 +53,10 @@ namespace NF2BiosTool.Core
                 if (sys[p] != Body[0] || sys[p + SlotEnd] != 0xA0 && sys[p + SlotEnd] != 0x9C) continue;
                 int j = 1;
                 while (j < Body.Length && (Body[j] < 0 || sys[p + j] == Body[j])) j++;
-                if (j < Body.Length || !(sys[p + ret] == 0xC3 && Starts(sys, p, Once, BackOnce) || sys[p + ret] == 0xE9 && Starts(sys, p, Every, BackEvery))) continue;
+                if (j < Body.Length || sys[p + ret] != 0xC3 && sys[p + ret] != 0xE9) continue;
+                bool all = Starts(sys, p, Every, BackEvery);
+                if (!all && (sys[p + ret] == 0xE9 || !Starts(sys, p, Once, BackOnce))) continue;
+                info.RunsAll = all;
                 info.Loader = p;
                 info.Slots = (sys[p + SlotEnd] - 0x94) / 4;
                 break;
@@ -68,7 +72,7 @@ namespace NF2BiosTool.Core
                 info.Call = info.Applied ? call : -1;
                 info.Called = info.Applied;
             }
-            else if (!info.Called && call >= 0 && Tail.SequenceEqual(sys.Skip(tail).Take(Tail.Length)))
+            else if (!info.Called && !info.RunsAll && call >= 0 && Tail.SequenceEqual(sys.Skip(tail).Take(Tail.Length)))
             {
                 info.Call = call;
                 info.Next = Target(sys, call);
@@ -122,6 +126,25 @@ namespace NF2BiosTool.Core
             Buffer.BlockCopy(Tail, 0, sys, info.Loader + Body.Length, Tail.Length);
             SetStart(sys, info.Loader, Once, BackOnce);
             return new List<string> { "No ISA option ROM in the image: the call to the BIOS's ROM loader was taken out again." };
+        }
+
+        /// <summary>What saving with this many ISA ROMs has to change: nothing, the loader's call (Apply, Remove) or its loop (RunAll).</summary>
+        public static Func<byte[], List<string>> Change(Info info, int roms)
+        {
+            if (info.CanEnable) return roms > 0 ? Apply : (Func<byte[], List<string>>)null;
+            if (info.Applied) return roms > 0 ? (Func<byte[], List<string>>)null : Remove;
+            if (!info.Called || info.RunsAll == roms > 1) return null;
+            return sys => RunAll(sys, roms > 1);
+        }
+
+        /// <summary>On a BIOS that calls the loader itself: lets it go on after the first ROM, or puts the stock code back.</summary>
+        public static List<string> RunAll(byte[] sys, bool all)
+        {
+            var info = Detect(sys);
+            if (!info.Called || info.Applied) throw new InvalidOperationException("The ISA option ROM loader of this BIOS cannot be changed.");
+            SetStart(sys, info.Loader, all ? Every : Once, all ? BackEvery : BackOnce);
+            return new List<string> { all ? string.Format("The BIOS's ISA option ROM loader at E000:{0:X4}h stops after the first ROM. It now runs all of them.", info.Loader)
+                : "One ISA option ROM or none in the image: the BIOS's own ROM loader code was put back." };
         }
 
         private static int Target(byte[] sys, int at) { return at + 3 + BitConverter.ToInt16(sys, at + 1) & 0xFFFF; }

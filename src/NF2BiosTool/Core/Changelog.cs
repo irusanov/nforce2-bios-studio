@@ -34,7 +34,7 @@ namespace NF2BiosTool.Core
             public List<Setting> Settings = new List<Setting>();
             public Dictionary<string, string> Info = new Dictionary<string, string>();
             public byte[] Main, Palette, Shades;
-            public bool Tabs, Bar, Upper, CommandRate, PostFrequency, CurrentValues, IsaLoader;
+            public bool Tabs, Bar, Upper, CommandRate, PostFrequency, CurrentValues, IsaLoader, IsaAll;
             public MultiplierSmi.Info Multiplier;
             public ClkCtl.Info Clock;
             public string Text(string key) { string v; return Info.TryGetValue(key, out v) ? v : ""; }
@@ -149,7 +149,9 @@ namespace NF2BiosTool.Core
                 side.Bar = screen.SelectionBar;
                 side.Upper = UpperCmos.Current != null && UpperCmos.Current.Applied;
                 side.CommandRate = Try(() => bios.CommandRateHookInfo.State == CommandRateHook.HookState.Applied);
-                side.IsaLoader = Core.IsaLoader.Detect(sys).Applied;
+                var isa = Core.IsaLoader.Detect(sys);
+                side.IsaLoader = isa.Applied;
+                side.IsaAll = isa.RunsAll && !isa.Applied;
                 side.PostFrequency = PostFrequency.Detect(sys) == Core.PostFrequency.State.Applied;
                 side.Multiplier = Try(() => MultiplierSmi.Detect(Data(bios, MultiplierSmi.SmmModuleId), Data(bios, MultiplierSmi.AcpiModuleId),
                     bios.RomsipOffset >= 0 || bios.McpRomsipOffset >= 0));
@@ -475,6 +477,7 @@ namespace NF2BiosTool.Core
                 "The multiplier chosen in Setup is set at startup, also on locked CPUs", "The multiplier chosen in Setup is no longer set at startup on locked CPUs");
             Switch(list, a.CommandRate, b.CommandRate, "Command Rate from Setup is set during memory initialization", "Command Rate is no longer set from Setup");
             Switch(list, a.IsaLoader, b.IsaLoader, "The BIOS runs ISA option ROMs, which the original never does", "The BIOS no longer runs ISA option ROMs");
+            Switch(list, a.IsaAll, b.IsaAll, "The BIOS runs all ISA option ROMs, the original stops after the first", "The BIOS stops after the first ISA option ROM again");
             Switch(list, a.PostFrequency, b.PostFrequency, "The memory frequency on the startup screen is corrected", "The memory frequency on the startup screen is no longer corrected");
             Switch(list, a.Upper, b.Upper, "Setup uses more CMOS memory. After flashing, open Setup once and save with F10", "Setup no longer uses the extra CMOS memory");
             if (a.Clock != null && b.Clock != null && a.Clock.Found && b.Clock.Found)

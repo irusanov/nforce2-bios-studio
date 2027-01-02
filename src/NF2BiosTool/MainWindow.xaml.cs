@@ -236,7 +236,7 @@ namespace NF2BiosTool
 
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
-            if (HasUnsavedChanges) SaveDocument(false);
+            if (HasUnsavedChanges || bios?.NeedsRepair == true) SaveDocument(false);
         }
 
         private void SaveAsButton_Click(object sender, RoutedEventArgs e) => SaveDocument(true);
@@ -558,13 +558,14 @@ namespace NF2BiosTool
             if (bios == null) return;
 
             bool modified = HasUnsavedChanges;
-            SaveButton.IsEnabled = bios.CanSave && modified;
-            StatusText.Text = modified ? "Modified, not saved" : "No changes";
-            StatusText.Foreground = (Brush)FindResource(modified ? "WarningTextBrush" : "TextMutedBrush");
-            OverviewChangesText.Text = modified ? "Modified" : "Clean";
-            OverviewChangesHint.Text = modified ? "Use Save or Save As" : "Nothing to save";
-            OverviewChangesGlyph.Text = modified ? "\uE7BA" : "\uE73E";   // warning / check mark, so the state is not colour alone
-            OverviewChangesGlyph.Foreground = (Brush)FindResource(modified ? "WarnTextBrush" : "SuccessTextBrush");
+            bool repair = !modified && bios.CanSave && bios.NeedsRepair;    // no unsaved work, so nothing asks about it on closing
+            SaveButton.IsEnabled = bios.CanSave && (modified || repair);
+            StatusText.Text = modified ? "Modified, not saved" : repair ? "Needs repair, save to fix" : "No changes";
+            StatusText.Foreground = (Brush)FindResource(modified || repair ? "WarningTextBrush" : "TextMutedBrush");
+            OverviewChangesText.Text = modified ? "Modified" : repair ? "Repair" : "Clean";
+            OverviewChangesHint.Text = modified ? "Use Save or Save As" : repair ? "Save repairs the image" : "Nothing to save";
+            OverviewChangesGlyph.Text = modified || repair ? "\uE7BA" : "\uE73E";   // warning / check mark, so the state is not colour alone
+            OverviewChangesGlyph.Foreground = (Brush)FindResource(modified || repair ? "WarnTextBrush" : "SuccessTextBrush");
         }
 
         private void RefreshStatus()

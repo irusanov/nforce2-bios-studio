@@ -294,6 +294,9 @@ into a 512 KB one, also when that one holds an NVMM BPL now.
   with an ISA ROM turns it on there (14 bytes in the system BIOS: the option ROM scan calls it at the place other boards do, and it
   finds all three ROMs), saving without one turns it off again. Earlier versions of the tool left such a ROM in the image without
   effect: open the image and save it once. Checked in the emulator, not on a board.
+  The other boards run ISA ROMs by themselves, but their loader stops after the first one. Saving an image with two or three ISA
+  ROMs changes 9 bytes of the loader so that it runs them all; with one ROM or none it is the BIOS's own code again. *Overview*
+  names the ROMs that don't run in an image you open, and *Save* repairs it. Checked in the emulator, not on a board.
 - **PCI option ROMs:** *Choose ROM...*, then *Update / add* or *Put on device...*. *Remove selected* removes the ROM selected in the list.
 
 Both can fix a wrong ROM checksum when inserting.
@@ -352,7 +355,7 @@ Some 256 KB images use another layout, e.g. 8RDA4729 (detected the same way):
 - **ROMSIP:** the set the BIOS uses is inside the decompressed system BIOS module. The tool decompresses
   it, swaps the tables, recompresses it and rebuilds the module chain.
 - **Wrong checksum copy:** some modded 512 KB images (Hellfire, Merlin, Gigabyte F14/F17 betas) have the right sum at 6FFFEh but another
-  byte at 6FFFFh. *Overview* warns, and Save As puts the copy right. When the sum itself is wrong, saving stays disabled.
+  byte at 6FFFFh. *Overview* warns, and Save or Save As puts the copy right. When the sum itself is wrong, saving stays disabled.
 - **Modules:** modules before the first changed one are kept byte for byte; the rest are written back to
   back like cbrom does.
 - **Notes and warnings** (*Overview*): a gray note states a fact about the image that needs no attention, such as the BPL

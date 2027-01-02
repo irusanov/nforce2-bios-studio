@@ -1,0 +1,175 @@
+<!-- Setup Tweaks settings for the nForce2 BIOS Tool. Numbers are hex. Input 0 is Auto. Lookup entries start at input 1. Inputs past the table skip writes. Without Lookup the input is used directly. early="1": written right after memory init (boot hook) instead of by the option ROM. keyin="max": a typed number 0..max instead of options (0 = Auto). -->
+<NF2Tweaks version="2" name="nForce2 S2K bus (from Nforce2TWKR; written after memory init; EXPERIMENTAL, WRDATA tested on an AN7 only)">
+  <Setting label="S2K WRCOUNT" cmos="4F" mask="0F" early="1">
+    <Help>EXPERIMENTAL. S2K arbiter write count (D0F0 E4h bits 22-24, XCAARB_WRCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="01C00000" multiplier="00400000" />
+  </Setting>
+  <Setting label="S2K RDCOUNT" cmos="4F" mask="F0" early="1">
+    <Help>EXPERIMENTAL. S2K arbiter read count (D0F0 E4h bits 19-21, XCAARB_RDCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00380000" multiplier="00080000" />
+  </Setting>
+  <Setting label="S2K PRCOUNT" cmos="5B" mask="0F" early="1">
+    <Help>EXPERIMENTAL. S2K arbiter PR count (D0F0 E4h bits 16-18, XCAARB_PRCOUNT). Memory init sets 0; Auto keeps that. Written right after the BIOS's memory init (boot hook); clear CMOS if the board stops booting.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write bus="00" dev="00" fn="0" reg="E4" mask="00070000" multiplier="00010000" />
+  </Setting>
+  <Setting label="S2K WRDATA Delay" cmos="5B" mask="F0" early="1">
+    <Help>Write data delay (D0F0 E4h bits 12-14). Loaded from the ROMSIP table at reset, so this changes byte 7 bits 5-3 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="38000000" multiplier="08000000" />
+  </Setting>
+  <Setting label="S2K WRTORD Delay" cmos="5C" mask="C0" early="1">
+    <Help>Write to read delay (D0F0 E4h bit 10). Loaded from the ROMSIP table at reset, so this changes byte 7 bit 2 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="04000000" multiplier="04000000" />
+  </Setting>
+  <Setting label="S2K RDTOWR Delay" cmos="61" mask="1C" early="1">
+    <Help>Read to write delay (D0F0 E4h bits 7-8). Loaded from the ROMSIP table at reset, so this changes byte 7 bits 1-0 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="03000000" multiplier="01000000" />
+  </Setting>
+  <Setting label="S2K SYSDCOUT Delay" cmos="4D" mask="07" early="1">
+    <Help>D0F0 E4h bits 4-5. Loaded from the ROMSIP table at reset, so this changes byte 6 bits 5-4 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="00300000" multiplier="00100000" />
+  </Setting>
+  <Setting label="S2K SYSDCIN Delay" cmos="5C" mask="3E" early="1">
+    <Help>D0F0 E4h bits 0-3. Loaded from the ROMSIP table at reset, so this changes byte 6 bits 3-0 of every multiplier row. If it stops booting, clear CMOS, change the value and save. EXPERIMENTAL.</Help>
+    <Option label="Auto" />
+    <Option label="0" />
+    <Option label="1" />
+    <Option label="2" />
+    <Option label="3" />
+    <Option label="4" />
+    <Option label="5" />
+    <Option label="6" />
+    <Option label="7" />
+    <Option label="8" />
+    <Option label="9" />
+    <Option label="10" />
+    <Option label="11" />
+    <Option label="12" />
+    <Option label="13" />
+    <Option label="14" />
+    <Option label="15" />
+    <Lookup>
+      <Entry value="0" />
+      <Entry value="1" />
+      <Entry value="2" />
+      <Entry value="3" />
+      <Entry value="4" />
+      <Entry value="5" />
+      <Entry value="6" />
+      <Entry value="7" />
+      <Entry value="8" />
+      <Entry value="9" />
+      <Entry value="A" />
+      <Entry value="B" />
+      <Entry value="C" />
+      <Entry value="D" />
+      <Entry value="E" />
+      <Entry value="F" />
+    </Lookup>
+    <Write romsip="84" rows="all" mask="000F0000" multiplier="00010000" />
+  </Setting>
+</NF2Tweaks>

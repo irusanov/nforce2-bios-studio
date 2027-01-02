@@ -144,10 +144,14 @@ namespace NF2BiosTool.Core
             bios.LoadLateCarriers();
             var profiles = bios.SystemModule == null ? null : RomsipProfiles.Detect(bios.SystemModule.GetData(), bios.image);
             if (profiles != null && profiles.Outdated)
+            {
+                bios.NeedsRepair = true;
                 bios.Warnings.Add("The ROMSIP profiles in this image were added by an older version. On this board their code " + profiles.OutdatedText +
                     ". Do not flash this file, or keep the ROMSIP profile and table settings on Auto. Save will repair it.");
+            }
             bios.RepairTexts();
             bios.RepairExtensionRead();
+            bios.CheckIsaLoader();
             return bios;
         }
 
@@ -253,8 +257,11 @@ namespace NF2BiosTool.Core
                     // Without a following header, avoid treating arbitrary padding as a trailer.
                     m.HasSystemChecksum = next == end + 2 || image[end + 1] == expected;
                     if (m.HasSystemChecksum && image[end + 1] != expected)
+                    {
+                        NeedsRepair = true;
                         Warnings.Add(string.Format("System BIOS checksum at {0:X}h is {1:X2}h, expected {2:X2}h. Save will repair it.",
                             end + 1, image[end + 1], expected));
+                    }
                 }
 
                 if (next < 0)
@@ -271,6 +278,9 @@ namespace NF2BiosTool.Core
             if (Modules[0].TypeId != ModuleTypes.SystemBios)
                 Warnings.Add(string.Format("The first module is {0} ({1:X4}h), not the system BIOS (5000h)", Modules[0].Name, Modules[0].TypeId));
         }
+
+        /// <summary>Where every 512 KB nForce2 board keeps the modules checksum.</summary>
+        private const int UsualChecksum = 0x6FFFE;
 
         private void ParseLayout()
         {
@@ -320,6 +330,12 @@ namespace NF2BiosTool.Core
                 if (i >= sig + DecompSignature.Length && ((i + 2) & 0xFFF) == 0 &&
                     (running & 0xFF) == image[i] && (image[i] == image[i + 1] || image[i + 1] == DecompSum(image, sig, i)))
                 {
+                    // Fixed bytes elsewhere can match the sum by chance (00 00 at 6EFFEh on an 8RDA3+): the usual place wins.
+                    if (image.Length == 0x80000 && i == UsualChecksum)
+                    {
+                        candidate = i;
+                        break;
+                    }
                     // When the sum happens to be FFh or 00h, two bytes of erased or zeroed space look like a pair too.
                     // They only count if there is no other one.
                     bool blank = IsFiller(image, i - 14, 16);
@@ -341,8 +357,11 @@ namespace NF2BiosTool.Core
                 running += image[i];
             }
             if (candidate < 0 && (candidate = ChecksumWithoutCopy(sig, limit)) >= 0)
+            {
+                NeedsRepair = true;
                 Warnings.Add(string.Format("The copy of the modules checksum at {0:X}h is {1:X2}h, expected {2:X2}h. Save will repair it.",
                     candidate + 1, image[candidate + 1], image[candidate]));
+            }
             if (candidate < 0)
             {
                 LayoutError = "No matching modules checksum and copy found. Saving is disabled.";
@@ -393,7 +412,7 @@ namespace NF2BiosTool.Core
         /// </summary>
         private int ChecksumWithoutCopy(int sig, int limit)
         {
-            const int at = 0x6FFFE;
+            const int at = UsualChecksum;
             if (image.Length != 0x80000 || at < sig + DecompSignature.Length || at + 1 >= limit || IsFiller(image, at - 14, 15) ||
                 IndexOf(image, DecompSumCode, sig) >= 0) return -1;
             return Sum8(image, ModuleAreaStart, at) == image[at] ? at : -1;
@@ -1609,7 +1628,8 @@ namespace NF2BiosTool.Core
 
         public override string LegacyRomSlotDescription => IsaSlotCount==1 ? "Single ISA slot (additional slots unverified)" :
             $"Award ISA ROMs execute in ascending slot order ({IsaModules.Count}/{IsaSlotCount} used)" +
-            (IsaLoaderInfo.CanEnable ? ". This BIOS never starts them by itself. Saving with a ROM here turns that on." : "");
+            (IsaLoaderInfo.CanEnable ? ". This BIOS never starts them by itself. Saving with a ROM here turns that on." :
+             IsaSlotCount > 1 && !IsaLoaderInfo.RunsAll ? ". This BIOS starts only the first one by itself. Saving with more than one makes it run them all." : "");
 
         public override BiosModule FindLegacyRomModule()
         {

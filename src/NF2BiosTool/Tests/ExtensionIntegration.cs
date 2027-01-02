@@ -712,8 +712,8 @@ class ExtensionIntegration
             if (args[0]=="inspect") { Check(image,0); continue; }
             if (args[0]=="combined" || args[0]=="current" || args[0]=="combined-tabs")
             {
-                var memory=TweakSet.FromXml(File.ReadAllText("Library/Tweaks/nForce2 memory tweaks + Command Rate + per-DIMM drive (experimental).nf2tweaks"));
-                var sip=TweakSet.FromXml(File.ReadAllText("Library/Tweaks/nForce2 ROMSIP bytes (experimental).nf2tweaks"));
+                var memory=TweakSet.FromXml(File.ReadAllText("src/NF2BiosTool/Tests/Sets/nForce2 memory tweaks + Command Rate + per-DIMM drive (experimental).nf2tweaks"));
+                var sip=TweakSet.FromXml(File.ReadAllText("src/NF2BiosTool/Tests/Sets/nForce2 ROMSIP bytes (experimental).nf2tweaks"));
                 memory.Name="Tweaks";
                 byte[] Install(byte[] data,TweakSet set) =>
                     ((Tuple<byte[],bool,string>)build.Invoke(null,new object[]{data,set.ToXml(),1})).Item1;
@@ -831,7 +831,7 @@ class ExtensionIntegration
             {
                 bool pages=args[0]=="pages";
                 var input=pages ? new TweakSet { Name="Settings" } : TweakSet.FromXml(File.ReadAllText(
-                    args[0]=="early" ? "Library/Tweaks/nForce2 S2K bus (experimental).nf2tweaks" : "src/NF2BiosTool/Tests/MemoryCommandRate.nf2tweaks"));
+                    args[0]=="early" ? "src/NF2BiosTool/Tests/Sets/nForce2 S2K bus (experimental).nf2tweaks" : "src/NF2BiosTool/Tests/MemoryCommandRate.nf2tweaks"));
                 input.Name="Settings";
                 input.ExtensionPages.Add("Advanced");
                 int hostId=1;

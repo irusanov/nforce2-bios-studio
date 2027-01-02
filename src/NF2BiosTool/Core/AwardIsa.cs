@@ -26,16 +26,36 @@ namespace NF2BiosTool.Core
             if (SystemModule==null) return this;
             byte[] sys=SystemModule.GetData();
             var info=IsaLoader.Detect(sys);
-            bool wanted=IsaModules.Count>0;
-            if (wanted && !info.Called && !info.CanEnable)
+            int roms=IsaModules.Count;
+            if (roms>0 && !info.Called && !info.CanEnable)
                 log?.Add("Warning: could not confirm that this BIOS runs ISA option ROMs. What "+string.Join(", ",IsaModules.Select(m=>m.Name.TrimEnd('\0')))+" does may not happen at boot.");
-            if (wanted ? !info.CanEnable : !info.Applied) return this;
-            var lines=wanted ? IsaLoader.Apply(sys) : IsaLoader.Remove(sys);
+            var change=IsaLoader.Change(info,roms);
+            if (change==null) return this;
+            var lines=change(sys);
             log?.AddRange(lines);
             var copy=(AwardBios)MemberwiseClone();
             copy.Modules=Modules.ToList();
             Pack(copy.Modules,SystemModule,sys);
             return copy;
+        }
+
+        /// <summary>Warns on opening about ISA ROMs in the image that never run. Saving changes the loader for them.</summary>
+        private void CheckIsaLoader()
+        {
+            if (SystemModule==null || IsaModules.Count==0) return;
+            try
+            {
+                // Table ROMs of older versions become a late hook on saving and leave their slot
+                var packed=PrepareLate(null);
+                var info=packed.IsaLoaderInfo;
+                var roms=packed.IsaModules;
+                if (roms.Count==0 || IsaLoader.Change(info,roms.Count)==null) return;
+                string Names(IEnumerable<AwardModule> list) => string.Join(", ",list.Select(m=>m.Name.TrimEnd('\0')));
+                Warnings.Add(info.CanEnable ? "This BIOS never starts ISA option ROMs by itself: "+Names(roms)+" will not run at boot. Save will repair it."
+                    : "This BIOS starts only the first ISA option ROM: "+Names(roms.Skip(1))+" will not run at boot. Save will repair it.");
+                NeedsRepair=true;
+            }
+            catch (Exception) { }          // a damaged or clashing module, reported elsewhere
         }
 
         public int IsaSlotCount => DetectIsaSlots(SystemModule?.GetData());

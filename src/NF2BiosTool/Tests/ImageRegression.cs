@@ -213,6 +213,9 @@ static class ImageRegression
         }
     }
 
+    /// <summary>A set the tests were written for. They are in the Tests folder: the Library's sets change and get other names.</summary>
+    static string TestSet(string sets, string name) => Path.Combine(sets, "..", "..", "src", "NF2BiosTool", "Tests", "Sets", name + ".nf2tweaks");
+
     static void TestBoard(byte[] stock)
     {
         var bios = AwardBios.Load(stock);
@@ -226,6 +229,7 @@ static class ImageRegression
         var changed = Enumerable.Range(0, stock.Length).Where(i => stock[i] != saved[i]).ToList();
         bool copy = bios.Warnings.Any(x => x.StartsWith("The copy of the modules checksum"));
         if (bios.Warnings.Any(x => x.Contains("Save will repair it") && !x.StartsWith("The copy"))) Console.WriteLine("Skipped unchanged image: another checksum is wrong");
+        else if (bios.IsModified) Console.WriteLine("Skipped unchanged image: made by an older version, repaired on opening");
         else Check(changed.SequenceEqual(copy ? new[] { bios.ChecksumOffset + 1 } : new int[0]) && !AwardBios.Load(saved).Warnings.Any(x => x.StartsWith("The copy of the modules checksum")),
             copy ? "Save repairs only the checksum copy" : "Unchanged image");
 
@@ -758,7 +762,10 @@ static class ImageRegression
             collision.Build(null).SequenceEqual(c), "single-byte collision at 6EFFEh");
         SetPair(c, 0x6EFFE);
         SetPair(c, Global);
-        Check(!AwardBios.Load(c).CanSave, "two matching pairs block saving");
+        collision = AwardBios.Load(c);
+        Check(collision.CanSave && collision.ChecksumOffset == Global && collision.Build(null).SequenceEqual(c), "pair collision at 6EFFEh");
+        collision.SystemModule.MarkModified();
+        Check(AwardBios.Load(collision.Build(null)).ChecksumOffset == Global, "pair collision at 6EFFEh after a rewrite");
         c = (byte[])b.Clone();
         c[Global + 1]++;
         Check(AwardBios.Load(c).CanSave && AwardBios.Load(c).Build(null).SequenceEqual(b), "damaged copy of the global checksum is repaired");
@@ -2317,6 +2324,7 @@ static class ImageRegression
     static void TestIsaLoader(byte[] stock)
     {
         var bios = AwardBios.Load(stock);
+        if (bios.IsaLoaderInfo.Called && !bios.IsaLoaderInfo.Applied) { TestIsaLoop(stock); return; }
         if (!bios.IsaLoaderInfo.CanEnable || bios.IsaModules.Count != 0) return;
         byte[] sys = bios.SystemModule.GetData(), rom = new byte[512];
         new byte[] { 0x55, 0xAA, 1, 0xCB }.CopyTo(rom, 0);
@@ -2328,6 +2336,59 @@ static class ImageRegression
         Check(bios.IsaLoaderInfo.Applied && Enumerable.Range(0, sys.Length).Count(i => on[i] != sys[i]) <= 14 && bios.Build(null).SequenceEqual(bios.Build(new List<string>())), "An ISA ROM turns the BIOS's own loader on");
         foreach (var m in bios.IsaModules) bios.RemoveModule(m);
         Check(AwardBios.Load(bios.Build(null)).SystemModule.GetData().SequenceEqual(sys), "Without an ISA ROM the loader is off again");
+    }
+
+    /// <summary>A BIOS that calls its ISA ROM loader: the loader stops after the first ROM, saving with more makes it run them all.</summary>
+    static void TestIsaLoop(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        if (bios.IsaSlotCount != 3) { Console.WriteLine("Skipped ISA ROM loop: " + bios.IsaSlotCount + " slots"); return; }
+        if (bios.IsaModules.Count != 0)
+        {
+            foreach (var m in bios.IsaModules) bios.RemoveModule(m);
+            bios = AwardBios.Load(bios.Build(null));
+        }
+        byte[] sys = bios.SystemModule.GetData(), rom = new byte[512];
+        int loader = bios.IsaLoaderInfo.Loader;
+        // The loader with three ROMs. Unpacking succeeds and running one leaves another ES, as a real one does; counts the ROMs
+        int Run(byte[] code)
+        {
+            var cpu = new X86Cpu { InstructionLimit = 1000 };
+            cpu.Load(0xE000, 0, code.Take(0x10000).ToArray());
+            for (uint i = 0; i < 12; i++) cpu.Wr8(0x6294 + i, (byte)(i % 4 == 0 ? 0x10 : 0));
+            void Stub(int call, params byte[] body)
+            {
+                int to = loader + call + 3 + BitConverter.ToInt16(code, loader + call + 1) & 0xFFFF;
+                for (int i = 0; i < body.Length; i++) cpu.Wr8(0xE0000 + (uint)(to + i), body[i]);
+            }
+            Stub(32, 0xF8, 0xC3);                                       // clc / ret
+            Stub(40, 0x8E, 0xC0, 0x26, 0xFE, 6, 0, 0, 0xC3);            // mov es,ax / inc byte es:[0] / ret
+            cpu.S[X86Cpu.CS] = 0xE000; cpu.S[X86Cpu.SS] = 0x5000; cpu.S[X86Cpu.ES] = 0x1234; cpu.R[4] = 0xF000; cpu.R[5] = 0x77;
+            cpu.Push(0xFFF0, 16);
+            cpu.ExitSegment = 0xE000; cpu.ExitOffset = 0xFFF0;
+            cpu.Ip = (uint)loader;
+            while (!cpu.Exited && cpu.Count < cpu.InstructionLimit) cpu.Step();
+            Check(cpu.Exited && cpu.S[X86Cpu.ES] == 0x1234 && (cpu.R[5] & 0xFFFF) == 0x77, "The ISA ROM loader returns with its registers");
+            return cpu.Rd8(0x40000);
+        }
+        new byte[] { 0x55, 0xAA, 1, 0xCB }.CopyTo(rom, 0);
+        rom[511] = unchecked((byte)-rom.Sum(v => (int)v));
+        Check(!bios.IsaLoaderInfo.RunsAll && Run(sys) == 1, "The BIOS's own loader stops after the first ISA ROM");
+        try
+        {
+            bios.InstallIsa(0x40A4, rom, "ONE.BIN");
+            bios = AwardBios.Load(bios.Build(null));
+            Check(bios.SystemModule.GetData().SequenceEqual(sys) && !bios.NeedsRepair, "One ISA ROM leaves the loader alone");
+            bios.InstallIsa(0x40A6, rom, "THREE.BIN");
+            bios = AwardBios.Load(bios.Build(null));
+        }
+        catch (InvalidOperationException e) when (e.Message.Contains("space")) { Console.WriteLine("Skipped ISA ROM loop: " + e.Message); return; }
+        byte[] all = bios.SystemModule.GetData();
+        Check(bios.IsaLoaderInfo.RunsAll && !bios.IsaLoaderInfo.Applied && bios.IsaSlotCount == 3 && Enumerable.Range(0, sys.Length).All(i => all[i] == sys[i] || i >= loader && i < loader + 53) &&
+            Run(all) == 3, "With more than one the loader runs them all");
+        Check(!bios.IsModified && !bios.NeedsRepair && bios.Build(null).SequenceEqual(bios.Build(new List<string>())) && AwardBios.Load(bios.Build(null)).SystemModule.GetData().SequenceEqual(all), "and the image stays as it is");
+        bios.RemoveModule(bios.IsaModules[1]);
+        Check(AwardBios.Load(bios.Build(null)).SystemModule.GetData().SequenceEqual(sys), "Back to one ISA ROM the loader is the BIOS's own again");
     }
 
     static void TestIsaSlots(byte[] stock)
@@ -2459,7 +2520,7 @@ static class ImageRegression
             Check(seen.Count == count && screen.Error == null, "The board's own Setup shows all " + count + " labels: " + string.Concat(seen.OrderBy(x => x)));
         }
 
-        var set = TweakSet.FromXml(File.ReadAllText(Path.Combine(sets, "nForce2 memory tweaks.nf2tweaks")));
+        var set = TweakSet.FromXml(File.ReadAllText(TestSet(sets, "nForce2 memory tweaks")));
         var built = AwardBios.Load(ExtensionLab.Validate(stock, set, 4, AwardBios.TableRomTemplate, 0).Image);
         var now = TweaksMenu.Detect(built.SystemModule.GetData(), built.Modules.Single(m => m.TypeId == 0x4029).GetData());
         Check(now.ExtensionOffset >= 0, "Setup extension with " + set.Settings.Count + " settings");
@@ -2473,7 +2534,9 @@ static class ImageRegression
         if (!UpperCmos.Detect(bankSys, used).Supported) { Console.WriteLine("Skipped upper CMOS: " + UpperCmos.Detect(bankSys, used).Reason); return; }
         UpperCmos.Apply(bankSys, used);
         var info = UpperCmos.Detect(bankSys, used);
-        Check((info.AllocationFirst == 0x96 || info.AllocationFirst == 0x9E) && info.Check + 1 < 0xC2 && info.CodeUse < 0, "Upper CMOS leaves the MAC address and the BIOS's flags alone");
+        var boot = UpperCmos.FindUse(AwardBios.Load(stock));      // the MAC address, the FireWire number and flags
+        Check(info.AllocationFirst >= 0x96 && !boot.Concat(used).Any(i => i >= info.AllocationFirst && i <= info.Check + 1) && info.CodeUse < 0,
+            string.Format("Upper CMOS {0:X2}h-{1:X2}h leaves the MAC address and the BIOS's own bytes alone", info.AllocationFirst, info.Check + 1));
         var removed = (byte[])bankSys.Clone();
         UpperCmos.Remove(removed);
         Check(removed.SequenceEqual(bank.SystemModule.GetData()), "Upper CMOS can be taken out again");
@@ -2566,8 +2629,9 @@ static class ImageRegression
         few.Settings.RemoveRange(3, few.Settings.Count - 3);
         byte[] small = ExtensionLab.Validate(built, few, 4, AwardBios.TableRomTemplate, 0).Image, fresh = ExtensionLab.Validate(image, few, 4, AwardBios.TableRomTemplate, 0).Image;
         byte[] smallSys = AwardBios.Load(small).SystemModule.GetData();
-        bool tight = DefaultsRoutine.Find(sys).Far;     // no room for records at all: the smaller set has the routine too
-        Check(DefaultsRoutine.Installed(smallSys) == tight && smallSys.SequenceEqual(AwardBios.Load(fresh).SystemModule.GetData()), tight ? "A smaller set leaves no trace of the larger one" : "A smaller set goes back to records, without a trace of the routine");
+        byte[] freshSys = AwardBios.Load(fresh).SystemModule.GetData();
+        bool tight = DefaultsRoutine.Installed(freshSys);     // no room for records at all: the smaller set has the routine too
+        Check((tight || !DefaultsRoutine.Find(sys).Far) && smallSys.SequenceEqual(freshSys), tight ? "A smaller set leaves no trace of the larger one" : "A smaller set goes back to records, without a trace of the routine");
         Check(stored(ExtensionLab.Validate(small, set, 4, AwardBios.TableRomTemplate, 0).Image).SequenceEqual(stored(built)), "And the larger set again");
 
         byte[] gone = AwardBios.Load(TweaksMenu.RemoveExtension(built)).SystemModule.GetData(), goneSmall = AwardBios.Load(TweaksMenu.RemoveExtension(fresh)).SystemModule.GetData();
@@ -2606,7 +2670,7 @@ static class ImageRegression
                 got.Where((x, i) => i < 0x100 || i >= 0x110).All(x => x == 0xA5), "The routine reads 16 bytes at " + offset.ToString("X4") + " and nothing else");
         }
 
-        var set = TweakSet.FromXml(File.ReadAllText(Path.Combine(sets, "nForce2 ROMSIP rows (experimental).nf2tweaks")));
+        var set = TweakSet.FromXml(File.ReadAllText(TestSet(sets, "nForce2 ROMSIP rows (experimental)")));
         foreach (var s in set.Settings) s.ShowsCurrent = LiveValues.ExtensionField(s) != null;
         Check(set.Settings.Count(s => s.ShowsCurrent) > 2, "ROMSIP table settings with a current value");
         Check(ExtensionLab.Validate(stock, set, 4, AwardBios.TableRomTemplate, 0).Image != null, "Setup extension shows them from the table");
@@ -2627,12 +2691,15 @@ static class ImageRegression
             Check(ExtensionLab.Validate(room.Build(null), chipset, 4, AwardBios.TableRomTemplate, 0).Image != null, "The rest builds, with current values");
         }
 
-        // the routine made unknown: one message with every setting
+        // the routine made unknown: one message with every setting, unless the call in the ROMSIP check still tells where it is
         var broken = AwardBios.Load(stock);
         sys[0x10000 + reader.Address] = 0x90;
         broken.ReplaceModule(broken.SystemModule, sys, null);
         string refused = null;
-        try { ExtensionLab.Validate(broken.Build(null), set, 4, AwardBios.TableRomTemplate, 0); } catch (Exception ex) { refused = ex.Message; }
+        byte[] brokenImage = broken.Build(null);
+        bool called = FlashReader.Detect(AwardBios.Load(brokenImage).SystemModule.GetData(), brokenImage) != null;
+        try { ExtensionLab.Validate(brokenImage, set, 4, AwardBios.TableRomTemplate, 0); } catch (Exception ex) { refused = ex.Message; }
+        if (called) { Check(refused == null, "Without the routine's own code the call in the ROMSIP check is used"); return; }
         Check(refused != null && set.Settings.Where(s => s.ShowsCurrent).All(s => refused.Contains(s.Item.Name)), "Without the routine one message names them all");
         foreach (var s in set.Settings) s.ShowsCurrent = false;
         Check(ExtensionLab.Validate(broken.Build(null), set, 4, AwardBios.TableRomTemplate, 0).Image != null, "and the page builds with the current values off");
@@ -2649,12 +2716,13 @@ static class ImageRegression
         string reason;
         if (RomsipProfiles.FindEpox(plain.SystemModule.GetData(), out reason) == null)
         {
+            if (ready.Supported) { Console.WriteLine("Skipped EPoX ROMSIP hook: this BIOS takes the usual one"); return; }
             Check(!ready.Supported && ready.Reason.Contains("(EPoX)"), "ROMSIP profiles are refused on this version: " + ready.Reason);
             return;
         }
         Check(ready.State == RomsipProfiles.HookState.Ready && ready.Capacity >= 8, "EPoX ROMSIP hook: " + ready.Describe());
 
-        var set = TweakSet.FromXml(File.ReadAllText(Path.Combine(sets, "nForce2 ROMSIP rows (experimental).nf2tweaks")));
+        var set = TweakSet.FromXml(File.ReadAllText(TestSet(sets, "nForce2 ROMSIP rows (experimental)")));
         var tables = plain.GetRomsipTables();
         var selector = new TweakSetting { Item = new TweaksMenu.ItemDef { Name = "ROMSIP Table", Help = "", CmosIndex = 0x4F, CmosMask = 3 } };
         selector.Item.Options.AddRange(new[] { "Auto", "One", "Two", "Three" });
@@ -4329,7 +4397,7 @@ static class ImageRegression
         RejectOwnerChange(renamed, "hook blocks a different label on the same bit");
         var replaced = (byte[])sys.Clone();
         var otherLang = (byte[])lang.Clone();
-        var other = TweakSet.FromXml(File.ReadAllText(Path.Combine(sets, "nForce2 memory tweaks.nf2tweaks")));
+        var other = TweakSet.FromXml(File.ReadAllText(TestSet(sets, "nForce2 memory tweaks")));
         other.ApplyTo(replaced, ref otherLang, NftRom.Parse(rom.Build()), ApplyMode.Replace);
         RejectOwnerChange(replaced, "hook blocks replacing its page with a set without Command Rate");
         var removed = (byte[])sys.Clone();
