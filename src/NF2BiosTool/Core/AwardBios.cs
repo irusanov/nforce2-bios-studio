@@ -1587,7 +1587,8 @@ namespace NF2BiosTool.Core
         }
 
         public override string LegacyRomSlotDescription => IsaSlotCount==1 ? "Single ISA slot (additional slots unverified)" :
-            $"Award ISA ROMs execute in ascending slot order ({IsaModules.Count}/{IsaSlotCount} used)";
+            $"Award ISA ROMs execute in ascending slot order ({IsaModules.Count}/{IsaSlotCount} used)" +
+            (IsaLoaderInfo.CanEnable ? ". This BIOS never starts them by itself. Saving with a ROM here turns that on." : "");
 
         public override BiosModule FindLegacyRomModule()
         {
@@ -1644,6 +1645,8 @@ namespace NF2BiosTool.Core
         private byte[] BuildImage(List<string> log, bool saving)
         {
             var packed = PrepareLate(log);
+            if (packed != this) return packed.BuildImage(log, saving);
+            packed = PrepareIsaLoader(log);
             if (packed != this) return packed.BuildImage(log, saving);
             packed = PrepareRomsipOverrides(log);
             if (packed != this) return packed.BuildImage(log, saving);

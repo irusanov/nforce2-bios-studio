@@ -53,7 +53,7 @@ namespace NF2BiosTool.Core
         /// <summary>Null for every BIOS but the EPoX ones whose code matches in all places, with or without the hook.</summary>
         internal static EpoxSite FindEpox(byte[] sys, out string reason)
         {
-            reason = "this BIOS updates its ROMSIP table with code of its own (EPoX) that the profile selector does not know";
+            reason = "this BIOS updates its ROMSIP table with code of its own that the profile selector does not know";
             if (sys == null || sys.Length < 0x20000) return null;
             var reader = FlashReader.Find(sys);
             if (reader == null || !reader.Dwords) return null;
@@ -145,8 +145,19 @@ namespace NF2BiosTool.Core
         /// <summary>The largest empty area for records. On 256 KB images that is the end of the BPL area, see AwardBios.KeepRomsipRecords.</summary>
         private static void FindEpoxRoom(byte[] image, Info info)
         {
-            int start, length, best = 0, at = -1;
-            EpoxRecordRange(image, out start, out length);
+            int start, length, best = 0, at = -1, header = info.Small ? 0 : EpoxHeaderSize;
+            byte filled = 0;
+            if (info.Small)
+            {
+                start = info.RawBase;
+                length = start < 0 ? 0 : info.Profiles.Count * RecordSize;
+                if (length > 0) filled = image[start + length];
+            }
+            else
+            {
+                EpoxRecordRange(image, out start, out length);
+                if (length > 0) filled = EpoxFill(image, start);
+            }
             int from = image.Length - 0x10000, top = image.Length - BankReserveTop;
             if (image.Length == 0x40000)
             {
@@ -156,7 +167,7 @@ namespace NF2BiosTool.Core
                 from = top - 0x2000;
                 if (from < image.Length - 0x10000 || top > SmallDecomp) return;
             }
-            Func<int, byte> value = i => length > 0 && i >= start && i < start + length ? EpoxFill(image, start) : image[i];
+            Func<int, byte> value = i => length > 0 && i >= start && i < start + length ? filled : image[i];
             for (int i = from, p; i < top; i = p)
             {
                 byte fill = value(i);
@@ -165,9 +176,9 @@ namespace NF2BiosTool.Core
                 best = p - i;
                 at = i;
             }
-            int start16 = (at + 0x4F) & ~15, end16 = (at + best - 0x10) & ~15;
-            if (at < 0 || end16 - start16 < EpoxHeaderSize + RecordSize) return;
-            info.RawStart = start16 + EpoxHeaderSize;
+            int start16 = (at + (info.Small ? 0x2F : 0x4F)) & ~15, end16 = (at + best - 0x10) & ~15;
+            if (at < 0 || end16 - start16 < header + RecordSize) return;
+            info.RawStart = start16 + header;
             info.RawEnd = end16;
         }
 

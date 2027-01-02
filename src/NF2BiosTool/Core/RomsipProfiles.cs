@@ -28,6 +28,14 @@ namespace NF2BiosTool.Core
     /// zeros below E000:8000h: both hooks run before Award can give that space to option ROMs (the flash update early in POST,
     /// Save &amp; Exit from Setup), as the current values on the Setup pages do.
     ///
+    /// MSI K7N2 Delta-L and Delta-ILSR (7.x) have no flag and no update in POST: their check calls the update routine itself, before the
+    /// reset (Info.Direct). The hooks are the same, "set Award's own flag" is then "run Award's own update".
+    ///
+    /// 256 KB images (ASUS A7N8X 1010, ECS, Shuttle AN35N, MSI K7N2 5.x, Gigabyte 7N400-L1; Info.Small): the same routines, but the flash read
+    /// takes a plain address, and the update covers the first A000h bytes of the bank only, corrects the two checksums at 9FFEh for the table
+    /// it changed and writes one or two parts of it back. All of that stays Award's. The bank has no zero padding there, so the
+    /// records lie at the end of the BPL area, as on EPoX.
+    ///
     /// With settings that target the ROMSIP table the block is written in another form, see RomsipOverrides.cs.
     /// </summary>
     public static partial class RomsipProfiles
@@ -59,6 +67,8 @@ namespace NF2BiosTool.Core
             public List<int> Kept = new List<int>();
             public byte[] Original;
             public bool Patched;
+            /// <summary>The update of a 256 KB image, see Info.Small.</summary>
+            public bool Small;
         }
 
         public sealed class Info
@@ -69,6 +79,14 @@ namespace NF2BiosTool.Core
             public bool LowTarget;
             /// <summary>Hook code of an older version on such a board: it reads the profile 7 bytes off. Saving the image replaces it.</summary>
             public bool Shifted;
+            /// <summary>The flash read routine counts dwords, not bytes (Chaintech 7NJS, MSI 7.0).</summary>
+            public bool Dwords;
+            /// <summary>FlagFn is the update routine itself: Save &amp; Exit writes the table, not the next POST.</summary>
+            public bool Direct;
+            /// <summary>A 256 KB image: plain flash addresses, an update of A000h bytes, the records behind the BPL.</summary>
+            public bool Small;
+            /// <summary>Direct or Small: the flash write routine the update ends with.</summary>
+            internal int WriteFn = -1;
             public int CheckEntry = -1, CheckSite = -1, FlagFn = -1, SlotVar = -1, ReadFn = -1;
             /// <summary>Every table copy into the slot buffer; [0] follows the Save &amp; Exit check (the update it flags).</summary>
             public List<CopyPoint> Copies = new List<CopyPoint>();
@@ -189,6 +207,8 @@ namespace NF2BiosTool.Core
             int[] plain = { 0x57, 0x66, 0xB9, 0x00, 0x01, 0x00, 0x00, 0xF3, 0xA4, 0x5F };
             int[] hooked = { 0xE9, -1, -1, 0x90, 0x90, 0x90, 0x90, 0xF3, 0xA4, 0x5F };
             int[] readBank = { 0x68, 0x00, 0x30, 0x07, 0x66, 0x33, 0xFF, 0x6A, 0x00, 0x1F, 0x66, 0xBE, 0x07, 0x00, 0xFF, 0xFF, 0x66, 0xB9, 0xFF, 0xFF, 0x00, 0x00 };
+            int[] readSmall = { 0x68, 0x00, 0x30, 0x07, 0x66, 0x33, 0xFF, 0x6A, 0x00, 0x1F, 0x66, 0xBE, 0x00, 0x00, 0xFF, 0xFF, 0x66, 0xB9, 0x00, 0xA0, 0x00, 0x00 };
+            bool small = image.Length == 0x40000;
             var copies = new List<CopyPoint>();
             for (int i = 0; i + 10 <= 0x10000; i++)
             {
@@ -196,14 +216,15 @@ namespace NF2BiosTool.Core
                 if (!isPlain && !isHooked) continue;
                 var cp = ParseCopy(sys, i, isHooked);
                 if (cp == null) continue;
-                cp.UpdateStart = FindLast(sys, Math.Max(0, i - 0x200), i, readBank);
+                cp.UpdateStart = FindLast(sys, Math.Max(0, i - 0x200), i, small ? readSmall : readBank);
                 if (cp.UpdateStart < 0) continue;
+                cp.Small = small;
                 copies.Add(cp);
             }
             if (copies.Count == 0) { info.Reason = "the ROMSIP copy (push di / mov ecx,100h / rep movsb) was not found"; return info; }
 
             info.FlagFn = Find(sys, 0, 0x10000, new[] { 0xB0, 0xFA, 0xB4, 0xAA, 0xE8, -1, -1, 0xB0, 0xFB, 0xB4, 0x55, 0xE8, -1, -1, 0xC3 });
-            if (info.FlagFn < 0) { info.Reason = "the update flag routine (CMOS FAh/FBh = AA55h) was not found"; return info; }
+            bool direct = info.FlagFn < 0;
 
             // The primary copy is the one whose update routine follows the Save & Exit check
             CopyPoint primary = null;
@@ -214,16 +235,36 @@ namespace NF2BiosTool.Core
                 int site = -1;
                 for (int i = entry; i + 8 <= cp.UpdateStart; i++)
                 {
-                    bool call = sys[i] == 0xE8 && ((i + 3 + (short)W(sys, i + 1)) & 0xFFFF) == info.FlagFn;
+                    int to = sys[i] == 0xE8 ? (i + 3 + (short)W(sys, i + 1)) & 0xFFFF : -1;
+                    // without the flag: the start of the update (mov dx,4002h / in ax,dx / and ax,0FEFFh / out dx,ax), before its bank read
+                    bool call = to >= 0 && (direct ? to < cp.UpdateStart && to >= cp.UpdateStart - 0x60 && Match(sys, to, UpdateHead) : to == info.FlagFn);
                     if (call && sys[i + 3] == 0x66 && sys[i + 4] == 0x61 && sys[i + 5] == 0x07 && sys[i + 6] == 0x1F && sys[i + 7] == 0xC3) { site = i + 3; break; }
                     if (call && sys[i + 3] == 0xE9 && sys[i + 6] == 0x1F && sys[i + 7] == 0xC3) { site = i + 3; break; }
                 }
                 if (site < 0) continue;
+                if (cp.Small)
+                {
+                    info.WriteFn = SmallWriteFn(sys, cp.AfterCopy);
+                    if (info.WriteFn < 0) continue;
+                    info.Small = true;
+                }
+                if (direct)
+                {
+                    // push 3000h / pop ds / mov esi,FFFF0000h / push 0 / pop es / mov edi,FFFF0007h / mov ecx,0FFFFh / call write
+                    if (!cp.Small)
+                    {
+                        if (!Match(sys, cp.AfterCopy, BankWrite)) continue;
+                        info.WriteFn = W(sys, cp.AfterCopy + 30);
+                    }
+                    info.FlagFn = (site + (short)W(sys, site - 2)) & 0xFFFF;
+                    info.Direct = true;
+                }
                 primary = cp;
                 info.CheckEntry = entry;
                 info.CheckSite = site;
                 break;
             }
+            if (primary == null && direct) { info.Reason = "the update flag routine (CMOS FAh/FBh = AA55h) was not found"; return info; }
             if (primary == null) { info.Reason = "the Save & Exit check before the ROMSIP update was not found"; return info; }
             info.Kept = primary.Kept;
             info.Copies.Add(primary);
@@ -235,13 +276,16 @@ namespace NF2BiosTool.Core
             int su = Find(sys, primary.UpdateStart, primary.Site, new[] { 0xBB, -1, -1, 0x2E, 0x66, 0x8B, 0x3F });
             if (sv < 0 || su < 0 || W(sys, sv + 1) != W(sys, su + 1)) { info.Reason = "the live slot pointer was not found"; return info; }
             info.SlotVar = W(sys, sv + 1);
-            int rf = Find(sys, info.CheckEntry, info.CheckSite, new[] { 0x66, 0xB9, 0x20, 0x00, 0x00, 0x00, 0x66, 0x33, 0xFF, 0x0E, 0x68, -1, -1, 0x68, -1, -1, 0xEA, 0x00, 0x80, 0x00, 0xE0 });
-            if (rf < 0) { info.Reason = "the flash read call in the check was not found"; return info; }
-            info.ReadFn = W(sys, rf + 14);
-            info.LowTarget = FlashReader.BankedOnlyBelow1000(sys, info.ReadFn);
-            // the hook passes its counts in bytes
+            int[] readCall = { 0x66, 0x33, 0xFF, 0x0E, 0x68, -1, -1, 0x68, -1, -1, 0xEA, 0x00, 0x80, 0x00, 0xE0 };
+            int rf = Find(sys, info.CheckEntry, info.CheckSite, new[] { 0x66, 0xB9, 0x20, 0x00, 0x00, 0x00 }.Concat(readCall).ToArray()) + 6;
+            if (rf < 6) rf = Find(sys, info.CheckEntry, info.CheckSite, new[] { 0xB9, 0x20, 0x00 }.Concat(readCall).ToArray()) + 3;     // mov cx (Chaintech 7NJS 0414)
+            if (rf < 3) { info.Reason = "the flash read call in the check was not found"; return info; }
+            info.ReadFn = W(sys, rf + 8);
+            info.LowTarget = !info.Small && FlashReader.BankedOnlyBelow1000(sys, info.ReadFn);
             var reader = FlashReader.Find(sys);
-            if (reader != null && reader.Address == info.ReadFn && !reader.Common) { info.Reason = "the flash read routine takes other arguments than the hook code uses"; return info; }
+            bool known = reader != null && reader.Address == info.ReadFn;
+            info.Dwords = known && reader.Dwords;
+            if (info.Small ? !known || reader.Banked : known && !reader.Banked) { info.Reason = "the flash read routine takes other arguments than the hook code uses"; return info; }
 
             int e = MultiplierPost.PaddingEnd(sys);
             while (e > 0x8000 && sys[e - 1] == 0xFF) e--;
@@ -274,11 +318,12 @@ namespace NF2BiosTool.Core
                 info.OriginalCheck = Sub(sys, info.CheckSite, 3);
                 foreach (var cp in info.Copies) cp.Original = Sub(sys, cp.Site, 7);
             }
-            FindRawRoom(image, info);
+            if (info.Small) FindEpoxRoom(image, info);
+            else FindRawRoom(image, info);
             if (info.State == HookState.Ready && info.Capacity < 1)
             {
                 info.State = HookState.Unsupported;
-                info.Reason = "no free room in the top flash bank for the profiles";
+                info.Reason = info.Small ? "no free room behind the BPL for the profiles" : "no free room in the top flash bank for the profiles";
             }
             if (info.State == HookState.Ready && info.PadEnd - info.PadStart < CodeSize(1, info.Copies.Count) &&
                 !UseLowerRoom(sys, info, CodeSize(1, info.Copies.Count)))
@@ -344,6 +389,42 @@ namespace NF2BiosTool.Core
             info.PadEnd = to;
             return true;
         }
+
+        private static readonly int[] BankWrite =
+        {
+            0x68, 0x00, 0x30, 0x1F, 0x66, 0xBE, 0x00, 0x00, 0xFF, 0xFF, 0x6A, 0x00, 0x07, 0x66, 0xBF, 0x07, 0x00, 0xFF, 0xFF,
+            0x66, 0xB9, 0xFF, 0xFF, 0x00, 0x00, 0x0E, 0x68, -1, -1, 0x68, -1, -1, 0xEA, 0x00, 0x80, 0x00, 0xE0
+        };
+        // The write routine of a 256 KB update: both parts of the bank go through push cs / push ret / push write / jmp gate, nothing else does.
+        private static int SmallWriteFn(byte[] sys, int from)
+        {
+            int[] call = { 0x0E, 0x68, -1, -1, 0x68, -1, -1, 0xEA, 0x00, 0x80, 0x00, 0xE0 };
+            int first = Find(sys, from, from + 0xE0, call);
+            int second = first < 0 ? -1 : Find(sys, first + 1, from + 0xE0, call);
+            return second >= 0 && W(sys, first + 5) == W(sys, second + 5) ? W(sys, first + 5) : -1;
+        }
+
+        /// <summary>The records of a 256 KB image with the hook in its system BIOS (Info.Small); empty when there are none.</summary>
+        internal static void SmallRecordRange(byte[] image, out int start, out int length)
+        {
+            start = -1;
+            length = 0;
+            if (image == null || image.Length != 0x40000 || FindEpoxRecords(image) >= 0) return;
+            for (int p = image.Length - 0x10000; p < image.Length - BankReserveTop - RecordSize && start < 0; p += 16)
+                if (image[p] == RecordSig[0] && Matches(image, p, RecordSig) && image[p + 4] == 1 && Romsip.IsTableAt(image, p + 0x20)) start = p;
+            if (start < 0) return;
+            for (int n = 1; n <= MaxProfiles && Matches(image, start + length, RecordSig) && image[start + length + 4] == n; n++) length += RecordSize;
+        }
+
+        /// <summary>The bytes the room of those records is filled with: they never reach its end.</summary>
+        internal static byte SmallFill(byte[] image)
+        {
+            int start, length;
+            SmallRecordRange(image, out start, out length);
+            return image[start + length];
+        }
+
+        private static readonly int[] UpdateHead = { 0xBA, 0x02, 0x40, 0xED, 0x25, 0xFF, 0xFE, 0xEF };
 
         private static CopyPoint ParseCopy(byte[] sys, int copy, bool hooked)
         {
@@ -451,7 +532,7 @@ namespace NF2BiosTool.Core
                 int r = info.RawBase + k * RecordSize;
                 if (!Matches(image, r, RecordSig) || image[r + 4] != k + 1) return false;
                 if (!Romsip.IsTableAt(image, r + 32) ||
-                    BitConverter.ToUInt32(sys, ptrs + k * 4) != (0xFFFF0007u | (uint)(r + 32 - bank)) ||
+                    BitConverter.ToUInt32(sys, ptrs + k * 4) != (0xFFFF0000u | (info.Small ? 0u : 7u) | (uint)(r + 32 - bank)) ||
                     BitConverter.ToUInt32(sys, ptrs + (n + k) * 4) != Hash(image, info.Kept, r + 32)) return false;
                 int len = Math.Min((int)image[r + 5], LabelMax);
                 info.Profiles.Add(new Profile { OriginalValue = k + 1, Label = Encoding.ASCII.GetString(image, r + 6, len), Table = Sub(image, r + 0x20, 0x100) });
@@ -509,7 +590,8 @@ namespace NF2BiosTool.Core
 
                 info.RequiresSelector = requiresSelector;
                 if (HasOverrides(overrides)) UseOverrides(sys, info, overrides);
-                int raw = info.RawStart;
+                // behind a BPL as far back as possible, which leaves the most room for a longer one
+                int raw = info.Small ? (info.RawEnd - profiles.Count * RecordSize) & ~15 : info.RawStart;
                 if (info.PadStart + Build(info, info.PadStart, profiles, cmosIndex, cmosMask, shift, raw, image).Length > info.PadEnd && MoveSplashSwitch(sys))
                 {
                     // the switch now lies in front of the room, so all of it up to the end is free
@@ -591,7 +673,8 @@ namespace NF2BiosTool.Core
             Buffer.BlockCopy(info.OriginalCheck, 0, sys, info.CheckSite, 3);
             foreach (var cp in info.Copies) Buffer.BlockCopy(cp.Original, 0, sys, cp.Site, 7);
             for (int i = 0; i < info.BlockLength; i++) sys[info.Block + i] = (byte)(info.Block < UpperHalf ? 0 : 0xFF);
-            Array.Clear(image, info.RawBase, info.Profiles.Count * RecordSize);
+            byte fill = info.Small ? image[info.RawBase + info.Profiles.Count * RecordSize] : (byte)0;
+            for (int i = 0; i < info.Profiles.Count * RecordSize; i++) image[info.RawBase + i] = fill;
             return new List<string> { string.Format("ROMSIP profiles removed ({0} table(s) at {1:X}h cleared, code at E000:{2:X4} cleared)", info.Profiles.Count, info.RawBase, info.Block) };
         }
 
@@ -758,7 +841,7 @@ namespace NF2BiosTool.Core
             for (int k = 0; k < n; k++)
             {
                 int t = raw + k * RecordSize + 0x20 - bank;          // offset in the top bank, 16-aligned
-                a.D(0xFFFF0000u | (uint)(t & 0xFFF0) | 7u);
+                a.D(0xFFFF0000u | (uint)(t & 0xFFF0) | (info.Small ? 0u : 7u));
             }
             a.L("hashes");
             foreach (var pr in profiles) a.D(Hash(pr.Table, info.Kept));
@@ -790,7 +873,7 @@ namespace NF2BiosTool.Core
             a.E(0x32, 0xE4, 0x8B, 0xD8, 0xC1, 0xE3, 0x02);   // xor ah,ah / mov bx,ax / shl bx,2
             a.E(0x2E, 0x66, 0x8B, 0xB7); a.Abs16("ptrs");     // mov esi,cs:[ptrs+bx]
             a.E(0x66, 0x0F, 0xB7, 0xFF);                 // movzx edi,di
-            a.E(0x66, 0xB9, 0x00, 0x01, 0x00, 0x00);     // mov ecx,100h
+            a.E(0x66, 0xB9); a.D(info.Dwords ? 0x40u : 0x100u);   // mov ecx,100h
             a.E(0x0E, 0x68); a.Abs16("c1");              // push cs / push c1
             a.E(0x68); a.W(info.ReadFn);                 // push readFn
             a.E(0xEA, 0x00, 0x80, 0x00, 0xE0);           // jmp far E000:8000 (Award's F000 call gate)
@@ -839,10 +922,10 @@ namespace NF2BiosTool.Core
             a.E(0x33, 0xC9);                             // xor cx,cx
             a.L("k2");
             a.E(0x51, 0x66, 0x52, 0x66, 0x56);           // push cx / push edx / push esi
-            a.E(0x83, 0xCE, 0x07);                       // or si,7 (top bank)
+            a.E(0x83, 0xCE, info.Small ? 0 : 7);         // or si,7 (top bank; none in a plain address)
             a.E(0x68, 0x00, 0x30, 0x07);                 // push 3000h / pop es
             a.E(0x6A, 0x00, 0x1F);                       // push 0 / pop ds
-            a.E(0x66, 0xB9, 0x20, 0x00, 0x00, 0x00);     // mov ecx,20h
+            a.E(0x66, 0xB9); a.D(info.Dwords ? 8u : 0x20u);       // mov ecx,20h
             a.E(0x66, 0x33, 0xFF);                       // xor edi,edi
             a.E(0x0E, 0x68); a.Abs16("k3");              // push cs / push k3
             a.E(0x68); a.W(info.ReadFn);                 // push readFn
@@ -935,7 +1018,7 @@ namespace NF2BiosTool.Core
             var fsbs = fsbItem == null ? new List<int> { 0 } : new List<int> { fsbItem.Min, fsbItem.Max }.Distinct().ToList();
             var order = values.Concat(new[] { 0, n }).Concat(values.AsEnumerable().Reverse()).ToList();
             var profileHashes = info.Profiles.Select(pr => Hash(pr.Table, info.Kept)).ToList();
-            int cases = 0;
+            int cases = 0, skipped = 0;
 
             foreach (bool strap in new[] { false, true })
                 foreach (int fsb in fsbs)
@@ -949,6 +1032,12 @@ namespace NF2BiosTool.Core
                         // both the update request and the resulting bank to unhooked Award.
                         stock.SetFlash(m.Flash);
                         bool requested, original;
+                        // A mod can hide the FSB item (Chaintech 7NJS 619XT): the check then reads its default only, and for any other value
+                        // asks for the update on every save, without the hooks too.
+                        err = stock.Save(pair, fsb, 0, 0, out original);
+                        if (err != null) return err;
+                        if (original) { skipped++; continue; }
+                        stock.SetFlash(m.Flash);
                         err = m.Save(pair, fsb, 0, 0, out requested, 1 - pair);
                         if (err != null) return err;
                         err = stock.Save(pair, fsb, 0, 0, out original, 1 - pair);
@@ -1001,8 +1090,11 @@ namespace NF2BiosTool.Core
                             {
                                 // A save with an already-cleared selector must recover a
                                 // custom-only slot, but leave a BIOS source table alone.
+                                // (on another board: with Info.Direct the save writes the table)
+                                var probe = new Machine(sys, ext, image, info, pairItem, fsbItem) { Strap = strap };
+                                probe.SetFlash(m.Flash);
                                 bool repair;
-                                err = m.Save(pair, fsb, 0, 0, out repair);
+                                err = probe.Save(pair, fsb, 0, 0, out repair);
                                 if (err != null) return where + ": " + err;
                                 if (repair != ((info.CustomMask & (1 << (sel - 1))) != 0))
                                     return where + ": incorrect Auto recovery flag";
@@ -1049,12 +1141,13 @@ namespace NF2BiosTool.Core
                                 cases++;
                             }
                     }
+            if (cases == 0) return "the BIOS's own check asks for an update on every save";
             if (info.Overrides != null)
             {
                 string failed = VerifyOverrides(sys, stockSys, ext, image, info, pairItem, fsbItem, log, ref cases);
                 if (failed != null) return "ROMSIP table settings: " + failed;
             }
-            if (log != null) log.Add(cases + " cases passed");
+            if (log != null) log.Add(cases + " cases passed" + (skipped > 0 ? ", " + skipped + " settings left out that the BIOS itself updates on every save" : ""));
             return null;
         }
 
@@ -1189,6 +1282,7 @@ namespace NF2BiosTool.Core
                     while (!cpu.Exited && !cpu.Halted && cpu.Count < cpu.InstructionLimit)
                     {
                         if (cpu.S[X86Cpu.CS] == 0xF000 && cpu.Ip == (uint)info.ReadFn) { FlashRead(cpu); continue; }
+                        if (info.WriteFn >= 0 && cpu.S[X86Cpu.CS] == 0xF000 && cpu.Ip == (uint)info.WriteFn) { FlashWrite(cpu); continue; }
                         cpu.Step();
                     }
                 }
@@ -1204,17 +1298,70 @@ namespace NF2BiosTool.Core
                 uint esi = cpu.R[6];
                 if ((esi & 0xFFFF0000) == 0) throw new EmuFault("flash read without the upper ESI bits");
                 uint si = esi & 0xFFFF;
-                bool plain = info.LowTarget && (cpu.R[7] & 0xF000) != 0;
+                bool plain = info.Small || (info.LowTarget && (cpu.R[7] & 0xF000) != 0);
                 uint src = plain ? esi : 0xFFF80000u + ((si & 0xF) << 16) + (si & 0xFFF0);
                 uint dst = (cpu.R[7] & 0xFFFF) + ((uint)cpu.S[X86Cpu.ES] << 4);
-                uint count = cpu.R[1] >> 2;
+                // counting dwords, Award's "whole bank" (0FFFFh) runs on past it; the bytes behind it are not used
+                uint count = info.Dwords ? Math.Min(cpu.R[1], 0x4000u) : cpu.R[1] >> 2;
                 for (uint i = 0; i < count * 4; i++) cpu.Wr8(dst + i, cpu.Rd8(src + i));
                 cpu.Ip = cpu.Pop(16);
             }
 
+            // Direct: the update inside Save & Exit writes the bank at 3000:0 back (FFFCh bytes, like the read)
+            private void FlashWrite(X86Cpu cpu)
+            {
+                if (info.Small) { WriteSmall(cpu); return; }
+                if (cpu.S[X86Cpu.DS] != 0x3000 || cpu.R[6] != 0xFFFF0000u || cpu.R[7] != 0xFFFF0007u || cpu.R[1] != 0xFFFF)
+                    throw new EmuFault("unexpected flash write");
+                string error = Write(cpu.Mem, 0xFFFC);
+                if (error != null) throw new EmuFault(error);
+                writes++;
+                cpu.Ip = cpu.Pop(16);
+            }
+
+            // 256 KB: ECX bytes from DS:SI to the address in EDI. Only the slot and the two checksums may differ from what is there.
+            private void WriteSmall(X86Cpu cpu)
+            {
+                int bank = Flash.Length - 0x10000, slot = SlotOffset() - bank, from = (int)(cpu.R[6] & 0xFFFF), to = (int)(cpu.R[7] & 0xFFFF);
+                if (cpu.S[X86Cpu.DS] != 0x3000 || cpu.R[7] >> 16 != 0xFFFF || from != to || (to & 0xFFF) != 0 || to + cpu.R[1] > SmallUpdate)
+                    throw new EmuFault("unexpected flash write");
+                for (int i = to; i < to + (int)cpu.R[1]; i++)
+                {
+                    if ((i < slot || i >= slot + 256) && i < SmallUpdate - 2 && Flash[bank + i] != cpu.Mem[0x30000 + i])
+                        throw new EmuFault(string.Format("the update changed a byte outside the slot at {0:X}h", bank + i));
+                    Flash[bank + i] = cpu.Mem[0x30000 + i];
+                }
+                writes++;
+                cpu.Ip = cpu.Pop(16);
+            }
+
+            private const int SmallUpdate = 0xA000;
+
+            // the sum the BIOS keeps at 9FFEh, without what the slot adds to it, and the same of the next byte without that sum
+            private int SmallSums()
+            {
+                int end = Flash.Length - 0x10000 + SmallUpdate, sum = Flash[end - 2], outer = Flash[end - 1];
+                return (byte)(sum - Slot().Sum(x => x)) | (byte)(outer - sum) << 8;
+            }
+
+            private string Write(byte[] memory, int length)
+            {
+                int bank = Flash.Length - 0x10000, at = SlotOffset() - bank;
+                if (at < 0 || at > 0xFF00) return "POST slot outside top flash bank";
+                for (int i = 0; i < length; i++)
+                    if ((i < at || i >= at + 256) && Flash[bank + i] != memory[0x30000 + i])
+                        return string.Format("POST changed a byte outside the slot at {0:X}h", bank + i);
+                Buffer.BlockCopy(memory, 0x30000, Flash, bank, length);
+                return null;
+            }
+
+            private int writes;              // by FlashWrite, in the last save
+            private byte[] savedSlot;        // the slot after such a save, null = no write
+
             private const ushort ExitStub = 0xFFF0;   // E000:FFF0 is padding: used as the fake return address
 
-            /// <summary>Save &amp; Exit: [bp] = staged values, RTC = committed. Returns whether CMOS FAh/FBh got AA55h.</summary>
+            /// <summary>Save &amp; Exit: [bp] = staged values, RTC = committed. Returns whether CMOS FAh/FBh got AA55h
+            /// (Direct: whether it wrote the table).</summary>
             public string Save(int pair, int fsb, int profile, int committed, out bool flagged, int stagedPair = -1)
             {
                 flagged = false;
@@ -1223,15 +1370,23 @@ namespace NF2BiosTool.Core
                 if (stagedPair >= 0) Put(cpu, pairItem, stagedPair, false);
                 hi[0xFA] = hi[0xFB] = 0xFF;
                 cpu.Push(ExitStub, 16);
+                writes = 0;
+                if (info.Direct) Buffer.BlockCopy(Flash, Flash.Length - 4, cpu.Mem, 0x3FFFC, 4);      // not transferred, compared after the write on the Delta-ILSR
+                int sums = info.Small ? SmallSums() : 0;
                 string err = Run(cpu, info.CheckEntry, ExitStub);
                 if (err != null) return "Save & Exit check: " + err;
-                flagged = hi[0xFA] == 0xAA && hi[0xFB] == 0x55;
+                if (info.Small && sums != SmallSums()) return "Save & Exit left a wrong checksum";
+                flagged = info.Direct ? writes > 0 : hi[0xFA] == 0xAA && hi[0xFB] == 0x55;
+                savedSlot = writes > 0 ? Slot() : null;
                 PutRaw(cpu, info.CmosIndex, info.CmosMask, profile, false);   // the save commits the value
                 Buffer.BlockCopy(Staged, 0, Saved, 0, 256);
                 return null;
             }
 
-            /// <summary>POST update: runs from the bank read to after the copy, then writes the slot back like the BIOS.</summary>
+            /// <summary>
+            /// POST update: runs from the bank read to after the copy, then writes the slot back like the BIOS. Direct: the save has done all
+            /// that already, doing it again must not change anything.
+            /// </summary>
             public string Update(int pair, int fsb, int profile, CopyPoint via = null)
             {
                 Bus bus;
@@ -1241,14 +1396,27 @@ namespace NF2BiosTool.Core
                 // The FFFFh bank request transfers FFFCh bytes via the dword reader.
                 // Seed the last dword so we can detect stray writes there too.
                 Buffer.BlockCopy(Flash, bank + 0xFFFC, cpu.Mem, 0x3FFFC, 4);
-                string err = Run(cpu, cp.UpdateStart, cp.AfterCopy);
-                if (err != null) return "POST update: " + err;
-                int at = SlotOffset() - bank;
-                if (at < 0 || at > 0xFF00) return "POST slot outside top flash bank";
-                for (int i = 0; i < 0x10000; i++)
-                    if ((i < at || i >= at + 256) && Flash[bank + i] != cpu.Mem[0x30000 + i])
-                        return string.Format("POST changed a byte outside the slot at {0:X}h", bank + i);
-                Buffer.BlockCopy(cpu.Mem, 0x30000, Flash, bank, 0x10000);
+                string err;
+                if (info.Small)
+                {
+                    // to its end: the checksums and both writes are part of it
+                    cpu.Push(ExitStub, 16);
+                    writes = 0;
+                    int sums = SmallSums();
+                    err = Run(cpu, cp.UpdateStart, ExitStub);
+                    if (err != null) return "POST update: " + err;
+                    if (writes == 0) return "the POST update wrote nothing";
+                    if (sums != SmallSums()) return "the POST update left a wrong checksum";
+                }
+                else
+                {
+                    err = Run(cpu, cp.UpdateStart, cp.AfterCopy);
+                    if (err != null) return "POST update: " + err;
+                    err = Write(cpu.Mem, 0x10000);
+                    if (err != null) return err;
+                }
+                if (savedSlot != null && !savedSlot.SequenceEqual(Slot())) return "Save & Exit wrote another table";
+                savedSlot = null;
                 hi[0xFA] = hi[0xFB] = 0xFF;
                 return null;
             }

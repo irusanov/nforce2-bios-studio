@@ -30,6 +30,11 @@ namespace NF2BiosTool.Core
         // the E000 block, zero padding below the 8 KB boot block in the F000 block.
         private static readonly Dictionary<int, int> StubAt = new Dictionary<int, int> { { 0x60000, 0x6FE00 }, { 0x70000, 0x7DE00 } };
 
+        // Where the BIOS keeps code of its own in that E000 padding (MSI K7N2 Delta-L/ILSR, Chaintech 7NJS, EPoX 8RGA, Gigabyte
+        // 7N400 Pro F12), both spots use one stub in the F000 block, entered from E000 by a far jump as the early hook does.
+        private const int SharedStub = 0x7DE00;
+        private const ushort TopSegment = 0xF000;
+
         public enum HookState { Unsupported, Ready, Applied }
 
         public sealed class Site
@@ -40,6 +45,7 @@ namespace NF2BiosTool.Core
             public int Stub;            // file offset of its stub
             public ushort ReturnSi;     // SI the original code loads
             public int Next;            // file offset of the original jump target
+            public int Cs = -1;         // segment the spot runs in, set with Info.Shared
             public bool TwoTFirst;
             public int CmosIndex = -1, CmosBit = -1;   // read back from an applied stub
         }
@@ -51,6 +57,7 @@ namespace NF2BiosTool.Core
             public List<Site> Sites = new List<Site>();
             public int CmosIndex = -1, CmosBit = -1;
             public bool TwoTFirst;
+            public bool Shared;             // one stub in F000 for both spots
             public int CrConstant = -1;     // file offset of memory init's D0F1 84h base constant, -1 = not found
             public string Warning;          // set when the image could not be confirmed as 1T
 
@@ -91,6 +98,8 @@ namespace NF2BiosTool.Core
                 return info;
             }
 
+            if (!small && ReadShared(img, spots, info)) return info;
+
             int applied = 0;
             int[] room = small ? SmallStubs(img, new[] { StubMax, StubMax }) : null;
             foreach (int s in spots)
@@ -121,8 +130,12 @@ namespace NF2BiosTool.Core
                     site.Next = blk | ((s + 6 + (short)ReadU16(img, s + 4)) & 0xFFFF);
                     if (!small && !IsBlank(img, stub, StubMax))
                     {
-                        info.Reason = string.Format("the stub area at {0:X}h is not empty", stub);
-                        return info;
+                        if (blk != 0x60000)
+                        {
+                            info.Reason = string.Format("the stub area at {0:X}h is not empty", stub);
+                            return info;
+                        }
+                        info.Shared = true;
                     }
                 }
                 else if (img[s] == 0xE9 && img[s + 3] == 0x90 && img[s + 4] == 0x90 && img[s + 5] == 0x90 &&
@@ -136,12 +149,25 @@ namespace NF2BiosTool.Core
                     byte[] native = { 0xB0, 0x64, 0xE6, 0x72, 0xE4, 0x73, 0x24, 0x80, 0xA8, 0x80, 0x75, 0x48,
                         0x66, 0xB8, 0x84, 0x01, 0, 0x80, 0xBA, 0xF8, 0x0C, 0x66, 0xEF, 0xBA, 0xFC, 0x0C,
                         0x66, 0xED, 0x66, 0x2D, 0, 0, 0, 0x20, 0x66, 0xEF };
-                    info.Reason = img.Skip(s).Take(native.Length).SequenceEqual(native)
+                    var code = img.Skip(s).Take(native.Length).ToArray();
+                    if (code.Length > 11 && code[11] == 0x30) code[11] = 0x48;     // DFI N24LDC31 leaves one of the three registers alone
+                    info.Reason = code.SequenceEqual(native)
                         ? "the BIOS already controls Command Rate using CMOS 64h/80h. A second hook would conflict"
                         : string.Format("spot {0:X}h holds unexpected code", s);
                     return info;
                 }
                 info.Sites.Add(site);
+            }
+
+            if (info.Shared)
+            {
+                // the E000 spot cannot have a stub of its own
+                string why = applied > 0 ? "only one spot is hooked" : ShareStub(img, info.Sites);
+                if (why != null)
+                {
+                    info.Reason = why;
+                    return info;
+                }
             }
 
             if (applied == 0)
@@ -166,6 +192,89 @@ namespace NF2BiosTool.Core
                 info.Reason = "only one spot is hooked, or the two stubs differ";
             }
             return info;
+        }
+
+        /// <summary>Points both unhooked spots at the one stub in F000. Returns why that is not possible, or null.</summary>
+        private static string ShareStub(byte[] img, List<Site> sites)
+        {
+            if (sites[0].Offset >> 16 != 6 || sites[1].Offset >> 16 != 7)
+                return string.Format("the stub area at {0:X}h is not empty", sites[0].Stub);
+            if (!IsBlank(img, SharedStub, GatedMax + 1))
+                return string.Format("the stub areas at {0:X}h and {1:X}h are not empty", sites[0].Stub, SharedStub);
+            foreach (var s in sites)
+            {
+                // "mov si" loads the address behind the spot, in the segment it runs in
+                int start = EarlyHook.Phys(s.Offset + 6) - s.ReturnSi;
+                if (start < 0 || start > 0xFFFF0 || (start & 15) != 0) return string.Format("the code segment at spot {0:X}h could not be worked out", s.Offset);
+                s.Cs = start >> 4;
+                int next = EarlyHook.Phys(s.Next) - start;
+                if (next < 0 || next > 0xFFFF) return string.Format("the code segment at spot {0:X}h could not be worked out", s.Offset);
+            }
+            if (sites[0].Cs == TopSegment || sites[1].Cs != TopSegment) return "the two spots do not run in the E000 and F000 segments";
+            foreach (var s in sites) s.Stub = SharedStub;
+            return null;
+        }
+
+        // jmp far F000:stub / nop
+        private static readonly byte[] SharedJump = { 0xEA, SharedStub & 0xFF, SharedStub >> 8 & 0xFF, TopSegment & 0xFF, TopSegment >> 8, 0x90 };
+
+        /// <summary>
+        /// The stub for both spots: a short jump over what it was made from, the parent checks, the selector and the register writes as in
+        /// a stub of its own, then back by SS, which the BIOS has set to the segment each spot runs in.
+        /// </summary>
+        private static byte[] SharedCode(List<Site> sites)
+        {
+            Site low = sites[0], top = sites[1];
+            int Ip(Site s) => EarlyHook.Phys(s.Next) - (s.Cs << 4);
+            var gates = top.Conditions.Gates;
+            var b = new List<byte> { 0xEB, (byte)(17 + 6 * gates.Count), (byte)'C', (byte)'S', (byte)gates.Count,
+                (byte)top.CmosIndex, (byte)top.CmosBit, (byte)Math.Max(0, top.UpperFirst), (byte)Math.Max(0, top.UpperCheck) };
+            foreach (int v in new[] { low.ReturnSi, Ip(low), low.Cs, top.ReturnSi, Ip(top) }) b.AddRange(BitConverter.GetBytes((ushort)v));
+            b.AddRange(GateData(gates));
+            b.AddRange(GateChecks(top));
+            byte[] plain = BuildStub(0, 0, 0, top.CmosIndex, top.CmosBit, true);
+            b.AddRange(plain.Take(plain.Length - 6));                                   // without its "mov si / jmp"
+            b.AddRange(new byte[] { 0x8C, 0xD6, 0x81, 0xFE, TopSegment & 0xFF, TopSegment >> 8, 0x74, 0x08 });   // mov si,ss / cmp si,0F000h / je top
+            b.Add(0xBE); b.AddRange(BitConverter.GetBytes(low.ReturnSi));
+            b.Add(0xEA); b.AddRange(BitConverter.GetBytes((ushort)Ip(low))); b.AddRange(BitConverter.GetBytes((ushort)low.Cs));
+            b.Add(0xBE); b.AddRange(BitConverter.GetBytes(top.ReturnSi));
+            b.Add(0xE9); b.AddRange(BitConverter.GetBytes((ushort)(Ip(top) - ((SharedStub & 0xFFFF) + b.Count + 2))));
+            return b.ToArray();
+        }
+
+        // Rebuilds the stub from its data and compares all of it, as for the stubs with parent checks.
+        private static bool ReadShared(byte[] img, List<int> spots, Info info)
+        {
+            const int st = SharedStub;
+            if (spots[0] >> 16 != 6 || spots[1] >> 16 != 7 || !img.Skip(spots[0]).Take(6).SequenceEqual(SharedJump) ||
+                img[st] != 0xEB || img[st + 2] != 'C' || img[st + 3] != 'S') return false;
+            var one = new Site { Stub = st, TwoTFirst = true };
+            if (img[st + 4] > 7 || !ReadSelector(img, st + 4, st + 19, one)) return false;
+            var sites = new List<Site>();
+            for (int i = 0; i < 2; i++)
+            {
+                int cs = i == 0 ? ReadU16(img, st + 13) : TopSegment;
+                int ret = ReadU16(img, st + (i == 0 ? 9 : 15)), ip = ReadU16(img, st + (i == 0 ? 11 : 17));
+                sites.Add(new Site { Offset = spots[i], Stub = st, TwoTFirst = true, CmosIndex = one.CmosIndex, CmosBit = one.CmosBit, Conditions = one.Conditions,
+                    UpperFirst = one.UpperFirst, UpperCheck = one.UpperCheck, Cs = cs, ReturnSi = (ushort)ret, Next = (cs << 4) + ip - 0x80000 });
+                if (EarlyHook.Phys(spots[i] + 6) - ret != cs << 4 || sites[i].Next >> 16 != spots[i] >> 16) return false;
+            }
+            byte[] code = SharedCode(sites);
+            if (code.Length > GatedMax || !img.Skip(st).Take(code.Length).SequenceEqual(code) || !img.Skip(spots[1]).Take(6).SequenceEqual(NearJump(sites[1]))) return false;
+            info.Sites = sites;
+            info.Shared = true;
+            info.State = HookState.Applied;
+            info.TwoTFirst = true;
+            info.CmosIndex = one.CmosIndex;
+            info.CmosBit = one.CmosBit;
+            return true;
+        }
+
+        // jmp near stub / nop / nop / nop
+        private static byte[] NearJump(Site s)
+        {
+            int rel = (s.Stub & 0xFFFF) - ((s.Offset & 0xFFFF) + 3);
+            return new byte[] { 0xE9, (byte)rel, (byte)(rel >> 8), 0x90, 0x90, 0x90 };
         }
 
         /// <summary>
@@ -282,30 +391,37 @@ namespace NF2BiosTool.Core
             if (st + GatedMax > img.Length || img[st+2] != 'C' || img[st+3] != 'R') return false;
             int count = img[st+4];
             if (count < 1 || count > 7) return false;
-            site.CmosIndex = img[st+5];
-            site.CmosBit = img[st+6];
-            if (site.CmosIndex > 127 || site.CmosBit == 0 || (site.CmosBit & (site.CmosBit-1)) != 0) return false;
             site.TwoTFirst = true;
-            if (img[st+7] != 0)
-            {
-                site.UpperFirst = img[st+7];
-                site.UpperCheck = img[st+8];
-                if (site.UpperFirst < 128 || site.UpperCheck <= site.UpperFirst || site.UpperCheck > 254) return false;
-            }
-            for (int p = st+9; p < st+9+6*count; p += 6)
-            {
-                if (img[p+1] > 3 || ReadU16(img,p+2) == 0) return false;
-                site.Conditions.Gates.Add(new NftGate { ParentIndex = img[p], Kind = (LinkKind)img[p+1],
-                    ParentMask = ReadU16(img,p+2), Value = ReadU16(img,p+4) });
-            }
-            if (site.Conditions.HasUpperParent != (site.UpperFirst >= 0) ||
-                !site.Conditions.ParentsInRange(site.UpperFirst, site.UpperCheck)) return false;
+            if (!ReadSelector(img, st+4, st+9, site)) return false;
             int len = SiteCode(site).Length;
             if (len > GatedMax) return false;
             int end = st + len;
             site.ReturnSi = ReadU16(img, end-5);
             site.Next = (st & ~65535) | ((end + (short)ReadU16(img, end-2)) & 65535);
             return img.Skip(st).Take(len).SequenceEqual(SiteCode(site));
+        }
+
+        // at: number of parents, CMOS index, bit, upper CMOS range; gates: the parents
+        private static bool ReadSelector(byte[] img, int at, int gates, Site site)
+        {
+            int count = img[at];
+            site.CmosIndex = img[at+1];
+            site.CmosBit = img[at+2];
+            if (site.CmosIndex > 127 || site.CmosBit == 0 || (site.CmosBit & (site.CmosBit-1)) != 0) return false;
+            if (img[at+3] != 0)
+            {
+                site.UpperFirst = img[at+3];
+                site.UpperCheck = img[at+4];
+                if (site.UpperFirst < 128 || site.UpperCheck <= site.UpperFirst || site.UpperCheck > 254) return false;
+            }
+            for (int p = gates; p < gates+6*count; p += 6)
+            {
+                if (img[p+1] > 3 || ReadU16(img,p+2) == 0) return false;
+                site.Conditions.Gates.Add(new NftGate { ParentIndex = img[p], Kind = (LinkKind)img[p+1],
+                    ParentMask = ReadU16(img,p+2), Value = ReadU16(img,p+4) });
+            }
+            return site.Conditions.HasUpperParent == (site.UpperFirst >= 0) &&
+                site.Conditions.ParentsInRange(site.UpperFirst, site.UpperCheck);
         }
 
         private static byte[] SiteCode(Site site)
@@ -316,26 +432,42 @@ namespace NF2BiosTool.Core
             if (gates.Count == 0) return Plain(offset);
             var prefix = new List<byte> { 0xEB, (byte)(7 + 6*gates.Count), (byte)'C', (byte)'R', (byte)gates.Count,
                 (byte)site.CmosIndex, (byte)site.CmosBit, (byte)Math.Max(0,site.UpperFirst), (byte)Math.Max(0,site.UpperCheck) };
+            prefix.AddRange(GateData(gates));
+            prefix.AddRange(GateChecks(site));
+            prefix.AddRange(Plain(offset + prefix.Count));
+            return prefix.ToArray();
+        }
+
+        private static byte[] GateData(IList<NftGate> gates)
+        {
+            var data = new List<byte>();
             foreach (var g in gates)
             {
-                prefix.Add(g.ParentIndex);
-                prefix.Add((byte)g.Kind);
-                prefix.AddRange(BitConverter.GetBytes(g.ParentMask));
-                prefix.AddRange(BitConverter.GetBytes(g.Value));
+                data.Add(g.ParentIndex);
+                data.Add((byte)g.Kind);
+                data.AddRange(BitConverter.GetBytes(g.ParentMask));
+                data.AddRange(BitConverter.GetBytes(g.Value));
             }
+            return data.ToArray();
+        }
+
+        /// <summary>The upper CMOS and parent checks in front of BuildStub's code. Empty without parents.</summary>
+        private static byte[] GateChecks(Site site)
+        {
+            var checks = new List<byte>();
+            if (site.Conditions.Gates.Count == 0) return checks.ToArray();
             // Disabled parents and invalid upper CMOS branch past the selector
             // test into the same 1T path as Auto. Leave the saved CMOS bit alone.
             int test = 12 + (Guarded(site.CmosIndex) ? UpperCmos.GuardNoStack(GuardFirst, GuardCheck).Length : 0);
-            var code = EarlyHook.GateCode(gates, new List<byte>(), test);
+            var code = EarlyHook.GateCode(site.Conditions.Gates, new List<byte>(), test);
             if (site.UpperFirst >= 0)
             {
                 byte[] guard = UpperCmos.GuardNoStack(site.UpperFirst, site.UpperCheck);
                 WriteU16(guard, guard.Length-2, (ushort)(code.Length + test));
-                prefix.AddRange(guard);
+                checks.AddRange(guard);
             }
-            prefix.AddRange(code);
-            prefix.AddRange(Plain(offset + prefix.Count));
-            return prefix.ToArray();
+            checks.AddRange(code);
+            return checks.ToArray();
         }
 
         // Guarded stub: [lower checksum guard] mov al,idx / out 72h / in 73h / test al,bit / jz near skip / body / skip: mov si / jmp
@@ -429,21 +561,19 @@ namespace NF2BiosTool.Core
                 if (at == null) throw new InvalidOperationException("Insufficient blank space for the Command Rate parent checks.");
                 for (int i = 0; i < at.Length; i++) info.Sites[i].Stub = at[i];
             }
+            byte[] Code(Site s) => info.Shared ? SharedCode(info.Sites) : SiteCode(s);
             foreach (var s in info.Sites)
             {
-                byte[] stub = SiteCode(s);
+                byte[] stub = Code(s);
                 if (conditions.Gates.Count > 7 || stub.Length > GatedMax ||
                     (s.Stub < limit && s.Stub + stub.Length >= limit) || !IsBlank(img, s.Stub, stub.Length + 1))
                     throw new InvalidOperationException("Insufficient blank space for the Command Rate parent checks.");
             }
             foreach (var s in info.Sites)
             {
-                byte[] stub = SiteCode(s);
+                byte[] stub = Code(s), jump = info.Shared && s.Cs != TopSegment ? SharedJump : NearJump(s);
                 Buffer.BlockCopy(stub, 0, img, s.Stub, stub.Length);
-                int rel = (s.Stub & 0xFFFF) - ((s.Offset & 0xFFFF) + 3);
-                img[s.Offset] = 0xE9;
-                WriteU16(img, s.Offset + 1, (ushort)rel);
-                img[s.Offset + 3] = img[s.Offset + 4] = img[s.Offset + 5] = 0x90;
+                Buffer.BlockCopy(jump, 0, img, s.Offset, jump.Length);
                 log.Add(string.Format("Command Rate hook: spot {0:X}h -> stub {1:X}h ({2} bytes), then SI={3:X4}h, jmp {4:X}h",
                     s.Offset, s.Stub, stub.Length, s.ReturnSi, s.Next));
             }
@@ -468,7 +598,7 @@ namespace NF2BiosTool.Core
             foreach (var s in info.Sites)
             {
                 // Blank the stub the way the area looked: FFh after FFh padding, else zeros
-                int len = StubLength(img, s);
+                int len = info.Shared ? SharedCode(info.Sites).Length : StubLength(img, s);
                 byte fill = s.Stub + len < img.Length && img[s.Stub + len] == 0xFF ? (byte)0xFF : (byte)0x00;
                 for (int i = 0; i < len; i++) img[s.Stub + i] = fill;
 
@@ -613,9 +743,19 @@ namespace NF2BiosTool.Core
                 int blk = s.Offset & ~0xFFFF;
                 ushort seg = blk == 0x60000 ? (ushort)0xE000 : (ushort)0xF000;
                 ushort expSi = ReadU16(original, s.Offset + 1);
-                int next = (s.Offset + 6 + (short)ReadU16(original, s.Offset + 4)) & 0xFFFF;
-                byte[] block = new byte[0x10000];
+                int next = (s.Offset + 6 + (short)ReadU16(original, s.Offset + 4)) & 0xFFFF, ip = s.Offset & 0xFFFF;
+                byte[] block = new byte[0x10000], top = null;
                 Buffer.BlockCopy(patched, blk, block, 0, block.Length);
+                if (s.Cs >= 0)
+                {
+                    // one stub for both: run each spot in its real segment, with the top block there too
+                    int nextAt = EarlyHook.Phys(blk | next);
+                    seg = (ushort)s.Cs;
+                    next = nextAt - (s.Cs << 4);
+                    ip = EarlyHook.Phys(s.Offset) - (s.Cs << 4);
+                    top = new byte[0x10000];
+                    Buffer.BlockCopy(patched, patched.Length - 0x10000, top, 0, top.Length);
+                }
 
                 for (int t = 0; t < (savedCmos == null ? 1000 : 1); t++)
                 {
@@ -640,9 +780,11 @@ namespace NF2BiosTool.Core
                     var bus = new CheckBus { Cmos = cmos };
                     bus.Pci[0x80000184] = r84; bus.Pci[0x80000198] = r98; bus.Pci[0x80000194] = r94;
                     var cpu = new X86Cpu { Bus = bus, ExitSegment = seg, ExitOffset = next };
-                    cpu.Load(seg, 0, block);
+                    cpu.Load(blk == 0x60000 ? (ushort)0xE000 : TopSegment, 0, block);
+                    if (top != null) cpu.Load(TopSegment, 0, top);
                     cpu.S[X86Cpu.CS] = seg;
-                    cpu.Ip = (uint)(s.Offset & 0xFFFF);
+                    cpu.S[X86Cpu.SS] = seg;              // no stack there: the BIOS has set SS = CS
+                    cpu.Ip = (uint)ip;
 
                     string why = null;
                     try

@@ -8,26 +8,34 @@ namespace NF2BiosTool.Core
     {
         public List<AwardModule> IsaModules => Modules.Where(m=>m.Kind==ModuleKind.IsaRom).OrderBy(m=>m.TypeId).ToList();
 
-        // POST walks a table of dword addresses indexed by (module ID + 1).
-        // Require an actual near call to the routine, not just unused loader code.
+        // Slots the POST can run: those of a loader that is called, or that saving can put back to work (IsaLoader).
         internal static int DetectIsaSlots(byte[] sys)
         {
-            if (sys==null) return 1;
-            byte[] pattern = {0x1e,6,0x55,0xbb,0,0,0x8e,0xc3,0xbf,0x94,2,0x57,0x66,0x26,0x8b,0x9d,0,0x60,
-                0x66,0x0b,0xdb,0x74,0x14,0x66,0x81,0xfb,0xff,0xff,0,0,0x74,0x0b,0xe8,0,0,0x72,6,
-                0xb8,0,0x40,0xe8,0,0,0x5f,0x83,0xc7,4,0x81,0xff,0xa0,2,0x72,0xd6,0x5d,7,0x1f,0xc3};
-            for (int p=0; p+pattern.Length<=Math.Min(sys.Length,65536); p++)
-            {
-                if (sys[p]!=pattern[0]) continue;
-                int j=1;
-                for (;j<pattern.Length;j++)
-                    if (j!=33 && j!=34 && j!=41 && j!=42 && j!=49 && sys[p+j]!=pattern[j]) break;
-                if (j!=pattern.Length || (sys[p+49]!=0xa0 && sys[p+49]!=0x9c)) continue;
-                for (int i=Math.Max(0,p-32770);i<p-2;i++)
-                    if (sys[i]==0xe8 && i+3+BitConverter.ToInt16(sys,i+1)==p)
-                        return (sys[p+49]-0x94)/4;
-            }
-            return 1;
+            var loader=IsaLoader.Detect(sys);
+            return loader.Called || loader.CanEnable ? loader.Slots : 1;
+        }
+
+        internal IsaLoader.Info IsaLoaderInfo => IsaLoader.Detect(SystemModule?.GetData());
+
+        /// <summary>
+        /// The copy that is packed when the BIOS's unused ISA ROM loader has to be turned on for a ROM in the image, or off again
+        /// without one. Returns this when nothing changes.
+        /// </summary>
+        private AwardBios PrepareIsaLoader(List<string> log)
+        {
+            if (SystemModule==null) return this;
+            byte[] sys=SystemModule.GetData();
+            var info=IsaLoader.Detect(sys);
+            bool wanted=IsaModules.Count>0;
+            if (wanted && !info.Called && !info.CanEnable)
+                log?.Add("Warning: could not confirm that this BIOS runs ISA option ROMs. What "+string.Join(", ",IsaModules.Select(m=>m.Name.TrimEnd('\0')))+" does may not happen at boot.");
+            if (wanted ? !info.CanEnable : !info.Applied) return this;
+            var lines=wanted ? IsaLoader.Apply(sys) : IsaLoader.Remove(sys);
+            log?.AddRange(lines);
+            var copy=(AwardBios)MemberwiseClone();
+            copy.Modules=Modules.ToList();
+            Pack(copy.Modules,SystemModule,sys);
+            return copy;
         }
 
         public int IsaSlotCount => DetectIsaSlots(SystemModule?.GetData());

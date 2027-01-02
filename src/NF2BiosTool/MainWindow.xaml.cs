@@ -5544,7 +5544,7 @@ namespace NF2BiosTool
             UpperCmos.BootUse = new int[0];
             var award = bios as AwardBios;
             if (award == null || award.SystemModule == null) return;
-            UpperCmos.BootUse = UpperCmos.FindBootUse(award.OriginalImage);
+            UpperCmos.BootUse = UpperCmos.FindUse(award);
             try { UpperCmos.Current = AwardSetup.Parse(award.SystemModule.GetData(), null).Upper; }
             catch (Exception) { }
         }

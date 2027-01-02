@@ -166,7 +166,7 @@ static class ImageRegression
         byte[] sys = bios.SystemModule.GetData(), ext = bios.Modules.Single(m => m.TypeId == 0x407F).GetData();
         byte[] lang = bios.Modules.Single(m => m.TypeId == 0x4029).GetData();
         LayoutFormat.Current = LayoutFormat.FromAwardext(ext);
-        UpperCmos.BootUse = UpperCmos.FindBootUse(stock);
+        UpperCmos.BootUse = UpperCmos.FindUse(AwardBios.Load(stock));
         UpperCmos.Current = AwardSetup.Parse(sys, null).Upper;
         TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
         using (new TweaksMenu.PageSelectionEdit())
@@ -216,6 +216,12 @@ static class ImageRegression
     static void TestBoard(byte[] stock)
     {
         var bios = AwardBios.Load(stock);
+        if (bios.IsaModules.Count != 0 && bios.IsaLoaderInfo.CanEnable)
+        {
+            stock = bios.Build(null);
+            bios = AwardBios.Load(stock);
+            Check(bios.IsaLoaderInfo.Applied, "Saving turns the ISA ROM loader on for the ROM in the image");
+        }
         byte[] saved = bios.Build(null);
         var changed = Enumerable.Range(0, stock.Length).Where(i => stock[i] != saved[i]).ToList();
         bool copy = bios.Warnings.Any(x => x.StartsWith("The copy of the modules checksum"));
@@ -244,7 +250,9 @@ static class ImageRegression
 
         if (bios.RomsipProfilesInfo.State == RomsipProfiles.HookState.Ready && bios.RomsipProfilesInfo.Copies.Count > 0) TestRomsipLowerRoom(stock);
 
-        UpperCmos.BootUse = UpperCmos.FindBootUse(stock);
+        TestIsaLoader(stock);
+
+        UpperCmos.BootUse = UpperCmos.FindUse(AwardBios.Load(stock));
         var stockSetup = AwardSetup.Parse(sys, lang);
         var used = stockSetup.UpperItemBytes();
         var upper = UpperCmos.Detect(sys, used);
@@ -258,6 +266,18 @@ static class ImageRegression
             UpperCmos.Apply(bank, used);
             var info = UpperCmos.Detect(bank, used);
             Check(info.Applied && info.CodeUse < 0, string.Format("Upper CMOS {0:X2}h-{1:X2}h leaves the BIOS's own bytes alone", info.AllocationFirst, info.Check - 1));
+            var banked = AwardBios.Load(stock);
+            banked.ReplaceModule(banked.SystemModule, bank, null);
+            var spots = EarlyHook.Detect(stock);
+            if (spots.State == EarlyHook.HookState.Ready)
+            {
+                // the early hook's own reads of a setting's byte are no use by the BIOS
+                var write = new NftField { CmosIndex = (byte)info.AllocationFirst, CmosMask = 3 };
+                write.Actions.Add(new NftAction { PciAddress = NftAction.MakeAddress(0, 0, 1, 0x90), WriteMask = 3, Multiplier = 1 });
+                banked.SetEarlyWrites(new[] { write }, info);
+                var hooked = AwardBios.Load(banked.Build(null));
+                Check(hooked.EarlyHookInfo.Fields.Count == 1 && UpperCmos.FindUse(hooked).SequenceEqual(UpperCmos.BootUse), "An early setting in the upper bank is not taken for use by the BIOS");
+            }
             if (info.FarAt >= 0) Check(info.FarAt > 0x17000 && info.FarAt < 0x18000, "Upper CMOS loops below F000:8000");
             UpperCmos.Remove(bank);
             Check(bank.SequenceEqual(sys), "Upper CMOS removed");
@@ -265,6 +285,8 @@ static class ImageRegression
 
         if (stock.Length == 0x40000) TestSmallHooks(stock);
         else TestEarlyAfterNative(stock);
+        if (bios.CommandRateHookInfo.Shared && bios.CommandRateHookInfo.State == CommandRateHook.HookState.Ready) TestSharedCommandRate(stock);
+        if (bios.RomsipProfilesInfo.Small && bios.RomsipProfilesInfo.State == RomsipProfiles.HookState.Ready) TestSmallRomsipProfiles(stock);
 
         UpperCmos.Current = AwardSetup.Parse(sys, null).Upper;
         TweaksMenu.PageModuleSource = () => TweaksMenu.PageModuleOf(bios);
@@ -404,6 +426,97 @@ static class ImageRegression
     }
 
     /// <summary>Early register writes and the Command Rate hook together on a 256 KB image, and both taken out again.</summary>
+    /// <summary>ROMSIP profiles on a 256 KB image other than EPoX: the tables lie behind the BPL, and the checksums and the BPL stay right.</summary>
+    static void TestSmallRomsipProfiles(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        byte[] before = bios.Build(null), bpl = bios.GetBpl();
+        var profiles = new List<RomsipProfiles.Profile>();
+        var tables = bios.GetRomsipTables();
+        while (profiles.Count < Math.Min(3, bios.RomsipProfilesInfo.Capacity))
+        {
+            byte[] table = (byte[])tables[0].Clone();
+            table[0x90] ^= (byte)(8 + profiles.Count);
+            profiles.Add(new RomsipProfiles.Profile { Label = "Test " + profiles.Count, Table = table });
+        }
+        var setup = AwardSetup.Parse(bios.SystemModule.GetData(), null);
+        bios.SetRomsipProfiles(profiles, Enumerable.Range(0x45, 0x33).First(i => (setup.UsedMask(i) & 0x30) == 0), 0x30);
+        byte[] saved;
+        try { saved = bios.Build(null); }
+        catch (InvalidOperationException e) when (e.Message.Contains("more bytes are needed")) { Console.WriteLine("  no module space for ROMSIP profiles"); return; }
+        bios = AwardBios.Load(saved);
+        var info = bios.RomsipProfilesInfo;
+        Check(info.State == RomsipProfiles.HookState.Applied && info.Small && info.Profiles.Count == profiles.Count && bios.Warnings.Count == 0 &&
+            bios.Build(null).SequenceEqual(saved), "ROMSIP profiles saved and read back");
+        Check((byte)saved.Take(0x39FFE).Sum(b => b) == saved[0x39FFE] && (byte)saved.Skip(0x39400).Take(0xBFF).Sum(b => b) == saved[0x39FFF], "both checksums of the 256 KB image");
+        Check(bios.GetBpl().SequenceEqual(bpl) && bios.GetRomsipTables().Length == tables.Length, "the BPL and the BIOS's own tables are read as before");
+        bios.ReplaceBpl(bpl);
+        Check(bios.Build(null).SequenceEqual(saved), "a new BPL keeps the ROMSIP profiles");
+        // the hook without its tables, and a damaged table, are not accepted
+        byte[] broken = (byte[])saved.Clone();
+        broken[info.RawBase + 0x20 + 0x90] ^= 1;
+        Check(RomsipProfiles.Detect(bios.SystemModule.GetData(), broken).InvalidHook, "a changed profile table is noticed");
+        bios.RemoveRomsipProfiles();
+        bios = AwardBios.Load(bios.Build(null));
+        var clean = AwardBios.Load(before);
+        Check(bios.Modules.Count == clean.Modules.Count && bios.Modules.Zip(clean.Modules, (a, b) => a.GetData().SequenceEqual(b.GetData())).All(x => x) &&
+            bios.GetBpl().SequenceEqual(bpl) && bios.Build(null).Skip(info.RawBase).Take(0x39FFE - info.RawBase).SequenceEqual(before.Skip(info.RawBase).Take(0x39FFE - info.RawBase)), "ROMSIP profiles removed");
+    }
+
+    /// <summary>Boards with code of their own at 6FE00h (MSI Delta-L, Chaintech 7NJS, some Gigabyte): one Command Rate stub in F000 for both spots.</summary>
+    static void TestSharedCommandRate(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        if (!bios.CommandRateHookInfo.TwoTFirst)
+        {
+            byte[] bpl = bios.GetBpl();
+            for (int i = 0; i + 4 < bpl.Length; i++)
+                if (bpl[i] == 0xF2 && bpl[i + 1] == 0x13 && bpl[i + 2] == 0x0F && bpl[i + 3] == 3) bpl[i + 3] = 0x23;
+            bios.ReplaceBpl(bpl, true);
+        }
+        byte[] before = bios.Build(null);
+        bios = AwardBios.Load(before);
+        bool early = bios.EarlyHookInfo.State == EarlyHook.HookState.Applied;
+        bios.SetCommandRateHook(true);
+        byte[] hooked = bios.Build(null);
+        bios = AwardBios.Load(hooked);
+        var info = bios.CommandRateHookInfo;
+        var changed = Enumerable.Range(0x60000, 0x10000).Where(i => before[i] != hooked[i]).ToList();
+        Check(info.State == CommandRateHook.HookState.Applied && info.Shared && info.Sites.All(s => s.Stub == 0x7DE00) &&
+            changed.All(i => early || i >= info.Sites[0].Offset && i < info.Sites[0].Offset + 6 || i >= bios.ChecksumOffset), "one Command Rate stub for both spots, the BIOS's code at 6FE00h is untouched");
+        foreach (int at in new[] { info.Sites[0].Offset + 1, 0x7DE00 + 9, 0x7DE00 + 60 })
+        {
+            var broken = EarlyHook.Strip(hooked);
+            broken[at] ^= 1;
+            Check(CommandRateHook.Detect(broken).State == CommandRateHook.HookState.Unsupported, "a changed stub is not accepted");
+        }
+        if (!early && bios.EarlyHookInfo.State == EarlyHook.HookState.Ready)
+        {
+            var f = new NftField { CmosIndex = 0x50, CmosMask = 0x0F, Early = true };
+            f.Actions.Add(new NftAction { PciAddress = 0x80000390, WriteMask = 0xF, Multiplier = 1 });
+            bios.SetEarlyWrites(new[] { f });
+            bios = AwardBios.Load(bios.Build(null));
+            Check(bios.EarlyHookInfo.State == EarlyHook.HookState.Applied && bios.CommandRateHookInfo.Shared, "early writes with the shared stub");
+            bios.SetEarlyWrites(new NftField[0]);
+            Check(bios.Build(null).SequenceEqual(hooked), "early writes removed");
+        }
+        // parents, one of them in upper CMOS
+        var plain = (byte[])before.Clone();
+        if (early) EarlyHook.Remove(plain);
+        var work = (byte[])plain.Clone();
+        var parents = new NftField { CmosIndex = 0x75 };
+        parents.Gates.Add(new NftGate { ParentIndex = 0xB0, Kind = LinkKind.EnableWhenEqual, ParentMask = 1, Value = 1 });
+        parents.Gates.Add(new NftGate { ParentIndex = 0x50, Kind = LinkKind.DisableWhenBelow, ParentMask = 0x30, Value = 2 });
+        CommandRateHook.Apply(work, 0x75, 0x20, parents, 0xA6, 0xCD, 0x6FFFE);
+        info = CommandRateHook.Detect(work);
+        Check(info.Shared && info.Sites.All(s => NftGate.SameList(s.Conditions.Gates, parents.Gates) && s.UpperFirst == 0xA6), "shared stub with parents");
+        CommandRateHook.Remove(work);
+        Check(work.SequenceEqual(plain), "shared stub with parents removed");
+        bios = AwardBios.Load(hooked);
+        bios.SetCommandRateHook(false);
+        Check(bios.Build(null).SequenceEqual(before), "shared Command Rate stub removed");
+    }
+
     static void TestSmallHooks(byte[] stock)
     {
         var bios = AwardBios.Load(stock);
@@ -491,7 +604,7 @@ static class ImageRegression
                 Console.WriteLine(file);
                 var bios = AwardBios.Load(File.ReadAllBytes(file));
                 byte[] defaultsSys = bios.SystemModule.GetData();
-                UpperCmos.BootUse = UpperCmos.FindBootUse(File.ReadAllBytes(file));
+                UpperCmos.BootUse = UpperCmos.FindUse(bios);
                 var used = AwardSetup.Parse(defaultsSys, bios.Modules.Single(m => m.TypeId == 0x4029).GetData()).UpperItemBytes();
                 var upper = UpperCmos.Detect(defaultsSys, used);
                 if (upper.Supported && !upper.Applied) { UpperCmos.Apply(defaultsSys, used); bios.ReplaceModule(bios.SystemModule, defaultsSys, null); }
@@ -2126,6 +2239,23 @@ static class ImageRegression
         }
     }
 
+    /// <summary>A BIOS that holds an ISA ROM loader nothing calls (MSI Delta-L and Delta-ILSR, DFI): saving with a ROM turns it on, without one off.</summary>
+    static void TestIsaLoader(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        if (!bios.IsaLoaderInfo.CanEnable || bios.IsaModules.Count != 0) return;
+        byte[] sys = bios.SystemModule.GetData(), rom = new byte[512];
+        new byte[] { 0x55, 0xAA, 1, 0xCB }.CopyTo(rom, 0);
+        rom[511] = unchecked((byte)-rom.Sum(v => (int)v));
+        Check(bios.IsaSlotCount == 3 && AwardBios.Load(bios.Build(null)).IsaLoaderInfo.CanEnable, "The unused ISA ROM loader stays off without a ROM");
+        try { foreach (ushort slot in bios.IsaSlots.ToList()) bios.InstallIsa(slot, rom, "ROM" + slot.ToString("X4") + ".BIN"); bios = AwardBios.Load(bios.Build(null)); }
+        catch (InvalidOperationException e) when (e.Message.Contains("space")) { Console.WriteLine("Skipped ISA ROM loader: " + e.Message); return; }
+        byte[] on = bios.SystemModule.GetData();
+        Check(bios.IsaLoaderInfo.Applied && Enumerable.Range(0, sys.Length).Count(i => on[i] != sys[i]) <= 14 && bios.Build(null).SequenceEqual(bios.Build(new List<string>())), "An ISA ROM turns the BIOS's own loader on");
+        foreach (var m in bios.IsaModules) bios.RemoveModule(m);
+        Check(AwardBios.Load(bios.Build(null)).SystemModule.GetData().SequenceEqual(sys), "Without an ISA ROM the loader is off again");
+    }
+
     static void TestIsaSlots(byte[] stock)
     {
         var image=AwardBios.Load(stock);
@@ -2269,7 +2399,7 @@ static class ImageRegression
         if (!UpperCmos.Detect(bankSys, used).Supported) { Console.WriteLine("Skipped upper CMOS: " + UpperCmos.Detect(bankSys, used).Reason); return; }
         UpperCmos.Apply(bankSys, used);
         var info = UpperCmos.Detect(bankSys, used);
-        Check(info.AllocationFirst == 0x96 && info.Check + 1 < 0xC2 && info.CodeUse < 0, "Upper CMOS leaves the MAC address and the BIOS's flags alone");
+        Check((info.AllocationFirst == 0x96 || info.AllocationFirst == 0x9E) && info.Check + 1 < 0xC2 && info.CodeUse < 0, "Upper CMOS leaves the MAC address and the BIOS's flags alone");
         var removed = (byte[])bankSys.Clone();
         UpperCmos.Remove(removed);
         Check(removed.SequenceEqual(bank.SystemModule.GetData()), "Upper CMOS can be taken out again");

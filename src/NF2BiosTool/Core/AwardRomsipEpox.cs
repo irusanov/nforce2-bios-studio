@@ -113,10 +113,18 @@ namespace NF2BiosTool.Core
         {
             int start, length;
             from = to = 0;
-            if (BplStart < 0 || !HasRomsipRecords(out start, out length)) return false;
+            if (BplStart < 0 || !RecordRange(out start, out length)) return false;
             from = Math.Max(start - BplStart, 0);
             to = Math.Min(start + length - BplStart, BplLength);
             return from < to;
+        }
+
+        // those of EPoX, or of the other boards (Info.Small)
+        private bool RecordRange(out int start, out int length)
+        {
+            if (HasRomsipRecords(out start, out length)) return true;
+            RomsipProfiles.SmallRecordRange(image, out start, out length);
+            return length > 0;
         }
 
         private bool LeavesRomsipRecords(byte[] bpl)
@@ -135,8 +143,8 @@ namespace NF2BiosTool.Core
         {
             int from, to, start, length;
             if (!RecordsInBpl(out from, out to)) return;
-            HasRomsipRecords(out start, out length);
-            for (int i = from; i < to; i++) region[i] = RomsipProfiles.EpoxFill(image, start);
+            byte fill = HasRomsipRecords(out start, out length) ? RomsipProfiles.EpoxFill(image, start) : RomsipProfiles.SmallFill(image);
+            for (int i = from; i < to; i++) region[i] = fill;
         }
     }
 }

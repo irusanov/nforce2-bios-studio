@@ -642,6 +642,7 @@ namespace NF2BiosTool.Core
                 string why = i < 0x90 ? "Upper bank 80h-8Fh is reserved for BIOS data"
                     : Upper.Native && i < Upper.NativeFloor ? "Reserved for native upper CMOS firmware data"
                     : Upper.Applied && (i == Upper.Check || i == Upper.Check + 1) ? "Checksum of the upper range"
+                    : Upper.Applied && Upper.Taken.Contains(i) ? "Used by the BIOS itself, for example for the network (MAC) address"
                     : Upper.Applied ? "Upper bank outside the checked range (the BIOS's own, or not covered by the checksum)"
                     : !Upper.Supported ? "Upper bank not open to new settings: " + Upper.Reason
                     : i < Upper.First || i > Upper.Check + 1 ? "Upper bank outside the range for new settings (the BIOS's own, or not covered by the checksum)"

@@ -5,7 +5,7 @@ namespace NF2BiosTool.Core
     /// upper half, ECX = count; called through the E000:8000 gate. Award changed its arguments between BIOSes:
     ///  - ABIT, DFI, MSI...: ESI bits 0-3 = the 64 KB bank (7 = the top one of 512 KB), ECX = bytes;
     ///  - EPoX 512 KB: the same bank code, ECX = dwords;
-    ///  - EPoX 256 KB: ESI is the plain address, ECX = dwords.
+    ///  - 256 KB images: ESI is the plain address, ECX = dwords (EPoX, Shuttle, Gigabyte 7N400-L1, MSI 5.0) or bytes (ASUS, ECS, other MSI 5.x).
     /// Found by its own code, not by its callers: those differ from board to board.
     /// </summary>
     internal sealed class FlashReader
@@ -60,6 +60,8 @@ namespace NF2BiosTool.Core
         // push di / xor edi,edi / pop di / add edi,eax / xor ax,ax / mov ds,ax / mov es,ax
         private static readonly int[] Segments = { 0x57, 0x66, 0x33, 0xFF, 0x5F, 0x66, 0x03, 0xF8, 0x33, 0xC0, 0x8E, 0xD8, 0x8E, 0xC0 };
         private static readonly int[] ToDwords = { 0x66, 0xC1, 0xE9, 0x02 };
+        // add ecx,3 / and ecx,FFFFFFFCh, in front of that on MSI 5.7 and newer
+        private static readonly int[] RoundUp = { 0x66, 0x83, 0xC1, 0x03, 0x66, 0x83, 0xE1, 0xFC };
         // rep movsd (32-bit addresses) / clc / popad / pop es / pop ds / ret
         private static readonly int[] End = { 0x67, 0xF3, 0x66, 0xA5, 0xF8, 0x66, 0x61, 0x07, 0x1F, 0xC3 };
 
@@ -88,7 +90,8 @@ namespace NF2BiosTool.Core
             bool banked = Skip(sys, ref p, Bank);
             if (!banked && !Skip(sys, ref p, Plain)) return null;
             if (!Skip(sys, ref p, Segments)) return null;
-            bool bytes = Skip(sys, ref p, ToDwords);
+            bool rounded = !banked && Skip(sys, ref p, RoundUp), bytes = Skip(sys, ref p, ToDwords);
+            if (rounded && !bytes) return null;
             return Match(sys, p, End) ? new FlashReader { Address = at & 0xFFFF, Dwords = !bytes, Banked = banked } : null;
         }
 

@@ -283,7 +283,7 @@ namespace NF2BiosTool.Core
         {
             int si;
             if (plain[spot] == 0xBE && plain[spot + 3] == 0xE9) si = ReadU16(plain, spot + 1);
-            else if (plain[spot] == 0xE9)
+            else if (plain[spot] == 0xE9 || plain[spot] == 0xEA)
             {
                 var cr = hook.Value;
                 var site = cr.State == CommandRateHook.HookState.Applied ? cr.Sites.FirstOrDefault(x => x.Offset == spot) : null;
@@ -304,7 +304,7 @@ namespace NF2BiosTool.Core
             int next;
             if (img[spot] == 0xBE && img[spot + 3] == 0xE9)
                 next = blk | ((spot + 6 + (short)ReadU16(img, spot + 4)) & 0xFFFF);
-            else if (img[spot] == 0xE9)
+            else if (img[spot] == 0xE9 || img[spot] == 0xEA)     // the stub, or the one both spots share
             {
                 var cr = hook.Value;
                 var site = cr.State == CommandRateHook.HookState.Applied ? cr.Sites.FirstOrDefault(x => x.Offset == spot) : null;
@@ -825,8 +825,10 @@ namespace NF2BiosTool.Core
                     exit.Add(0xBE); exit.Add(o[1]); exit.Add(o[2]);                       // mov si,ret
                 }
                 else if (o[0] == 0xE9) target = (ip + 3 + (short)(o[1] | o[2] << 8)) & 0xFFFF;   // the Command Rate hook's stub
+                else if (o[0] == 0xEA) target = -1;                                                         // the one both its spots share
                 else throw new InvalidOperationException("The spot holds unexpected code");
-                exit.Add(0xEA); exit.AddRange(BitConverter.GetBytes((ushort)target)); exit.AddRange(BitConverter.GetBytes(x.Cs));   // jmp far cs:target
+                if (target < 0) exit.AddRange(o.Take(5));
+                else { exit.Add(0xEA); exit.AddRange(BitConverter.GetBytes((ushort)target)); exit.AddRange(BitConverter.GetBytes(x.Cs)); }   // jmp far cs:target
                 if (i < sites.Count - 1)
                 {
                     b.AddRange(new byte[] { 0x8C, 0xD0, 0x3D });                         // mov ax,ss / cmp ax,cs
@@ -1113,10 +1115,12 @@ namespace NF2BiosTool.Core
                 int spotIp = s.Cs != 0 && !s.Small ? Phys(s.Offset) - (s.Cs << 4) : s.Offset & 0xFFFF;
                 byte[] o = s.Original;
                 int exit;
+                ushort exitSeg = seg;
                 int expSi = -1;
                 if (s.Small) exit = spotIp + SmallLength;
                 else if (s.AtEnd) exit = (spotIp + ExitLength + (short)(o[5] | o[6] << 8)) & 0xFFFF;
                 else if (o[0] == 0xBE) { exit = (spotIp + 6 + (short)(o[4] | o[5] << 8)) & 0xFFFF; expSi = o[1] | o[2] << 8; }
+                else if (o[0] == 0xEA) { exit = o[1] | o[2] << 8; exitSeg = (ushort)(o[3] | o[4] << 8); }
                 else exit = (spotIp + 3 + (short)(o[1] | o[2] << 8)) & 0xFFFF;
                 byte[] blockE = new byte[0x10000], blockF = new byte[0x10000];
                 Buffer.BlockCopy(img, img.Length - 0x20000, blockE, 0, blockE.Length);
@@ -1148,7 +1152,7 @@ namespace NF2BiosTool.Core
                     var expWrites = new List<uint>();
                     Model(fields, i => bus.Cmos[i], expect, expWrites, guardFirst, guardCheck, s.LowerGuard);
 
-                    var cpu = new X86Cpu { Bus = bus, ExitSegment = seg, ExitOffset = exit };
+                    var cpu = new X86Cpu { Bus = bus, ExitSegment = exitSeg, ExitOffset = exit };
                     if (block != null) cpu.Load(seg, 0, block);
                     else { cpu.Load(0xE000, 0, blockE); cpu.Load(0xF000, 0, blockF); }
                     cpu.S[X86Cpu.CS] = seg;
@@ -1158,6 +1162,7 @@ namespace NF2BiosTool.Core
                     if (s.Cs != 0) cpu.S[X86Cpu.SS] = seg;
                     uint[] before = (uint[])cpu.R.Clone();
                     ushort[] segs = (ushort[])cpu.S.Clone();
+                    segs[X86Cpu.CS] = exitSeg;
                     if (s.Small) before[4] >>= 16;                                  // the site's own "shr esp,10h"
                     else if (s.AtEnd) segs[X86Cpu.DS] = segs[X86Cpu.GS];   // the site's own "mov ax,gs / mov ds,ax"
                     cpu.Ip = (uint)spotIp;

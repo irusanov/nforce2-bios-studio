@@ -100,7 +100,7 @@ namespace NF2BiosTool
                        "writes the chosen table over the ones for 133, 166 and 200 MHz in the flash chip and restarts. The one for 100 MHz never changes. The table's FSB bytes " +
                        "(00h-0Fh) and board bytes (50h-57h) stay those of this BIOS. Other ROMSIP settings change the chosen table." :
                        "The setup field's value 0 is Auto (the BIOS picks its own table as before), 1 is the first profile, 2 the second and so on. " +
-                       "Auto leaves Award in control. Returning from a profile requests one stock update. POST copies the selected table " +
+                       "Auto leaves Award in control. Returning from a profile requests one stock update. " + (info.Direct ? "Save & Exit" : "POST") + " copies the selected table " +
                        "the way the BIOS handles a CPU Interface change. The BIOS keeps its own bytes " + info.KeptText + " from the slot (FSB clock row and board fields).",
                 Foreground = muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0),
             });

@@ -229,7 +229,14 @@ image's tables changed.
 (value 0 is Auto, the BIOS's own table, then one value per profile), choose tables from the image, the opened file or a set, or
 use *From file...*, give each a label and press *Apply to image*. The setup item gets the profile names as its options.
 *Remove profiles* takes them out again. After a change in Setup, the next boot writes the chosen table to the flash slot and
-resets, as the BIOS does for a CPU Interface change.
+resets, as the BIOS does for a CPU Interface change. MSI K7N2 5.x, Delta-L and Delta-ILSR (7.x) do it right at *Save & Exit*, before the
+reset: don't switch off then.
+
+On 256 KB images the tables lie in the free end of the BPL area, so a large BPL such as 3.19 leaves no room for them. With the stock BPL
+there is room for 15 on ASUS A7N8X and A7N8X-X, 3 on ECS N2U400-A, and 2 to 4 on MSI K7N2 5.x, Shuttle AN35N and Gigabyte 7N400-L1. Replacing the
+BPL keeps them. A BPL that needs that room is refused until the profiles are removed.
+
+Not available on EPoX 8RGA, 8RDA+ before BIOS 3827 and Jetway N2PAP: their BIOSes update the table with other code.
 
 On MSI K7N2 Delta2 and ASUS A7N8X boards, versions of the tool up to December 2026 wrote the chosen table 7 bytes off, so the board may not start with a profile
 selected (*Auto* is fine). Opening such an image shows a warning, and saving it puts the corrected code in.
@@ -278,6 +285,10 @@ into a 512 KB one, also when that one holds an NVMM BPL now.
   on the right opens the [emulator](#option-rom-emulator) without a ROM. *Save late
   writes in ISA ROM* is explained under [Early and Late register writes](#early-and-late-register-writes-experimental). AMI
   images have no ISA slot, so there the ROM takes the place of a PCI ROM part. Settings on AMI setup pages don't need it.
+  MSI K7N2 Delta-L 5.x, Delta-ILSR 7.x and DFI LANParty BIOSes hold the code that runs ISA ROMs but never call it. Saving an image
+  with an ISA ROM turns it on there (14 bytes in the system BIOS: the option ROM scan calls it at the place other boards do, and it
+  finds all three ROMs), saving without one turns it off again. Earlier versions of the tool left such a ROM in the image without
+  effect: open the image and save it once. Checked in the emulator, not on a board.
 - **PCI option ROMs:** *Choose ROM...*, then *Update / add* or *Put on device...*. *Remove selected* removes the ROM selected in the list.
 
 Both can fix a wrong ROM checksum when inserting.
@@ -888,6 +899,9 @@ its parent. The boot block itself is not touched.
   recognized; remove them before changing the BPL.
 - Refused when the spots or stub areas look different, e.g. DFI BIOSes that already have their own code there. Applies to
   NF7 v2.0 d14-d27 and mods, AN7 and NF7-S2G.
+- **BIOSes with code of their own at 6FE00h** (MSI K7N2 Delta-L and Delta-ILSR, Chaintech 7NJS, EPoX 8RGA, Gigabyte 7N400 Pro F12 and 7NNXP F15):
+  both spots use one stub at 7DE00h, the E000 one through a far jump. It fits up to six parents, or five when one of them is in upper CMOS.
+  Versions before January 2 2027 refused these images and can't read or remove this form.
 - **256 KB images:** both copies of memory init run in the F000 block. The two stubs go into unused space behind the first copy (38000h-393FFh) or
   in the boot block (3C000h-3DFFFh), not at fixed addresses. The first copy is inside the modules checksum, so Save As recomputes that too.
   Checked in the emulator on 256 KB EPoX, ASUS, ECS, MSI and Gigabyte images. Not available on Gigabyte 7N400-L1 (no space) and Jetway N2PAP (other code).
@@ -1202,7 +1216,8 @@ sets and option ROMs load as Late.
 
 ### Upper CMOS bank (experimental)
 *Enable upper CMOS...* (card *Upper CMOS* on the *BIOS patches* page) opens the upper CMOS bank (ports 72h/73h) for settings, for when the
-free bits of 40h-79h run out. New settings, sets and clash moves then also use **90h-EDh** (checksum in EEh/EFh).
+free bits of 40h-79h run out. New settings, sets and clash moves then also use **90h-EDh** (checksum in EEh/EFh), **96h-EDh** where
+the BIOS keeps the network (MAC) address at 90h-95h.
 - NF7 v2.0 setup only loads and saves CMOS 00h-7Fh. The tool patches the system BIOS so setup also loads and saves
   90h-EFh into its RAM copy (bp+index, 256 bytes; F0h and up hold setup's own hard disk and date fields), and its F5
   (previous values) key keeps upper settings as they are instead of reading index & 7Fh.
@@ -1216,8 +1231,14 @@ free bits of 40h-79h run out. New settings, sets and clash moves then also use *
   90h-93h after observed conflicts. Older patches keep their checksum span on reload. New patches also stop
   before recognized direct system BIOS accesses to ports 72h/73h. Indirect accesses and other modules may
   still use apparently free bytes. Treat these as candidates until tested on the board.
+- ASUS A7N8X, MSI K7N2 Delta-L and Delta-ILSR keep the network MAC address at 90h-95h: an address typed in Setup is written there, and with the
+  MAC address item enabled the BIOS writes those six bytes into the network chip at startup. The range is **96h-EDh**. Versions
+  of the tool before this rule used 90h-EDh. Such an image still works as before, new settings stay off those bytes, and the card
+  names them. Until it is corrected leave both MAC address items in Setup alone. To correct it, take the settings off the upper bank
+  (*Save as set...*, then delete them), *Disable upper CMOS...*, *Enable upper CMOS...* and add the set again. After flashing, load defaults
+  and save in Setup once: the checksum covers other bytes now, so the old values don't count until then.
 - EPoX 8RDA+/8RDA3+ boards also load and save the bank themselves. The BIOS keeps the network MAC address at 90h-95h and
-  changes flags at C2h-C8h while it starts, so the range is **96h-BFh** (checksum C0h/C1h). Versions of the tool before
+  changes flags at C2h-C8h while it starts, so the range is **96h-BFh** (checksum C0h/C1h), or **9Eh-BFh** with a *1394 GUID* item in Setup, whose address is kept at 96h-9Dh. Versions of the tool before
   this rule used 94h-EDh there, where the BIOS's own changes can cause a CMOS checksum error; the card then asks you to
   disable the bank and enable it again.
   8RDA4729 and 8RDA3402 have only 64 and 80 free bytes at the end of the E000 half. The checksum code (44 bytes) goes there and

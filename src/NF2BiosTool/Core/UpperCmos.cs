@@ -65,6 +65,8 @@ namespace NF2BiosTool.Core
             /// then go bad between two starts and the BIOS loads defaults; disabling and enabling picks a safe range.
             /// </summary>
             public int CodeUse = -1;
+            /// <summary>All of those bytes.</summary>
+            public List<int> Taken = new List<int>();
             internal List<Patch> Patches = new List<Patch>();
             internal int LoadSite = -1, SaveSite = -1, SumSite = -1, SumFail = -1, OldSite = -1, OldRead = -1;
             internal ushort LoadPush;
@@ -80,7 +82,7 @@ namespace NF2BiosTool.Core
             // Keep First intact when opening an older image: existing checksum
             // routines and register hooks must still agree on the physical range.
             public int AllocationFirst => Native ? Math.Max(First, NativeFloor) : First;
-            public bool CanAllocate(int index) => Contains(index) && index >= AllocationFirst;
+            public bool CanAllocate(int index) => Contains(index) && index >= AllocationFirst && !Taken.Contains(index);
             public int Last { get { return Check - 1; } }
 
             /// <summary>Whether a setting may use this CMOS index (the bank is applied and the index is in the data range).</summary>
@@ -91,10 +93,22 @@ namespace NF2BiosTool.Core
                 if (!Supported) return "Not available: " + Reason;
                 string range = string.Format("{0:X2}h-{1:X2}h ({2} bytes, checksum in {3:X2}h/{4:X2}h)", AllocationFirst, Last, Math.Max(0, Check - AllocationFirst), Check, Check + 1);
                 if (Applied && CodeUse >= 0)
-                    return string.Format("Enabled, but the BIOS itself changes {0:X2}h in this range, which can cause a CMOS checksum error at startup. Disable upper CMOS and enable it again.", CodeUse);
+                    return string.Format("Enabled, but the BIOS itself uses {0} in {1:X2}h-{2:X2}h, for example for the network (MAC) address. Settings there can be overwritten, and a CMOS checksum error can follow. " +
+                        "Take the settings off the upper bank, disable it and enable it again.", Ranges(Taken), First, Last);
                 if (Applied) return "Enabled: settings can use " + range;
                 return (Native ? "Not enabled (this BIOS loads and saves the upper bank itself; enabling adds the checksum): " : "Not enabled: would add ") + range;
             }
+        }
+
+        private static string Ranges(List<int> list)
+        {
+            var text = new List<string>();
+            for (int i = 0, n; i < list.Count; i = n)
+            {
+                for (n = i + 1; n < list.Count && list[n] == list[n - 1] + 1;) n++;
+                text.Add(n - i == 1 ? list[i].ToString("X2") + "h" : string.Format("{0:X2}h-{1:X2}h", list[i], list[n - 1]));
+            }
+            return string.Join(", ", text);
         }
 
         internal sealed class Patch
@@ -107,8 +121,9 @@ namespace NF2BiosTool.Core
         public static Info Current { get; set; }
 
         /// <summary>
-        /// Upper-bank indexes the startup code outside the modules uses (FindBootUse), set in RefreshAll as well. Gigabyte's memory
-        /// init writes C3h at every start: a range over it would lose a setting there and fail its checksum.
+        /// Upper-bank indexes the BIOS uses outside the system module (FindUse), set in RefreshAll as well. Gigabyte's memory init
+        /// writes C3h at every start: a range over it would lose a setting there and fail its checksum. awardext keeps the network
+        /// (MAC) address at 90h-95h on most boards.
         /// </summary>
         public static IReadOnlyList<int> BootUse { get; set; } = new int[0];
 
@@ -116,9 +131,48 @@ namespace NF2BiosTool.Core
         public static List<int> FindBootUse(byte[] flash)
         {
             var used = new SortedSet<int>();
+            flash = WithoutOwnHooks(flash);
             for (int p = Math.Max(0, (flash?.Length ?? 0) - 0x13000); flash != null && p + 3 < flash.Length; p++)
                 if (flash[p] == 0xB0 && flash[p + 1] >= 0x80 && flash[p + 2] == 0xE6 && flash[p + 3] == 0x72) used.Add(flash[p + 1]);
             return used.ToList();
+        }
+
+        /// <summary>
+        /// The indexes awardext reads in a loop when it writes the network (MAC) address, or a FireWire one, from CMOS into the chip:
+        /// mov dl,index / mov ecx,count / mov al,dl / out 72h,al. The same bytes are written when that address is typed in Setup.
+        /// </summary>
+        public static List<int> FindAddressUse(byte[] awardext)
+        {
+            var used = new SortedSet<int>();
+            for (int p = 0; awardext != null && p + 12 <= awardext.Length; p++)
+            {
+                if (awardext[p] != 0xB2 || awardext[p + 1] < 0x80 || awardext[p + 4] == 0 || awardext[p + 4] > 16 ||
+                    !Matches(awardext, p + 2, new byte[] { 0x66, 0xB9, awardext[p + 4], 0, 0, 0, 0x8A, 0xC2, 0xE6, 0x72 })) continue;
+                for (int i = 0; i < awardext[p + 4]; i++) used.Add(awardext[p + 1] + i);
+            }
+            return used.ToList();
+        }
+
+        /// <summary>What BootUse is set to for an image: its startup code's indexes and awardext's.</summary>
+        public static List<int> FindUse(AwardBios bios)
+        {
+            return FindBootUse(bios.OriginalImage).Union(FindAddressUse(bios.Modules.FirstOrDefault(m => m.TypeId == 0x407F)?.GetData())).OrderBy(i => i).ToList();
+        }
+
+        /// <summary>The image with the early and Command Rate hooks' code blanked: they read the settings' bytes, which is no use by the BIOS.</summary>
+        private static byte[] WithoutOwnHooks(byte[] flash)
+        {
+            if (flash == null) return null;
+            var copy = (byte[])flash.Clone();
+            var early = EarlyHook.Detect(flash);
+            if (early.State == EarlyHook.HookState.Applied)
+            {
+                copy = EarlyHook.Strip(flash);
+                foreach (var site in early.Sites.Where(s => s.Stub >= 0)) Array.Clear(copy, site.Stub, Math.Min(site.Length, copy.Length - site.Stub));
+            }
+            try { if (CommandRateHook.Detect(copy).State == CommandRateHook.HookState.Applied) CommandRateHook.Remove(copy); }
+            catch (InvalidOperationException) { }
+            return copy;
         }
 
         /// <summary>Whether an item at this CMOS index keeps a real CMOS value in the current BIOS (lower bank, or an upper
@@ -131,7 +185,7 @@ namespace NF2BiosTool.Core
         /// <summary>Whether a setting may store its value at this CMOS index in the current BIOS.</summary>
         public static bool IsUsable(int index)
         {
-            return index < 0x80 || (Current != null && Current.CanAllocate(index));
+            return index < 0x80 || (Current != null && Current.Contains(index) && index >= Current.AllocationFirst);
         }
 
         // ------------------------------------------------------------------ detection
@@ -214,7 +268,11 @@ namespace NF2BiosTool.Core
             if (ReadBlock(sys, info))
             {
                 info.CodeUse = LowestCodeUse(sys, info.First, info.Check + 2);
-                if (info.CodeUse < 0) info.CodeUse = BootUse.Where(u => u >= info.First && u < info.Check + 2).DefaultIfEmpty(-1).First();
+                // the late hook reads the settings' bytes, which is no use by the BIOS
+                if (info.CodeUse >= 0) info.CodeUse = LowestCodeUse(LateHook.Strip(sys), info.First, info.Check + 2);
+                info.Taken = BootUse.Where(u => u >= info.First && u < info.Check + 2).ToList();
+                if (info.CodeUse >= 0 && !info.Taken.Contains(info.CodeUse)) info.Taken.Insert(0, info.CodeUse);
+                if (info.CodeUse < 0) info.CodeUse = info.Taken.DefaultIfEmpty(-1).First();
                 return info;
             }
             if (sys[info.SumSite] != 0xE9) { info.Reason = "the checksum routine is patched by something else"; return info; }
