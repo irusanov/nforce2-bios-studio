@@ -26,7 +26,7 @@ namespace NF2BiosTool
                 {
                     ClassicTabsCard.State = "Tabs: " + TabNames(tabs) + "." + (tabs.StockLook ? "" :
                         " An earlier version made them; 'Update the look' gives them the frame, title and tab bar of the ASUS setups.") + (!SelectionBar.IsOld(ext) || !tabs.OldBar ? "" :
-                        " Their highlight bar disappears after about a second on some lines; '" + (tabs.StockLook ? "Fix the highlight bar" : "Update the look") + "' corrects that.");
+                        " Their highlight bar disappears within two seconds on some lines; '" + (tabs.StockLook ? "Fix the highlight bar" : "Update the look") + "' corrects that.");
                     ClassicTabsButton.Content = "Back to classic menu...";
                 }
                 else

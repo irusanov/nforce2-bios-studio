@@ -28,7 +28,7 @@ namespace NF2BiosTool
                 if (!award.CanSave) { SelectionBarCard.State = "Unavailable. Studio cannot save this image."; return; }
                 var tabs = ClassicTabs.Read(ext);
                 bool old = on && SelectionBar.IsOld(ext), ofTabs = tabs != null && tabs.OldBar;
-                SelectionBarCard.State = on ? "The selected line is marked from the left border to the scroll bar." + (!old ? "" : " Update needed: an earlier version added it, and on the board it disappears after about a second on some lines. " +
+                SelectionBarCard.State = on ? "The selected line is marked from the left border to the scroll bar." + (!old ? "" : " Update needed: an earlier version added it, and on the board it disappears within two seconds on some lines. " +
                         (ofTabs ? "The button on the 'Setup with tabs' card corrects that." : "Clear the box and tick it again to correct that.")) + ExtensionBarNote()
                     : "The BIOS marks the selected line its own way.";
                 SelectionBarCard.Status = old ? PatchStatus.Update : StatusOf(true, on);

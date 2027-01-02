@@ -701,6 +701,11 @@ static class ImageRegression
             foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestNewMultiplierItem(File.ReadAllBytes(file)); }
             return;
         }
+        if (args[0] == "live")       // live, then any Award images: the real setup without keys for a minute on each page: the clock, its setting, no error
+        {
+            foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestLiveSetup(File.ReadAllBytes(file)); }
+            return;
+        }
         if (args[0] == "recovery")   // recovery, then Award images: from which startup step on a start with the chosen multiplier counts as good
         {
             foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestHangRecovery(File.ReadAllBytes(file)); }
@@ -1864,6 +1869,60 @@ static class ImageRegression
         finally { LayoutFormat.Current = before; }
     }
 
+    /// <summary>The real setup left alone: a minute on every tab or menu page, the same lines after it, and the clock runs on from a time set in setup.</summary>
+    static void TestLiveSetup(byte[] image)
+    {
+        var bios = AwardBios.Load(image);
+        var d = SetupModules(bios);
+        LayoutFormat.Current = LayoutFormat.FromAwardext(d[2]);
+        var model = SetupScreen.Load(d[0], d[1], d[2]);
+        var live = AwardSetupScreen.Load(bios);
+        Func<string> text = () => { var s = live.Draw(); return string.Join("\n", Enumerable.Range(0, 25).Select(r => new string(Enumerable.Range(0, 80).Select(c => s.Ch[r, c]).ToArray()))); };
+        Func<string, string> noDigits = s => new string(s.Select(c => char.IsDigit(c) ? '0' : c).ToArray());
+        int pages = model.Tabbed ? model.Tabs.Count : model.Lines(model.MainPage).Count;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        string bad = "";
+        for (int p = 0; p < pages; p++)
+        {
+            if (!model.Tabbed) live.Press(0x1C0D);
+            string shown = text();
+            for (int t = 1; t <= 1092; t++) live.Tick(t);
+            string after = text();
+            if (live.Error != null || live.Ended || shown.Split('\n')[0] != after.Split('\n')[0]) { bad += " page " + p + " " + live.Error; break; }
+            if (noDigits(shown) != noDigits(after)) Console.WriteLine("  page {0}: {1}", p, string.Join(" | ", shown.Split('\n').Zip(after.Split('\n'), (a, b) => noDigits(a) == noDigits(b) ? null : a.Trim() + " > " + b.Trim()).Where(x => x != null).Take(3)));
+            if (model.Tabbed) live.Press(0x4D00); else { live.Press(0x011B); live.Press(0x5000); }
+        }
+        Check(bad == "", "a minute on each of " + pages + " pages" + bad + " (" + watch.ElapsedMilliseconds / pages + " ms of work each)");
+
+        live = AwardSetupScreen.Load(bios);
+        if (!model.Tabbed) live.Press(0x1C0D);
+        Func<TimeSpan?> time = () =>
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(text(), @"(\d+) ?: *(\d+) ?: *(\d+)");
+            return m.Success ? new TimeSpan(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)) : (TimeSpan?)null;
+        };
+        if (time() == null) { Console.WriteLine("  no time on the first page"); return; }
+        live.Idle();
+        var first = time().Value;
+        System.Threading.Thread.Sleep(1100);
+        bool changed = live.Idle();
+        double ran = (time().Value - first).TotalSeconds;
+        // the line with the time, and one more hour
+        var row = Enumerable.Range(0, 25).First(r => System.Text.RegularExpressions.Regex.IsMatch(text().Split('\n')[r], @"\d+ ?: *\d+ ?: *\d+"));
+        live.Select(row, 30);
+        var before = time().Value;
+        live.Press(0x4E2B);
+        for (int i = 0; i < 3; i++) { System.Threading.Thread.Sleep(60); live.Idle(); }
+        double set = (time().Value - before).TotalHours;
+        var kept = time().Value;
+        live.Start();
+        if (!model.Tabbed) live.Press(0x1C0D);
+        live.Idle();
+        double restarted = (time().Value - kept).TotalSeconds;
+        Check(changed && ran >= 1 && ran <= 3 && Math.Abs(Math.Abs(set) - 1) < 0.01 || Math.Abs(set) > 22, "the clock runs (" + ran + " s), a changed time stays (" + set.ToString("0.000") + " h)");
+        Check(Math.Abs(restarted) < 30, "and is still there after a restart (" + restarted + " s)");
+    }
+
     /// <summary>The lines of the first page whose bar is gone after the setup waited for a key for some seconds.</summary>
     static int LostBars(byte[] image)
     {
@@ -1880,7 +1939,7 @@ static class ImageRegression
         {
             live.Press(0x5000);
             int shown = wide();
-            live.Wait(4000);
+            for (int t = 1; t <= 32; t++) live.Tick(t);    // the 32nd is the one with the sensors
             if (wide() < shown) lost++;
         }
         return lost;

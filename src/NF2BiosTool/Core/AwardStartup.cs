@@ -55,7 +55,9 @@ namespace NF2BiosTool.Core
         private readonly int launch, loader, entry, call;
         private readonly Dictionary<uint, byte[]> pci = new Dictionary<uint, byte[]>();
         private readonly List<string> failures = new List<string>();
-        private readonly DateTime clock = DateTime.Now;
+        private DateTime clock = DateTime.Now;
+        /// <summary>The time on the board when it starts, if setup changed it.</summary>
+        internal DateTime Clock { set { clock = value; } }
         private volatile bool stop, hurry, entering;       // hurry: not at the pace of the board
         private bool reset;
         private int left;                                  // steps that were left, those after a restart as well
@@ -67,6 +69,8 @@ namespace NF2BiosTool.Core
         private readonly List<Tuple<int, byte>> smiCommands = new List<Tuple<int, byte>>();
         /// <summary>What POST sent to the SMM code: step and command (tests). There is no SMM here.</summary>
         internal IReadOnlyList<Tuple<int, byte>> SmiCommands { get { return smiCommands; } }
+        /// <summary>The 128 KB of the system BIOS as POST left them: it runs in RAM and changes some of it.</summary>
+        internal byte[] SystemBios() { var part = new byte[0x20000]; Array.Copy(cpu.Mem, 0xE0000, part, 0, part.Length); return part; }
         /// <summary>A byte of the memory POST left, by linear address (tests).</summary>
         internal byte Memory(int address) { return cpu.Mem[address]; }
         private int step;
@@ -867,6 +871,8 @@ namespace NF2BiosTool.Core
         internal static byte Sensor(byte register)
         {
             if (register == 0x27) return 0x23;
+            if (register == 0x48) return 0x2D;             // its address on the SMBus: POST hides the lines of the hardware monitor if that is wrong
+            if (register == 0x58) return 0x21;             // W83627HF
             return register < 0x10 || register >= 0x40 || register >= 0x28 && register <= 0x2A ? (byte)0x28 : (byte)0x60;
         }
 

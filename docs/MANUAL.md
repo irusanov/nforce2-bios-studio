@@ -1174,8 +1174,8 @@ another page and row in their records. The added block also holds the replaced b
   of ASUS. AMI BIOSes have another setup program and are not supported.
 - Date and time rows have several fields, so only the field is marked there. On the classic main menu, which has two
   halves, the bar fills the half of the selected line. Images that got the bar before this was added: clear the box and tick it again.
-- In images made with version 1.0.5 or older the bar disappears after about a second on some lines, most often near the top of a page: the BIOS reads the sensors
-  of the hardware monitor once a second on every page, and that wiped the bar on the same rows. The card shows *Update needed*: clear the box and tick it again, or use
+- In images made with version 1.0.5 or older the first line of a page has no bar on the board, and some lines below lose it within two seconds. While it waits for a key
+  the BIOS keeps drawing the date and time, and about every 1.8 seconds the sensors of the hardware monitor, whatever page is open, and that wiped the bar on the same rows. The card shows *Update needed*: clear the box and tick it again, or use
   *Fix the highlight bar* on the *Setup with tabs* card if the setup was converted.
 - The pages of a Setup extension follow the box. An extension built before the bar existed needs *Manage set...*, *Validate and apply*
   once; the card says so.
@@ -1559,6 +1559,8 @@ settings, moved pages, patches, tabs and the Setup extension in it. For AMI imag
   and restarts the board, as below, with the saved values; when setup opens again, the window lists the CMOS bytes that changed, checksums
   included. *Restart setup* opens it at once, with the values saved here or the optimized or fail-safe defaults. Neither the image nor the
   CMOS of your computer changes.
+- **Without a key** setup goes on as on the board: the clock runs, a date or time you change is kept in the window, and the BIOS draws the date and time all the time. About every 1.8 seconds it reads the sensors again and
+  draws their lines as well, whatever page is open. So what a patch gets wrong in that moment shows here too. The values themselves stay the same.
 - **Startup:** opening the window, *Start up*, and F10 in setup run what the board does before setup: the full-screen logo or the POST screen with the small
   Award logo, the drives, the summary with the PCI list, and an option ROM in the image. It is the BIOS's own code, so its keys work: DEL
   enters setup, at any time and also on the number pad, TAB switches from the logo to the POST screen. After DEL the tool shows *Entering
@@ -1570,7 +1572,8 @@ settings, moved pages, patches, tabs and the Setup extension in it. For AMI imag
   goes away, or press F1.
 - **What is not real:** there is no board behind it. The code sees a made-up one: Athlon XP 3200+, 512 MB, an empty floppy drive, an 80 GB disk
   and a CD-ROM, the nForce2's own devices, 35 degrees and nominal voltages. Lines the BIOS sets from what it finds (on the AN7 the CPU speed,
-  multiplier and voltage lines) can differ from your board. The memory setup at the very beginning (the boot block) is not run. The emulator
+  multiplier and voltage lines) can differ from your board. Lines the BIOS hides during the startup are missing here as on the board; that includes the SATA lines
+  of boards that look for a Silicon Image chip, because there is none here. The memory setup at the very beginning (the boot block) is not run. The emulator
   shows screens and what the menus do, not whether a register write works or the board boots with the image.
 - **Known gaps in the startup:** the summary says *Unknown Flash Type*. A step of the
   startup that needs a missing chip is left out; hold the mouse over the line under the screen to see which. If the startup code isn't
@@ -1632,8 +1635,8 @@ sets an item's fail-safe and optimized defaults. All of them change the loaded i
   type `hidden` in its search box to list them all, or `visible` for the ones you keep visible. Tick *Keep visible on the board* in the edit panel (or right-click, also
   for several items) to take an item off the list. Its mark is then *kept visible*, and clearing the box or *Hide at boot again*
   puts it back. The word of the item moves behind the end of the list, so nothing is lost and no size changes. A visible item may use
-  the value saved in CMOS where the BIOS used the fail-safe default before, so check it after the first start. The setup screen and
-  *Run real setup* show these items either way. Checked by running the POST of both boards in the emulator, not on a board. DFI has a
+  the value saved in CMOS where the BIOS used the fail-safe default before, so check it after the first start. The setup screen shows
+  these items either way, *Run real setup* hides them as the board does. Checked by running the POST of both boards in the emulator, not on a board. DFI has a
   similar list for its sensor lines, but uses it only when the monitor chip doesn't answer. No list is known on EPoX and ASUS.
 - **Sub-item mark** (Ctrl+- in the setup screen) puts Award's short line in front of a label, or takes it away, like
   "─ tRAS" under Memory Timings. It is only label text (bytes C4h 20h in `_EN_CODE.BIN`); the padded width is kept.

@@ -87,6 +87,8 @@ The NF7 tests also convert the classic main menu to tabs and back (Core/ClassicT
 
 `ImageRegression.exe bar <images>` runs only the highlight bar tests on any Award images: every screen, and whether the bar stays while the BIOS waits for a key and reads its sensors. On an image with the bar of an earlier version it replaces that bar.
 
+`ImageRegression.exe live <images>` leaves the real setup alone for a minute on every page: no error, the same lines, and the clock runs on from a time set in setup.
+
 `ImageRegression.exe asusmultiplier <images>` makes the multiplier list of ASUS A7N8X images longer and restores it. It also starts the image with an Athlon XP and checks that the BIOS leaves the texts of the longer list alone.
 
 `GenerateIconFont.py` makes `Assets/Icons/StudioIcons.ttf`, the icons for Windows versions without Segoe MDL2 Assets, from the font and JSON file of Microsoft's Fluent UI System Icons. The characters are those of Segoe MDL2 Assets.

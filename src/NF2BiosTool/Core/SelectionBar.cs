@@ -17,7 +17,7 @@ namespace NF2BiosTool.Core
         private const string Signature = "NF2LINE";
         private const int SignatureAt = 3, VersionAt = SignatureAt + 7, LengthAt = VersionAt + 1, SiteAt = LengthAt + 2, OldAt = SiteAt + 2;
         private const int CallSize = 3;
-        /// <summary>Version 1 left the classic main menu as it was. In version 2 the bar disappeared about a second later on rows that the sensors have on their own page.</summary>
+        /// <summary>Version 1 left the classic main menu as it was. In version 2 the bar disappeared within two seconds on rows that the sensors have on their own page.</summary>
         private const int FirstLength = 135, SecondLength = 174;
 
         private static readonly Encoding Bytes = Encoding.GetEncoding(28591);

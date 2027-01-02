@@ -49,8 +49,9 @@ namespace NF2BiosTool.Core
         private uint configAddress;
         private bool waiting;
         private int idle = IdlePolls;
-        private readonly List<int> records;                // the items, in F000
         private DateTime clock;
+        private TimeSpan clockOffset;                      // to the time of this computer, after a change in setup
+        private long liveTick;                             // the timer tick Idle has come to
 
         /// <summary>The program ended itself (saved or not) and would restart the board now.</summary>
         public bool Ended { get; private set; }
@@ -93,7 +94,6 @@ namespace NF2BiosTool.Core
             try { flash = bios.ProfileSnapshot(); }
             catch (InvalidOperationException) { flash = bios.BootImage(); }
 
-            records = AwardSetup.Parse(system, texts).Items.Where(i => !i.IsExtension && i.Offset + 0x0D <= 0x10000).Select(i => i.Offset).ToList();
             var items = SetupScreen.Load(system, texts, ext, TweaksMenu.PageModuleOf(bios));
             asus = items.StockTabs;
             optimal = (byte[])items.Cmos.Clone();
@@ -164,9 +164,9 @@ namespace NF2BiosTool.Core
             {
                 cpu.Load(0, (int)Frame, startup.Variables);
                 foreach (var part in startup.Notes) cpu.Load(0, (uint)part.Key, part.Value);
-                // POST gives some items other texts, such as the multiplier list of the ASUS boards, which depends on the processor
-                foreach (int texts in records.Select(r => 0xF0000 + r + 0x0B))
-                    cpu.Load(0, (uint)texts, new[] { startup.Memory(texts), startup.Memory(texts + 1) });
+                // The system BIOS lies in RAM and POST changes it: it hides lines, fills in values and gives some items other texts, such as the
+                // multiplier list of the ASUS boards, which depends on the processor
+                cpu.Load(0, 0xE0000, startup.SystemBios());
             }
             before = (byte[])cmos.Clone();
             if (!Call(readCmos)) return;                   // what POST did with CMOS before it starts setup
@@ -181,7 +181,7 @@ namespace NF2BiosTool.Core
         }
 
         /// <summary>The startup of the board with the CMOS as it is now: what comes before setup. Throws when its code is not recognized.</summary>
-        public AwardStartup Startup() { return new AwardStartup(system, flash, modules, addresses, cmos, launch, loader); }
+        public AwardStartup Startup() { return new AwardStartup(system, flash, modules, addresses, cmos, launch, loader) { Clock = DateTime.Now + clockOffset }; }
 
         /// <summary>Runs POST for what it leaves for setup, such as the speed of the processor. Null = it does not get there.</summary>
         private AwardStartup Measure()
@@ -203,7 +203,8 @@ namespace NF2BiosTool.Core
             keys.Clear();
             Ended = false;
             Error = ErrorDetails = null;
-            clock = DateTime.Now;
+            clock = DateTime.Now + clockOffset;
+            liveTick = 0;
             cursor = 0;
             StandardColors();
 
@@ -295,7 +296,39 @@ namespace NF2BiosTool.Core
             if (di >= 0xFF00) cpu.Ip += SearchEnd;
         }
 
-        /// <summary>Lets setup run without a key, for the work it does in between: about once a second, every thousand or so polls, it reads the sensors again.</summary>
+        private const double TicksPerSecond = 1193182.0 / 65536;
+        private const int LoopPolls = 200, MaxTicks = 4, LostTicks = 40;
+
+        /// <summary>
+        /// Lets setup go on without a key for the time that has passed since the last call, as on the board. Its loop asks for a key 200 times, then
+        /// draws the date and the time and, in every 32nd tick of the timer (0040:006C), so every 1.76 seconds, draws the values of the sensors
+        /// again. Here the loop runs once per tick, on the board much more often. True if the screen or the state changed.
+        /// </summary>
+        public bool Idle()
+        {
+            if (Ended || Error != null) return false;
+            clock = DateTime.Now + clockOffset;
+            long now = (long)(clock.TimeOfDay.TotalSeconds * TicksPerSecond);
+            if (liveTick == 0 || now < liveTick || now - liveTick > LostTicks) liveTick = now - 1;
+            var screen = ScreenBytes();
+            for (int i = 0; i < MaxTicks && liveTick < now && !Ended && Error == null; i++)
+            {
+                liveTick++;
+                Tick(liveTick);
+            }
+            return Ended || Error != null || !ScreenBytes().SequenceEqual(screen);
+        }
+
+        /// <summary>One round of setup's loop at a tick of the timer (Idle, tests).</summary>
+        internal void Tick(long tick)
+        {
+            for (int i = 0; i < 4; i++) cpu.Wr8(0x46C + (uint)i, (byte)(tick >> 8 * i));
+            Wait(LoopPolls);
+        }
+
+        private byte[] ScreenBytes() { return cpu.Mem.Skip((int)TextScreen).Take(SetupText.Cols * SetupText.Rows * 2).ToArray(); }
+
+        /// <summary>Lets setup run without a key until it has asked for one so many times.</summary>
         internal void Wait(int emptyPolls)
         {
             idle = emptyPolls;
@@ -459,7 +492,11 @@ namespace NF2BiosTool.Core
         {
             if (port == 0x70) cmosIndex = (int)(value & 0x7F);
             else if (port == 0x72) cmosHighIndex = (int)(value & 0x7F);
-            else if (port == 0x71) cmos[cmosIndex] = (byte)value;
+            else if (port == 0x71)
+            {
+                cmos[cmosIndex] = (byte)value;
+                if (cmosIndex < 0x0A) SetClock(cmosIndex, (byte)value);
+            }
             else if (port == 0x73) cmos[0x80 | cmosHighIndex] = (byte)value;
             else if (port == 0xCF8 && size == 32) configAddress = value;
             else if (port == 0x442E) cpu.FlashService(port, value);
@@ -488,6 +525,28 @@ namespace NF2BiosTool.Core
                 case 0x0A: return 95;                      // DDR termination
                 default: return 35;
             }
+        }
+
+        /// <summary>Setup writes the date and the time to the clock chip at once, one register after the other.</summary>
+        private void SetClock(int register, byte value)
+        {
+            int n = (value >> 4) * 10 + (value & 15);
+            int year = clock.Year, month = clock.Month, day = clock.Day, hour = clock.Hour, minute = clock.Minute, second = clock.Second;
+            switch (register)
+            {
+                case 0x00: second = n; break;
+                case 0x02: minute = n; break;
+                case 0x04: hour = n; break;
+                case 0x07: day = n; break;
+                case 0x08: month = n; break;
+                case 0x09: year = year / 100 * 100 + n; break;
+                default: return;
+            }
+            if (second > 59 || minute > 59 || hour > 23 || month < 1 || month > 12 || day < 1) return;
+            var changed = new DateTime(year, month, Math.Min(day, DateTime.DaysInMonth(year, month)), hour, minute, second);
+            if (changed == new DateTime(clock.Year, clock.Month, clock.Day, clock.Hour, clock.Minute, clock.Second)) return;
+            clockOffset += changed - clock;
+            clock = changed;
         }
 
         private byte ReadCmos(int index)

@@ -24,6 +24,7 @@ namespace NF2BiosTool
         private readonly StartupView startupView = new StartupView();
         private readonly Viewbox picture;
         private readonly DispatcherTimer frames = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        private readonly DispatcherTimer live = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         private AwardStartup startup;
         private readonly TextBlock info = new TextBlock { TextWrapping = TextWrapping.Wrap };
         private readonly DockPanel header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -93,7 +94,9 @@ namespace NF2BiosTool
             view.MouseLeftButtonDown += Click;
             Loaded += (s, e) => StartUp("Starting the board...", () => screen.StoreDefaults(true));
             frames.Tick += (s, e) => ShowStartup();
-            Closed += (s, e) => PowerOff();
+            live.Tick += (s, e) => GoOn();
+            live.Start();
+            Closed += (s, e) => { live.Stop(); PowerOff(); };
         }
 
         private void Run(Action action)
@@ -103,6 +106,13 @@ namespace NF2BiosTool
             finally { Mouse.OverrideCursor = null; }
             ShowScreen();
             view.Focus();
+        }
+
+        /// <summary>Between two keys setup runs on as on the board: the clock goes on and the lines of the sensors are drawn again.</summary>
+        private void GoOn()
+        {
+            if (busy || startup != null || WindowState == WindowState.Minimized) return;
+            if (screen.Idle()) ShowScreen();
         }
 
         private void ShowScreen()
