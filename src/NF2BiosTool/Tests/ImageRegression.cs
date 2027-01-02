@@ -553,9 +553,9 @@ static class ImageRegression
             foreach (string file in args.Skip(1)) { Console.WriteLine(file); TestMultiplierList(File.ReadAllBytes(file)); }
             return;
         }
-        if (args[0] == "gigabyte")   // gigabyte, then Gigabyte 7N400 Pro2 images: new texts next to the BIOS's own empty one, and "CPU Multiplier"
+        if (args[0] == "gigabyte")   // gigabyte, then Gigabyte 7N400 and 7NNXP images: new texts next to the BIOS's own empty one, the colors of words, and "CPU Multiplier"
         {
-            foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestEmptyText(File.ReadAllBytes(file)); TestAddedMultiplierItem(File.ReadAllBytes(file)); }
+            foreach (string file in args.Skip(1)) { Console.WriteLine(Path.GetFileName(file)); TestEmptyText(File.ReadAllBytes(file)); TestWordColors(File.ReadAllBytes(file)); TestAddedMultiplierItem(File.ReadAllBytes(file)); }
             return;
         }
         if (args[0] == "msimultiplier") // msimultiplier, then MSI K7N2 images: the longer multiplier list, picked in the BIOS's own setup
@@ -3223,16 +3223,56 @@ static class ImageRegression
         byte[] now = TweaksMenu.AddStrings(old, new[] { "New text" }, out first, last);
         Check(now[word(now, at0)] == 0 && word(now, at0) != slot && word(now, slot) != 0, "the BIOS's empty text stays empty next to new texts");
 
-        byte[] broken = (byte[])now.Clone();                // as older versions left it
-        broken[at0] = (byte)slot; broken[at0 + 1] = (byte)(slot >> 8);
-        bios.ReplaceModule(texts, broken, null);
-        var opened = AwardBios.Load(bios.Build(null));
-        Check(opened.Warnings.Any(w => w.Contains("stray characters")) && opened.IsModified && opened.Modules.Single(m => m.TypeId == 0x4029).GetData().SequenceEqual(now), "an overwritten empty text is repaired");
-        var saved = AwardBios.Load(opened.Build(null));
-        Check(!saved.IsModified && !saved.Warnings.Any(w => w.Contains("stray characters")), "the repair is saved");
+        bios.ReplaceModule(texts, now, null);
+        var saved = AwardBios.Load(bios.Build(null));
+        Check(!saved.Warnings.Any(w => w.Contains("stray characters")), "nothing to repair with new texts");
+        if ((word(old, at0) == slot) || word(old, at0) == slot + 2)    // 7N400-L1, 7N400 Pro and 7NNXP have their empty text elsewhere
+        {
+            byte[] broken = (byte[])now.Clone();                // as older versions left it
+            broken[at0] = (byte)slot; broken[at0 + 1] = (byte)(slot >> 8);
+            bios.ReplaceModule(texts, broken, null);
+            var opened = AwardBios.Load(bios.Build(null));
+            Check(opened.Warnings.Any(w => w.Contains("stray characters")) && opened.IsModified && opened.Modules.Single(m => m.TypeId == 0x4029).GetData().SequenceEqual(now), "an overwritten empty text is repaired");
+            saved = AwardBios.Load(opened.Build(null));
+            Check(!saved.IsModified && !saved.Warnings.Any(w => w.Contains("stray characters")), "the repair is saved");
+        }
         var screen = AwardSetupScreen.Load(saved);
         var drawn = screen.Draw();
         Check(screen.Error == null && Enumerable.Range(0, SetupText.Rows).All(r => string.Concat(Enumerable.Range(0, SetupText.Cols).Select(c => drawn.Ch[r, c])).IndexOf('[') < 0), "no stray values in the main menu");
+    }
+
+    /// <summary>Gigabyte colors words inside a text on their own, [Disabled] in the help for example. They keep their text color on the background of the help.</summary>
+    static void TestWordColors(byte[] stock)
+    {
+        var bios = AwardBios.Load(stock);
+        byte[] before = bios.SystemModule.GetData(), sys = bios.SystemModule.GetData(), ext = bios.Modules.Single(m => m.TypeId == 0x407F).GetData();
+        int table = BiosInfo.SetupColorsAt(sys, ext);
+        Check(table >= 0 && sys.Skip(table).Take(8).SequenceEqual(BiosInfo.ClassicSetupColors), "the setup colors are found");
+        Action<byte[]> write = colors =>
+        {
+            var fields = BiosInfo.Read(sys, ext);
+            fields.Single(f => f.Kind == BiosInfoKind.SetupColors).Value = BitConverter.ToString(colors).Replace("-", "");
+            BiosInfo.Write(sys, ext, fields);
+        };
+        write(new byte[] { 0x0F, 0x0E, 0x4F, 0x0F, 0x07, 0x67, 0x03, 0x71 });
+        write(new byte[] { 0x0F, 0x0E, 0x4F, 0x0F, 0x07, 0x07, 0x03, 0x71 });
+        Check(sys[table + 8] == 0x07 && Enumerable.Range(1, 15).All(i => sys[table + 8 + i] == i), "the colors of words follow the help");
+        bios.ReplaceModule(bios.SystemModule, sys, null);
+        var screen = AwardSetupScreen.Load(AwardBios.Load(bios.Build(null)));
+        bool blue = false, yellow = false;
+        foreach (char key in string.Concat(Enumerable.Repeat("EDDDDDDDDDDDDXD", 4)))       // the main menu and its first four pages
+        {
+            screen.Press((ushort)(key == 'D' ? 0x5000 : key == 'E' ? 0x1C0D : 0x011B));
+            var s = screen.Draw();
+            for (int r = 0; r < SetupText.Rows; r++) for (int c = 0; c < SetupText.Cols; c++)
+            {
+                blue |= (int)s.Bg[r, c] == 1;
+                yellow |= c > 50 && s.Ch[r, c] == '[' && (int)s.Fg[r, c] == 14 && s.Bg[r, c] == 0;
+            }
+        }
+        Check(screen.Error == null && !blue && yellow, "the board's own setup uses them " + screen.Error);
+        write(BiosInfo.ClassicSetupColors);
+        Check(sys.SequenceEqual(before), "the stock colors come back byte for byte");
     }
 
     /// <summary>"CPU Multiplier" on a board without a multiplier item: added, chosen and saved in the BIOS's own setup, called at startup, taken out again.</summary>

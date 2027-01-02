@@ -61,6 +61,9 @@ namespace NF2BiosTool.Core
         private int left;                                  // steps that were left, those after a restart as well
         private readonly HashSet<int> resets = new HashSet<int>();     // steps that did it
         private X86Cpu cpu;
+        private static readonly int[] ChipAddresses = { 0, 0x2AA, 0x555, 0xAAA, 0x2AAA, 0x5555 };
+        private static readonly byte[] ChipCommands = { 0xAA, 0x55, 0x90, 0xF0, 0xFF };   // unlock, read the type, back to reading
+        private uint lastShadow;
         private readonly List<Tuple<int, byte>> smiCommands = new List<Tuple<int, byte>>();
         /// <summary>What POST sent to the SMM code: step and command (tests). There is no SMM here.</summary>
         internal IReadOnlyList<Tuple<int, byte>> SmiCommands { get { return smiCommands; } }
@@ -119,6 +122,7 @@ namespace NF2BiosTool.Core
             {
                 Bus = this, SegmentLimitSwitch = true, DescriptorBases = true, OpenBus = true, Ram = Ram, Coprocessor = true, Flash = flash,
                 FlashCommand = (at, value) => { },         // the chip is read-only
+                ShadowWrite = KeepsShadow,
                 InstructionLimit = long.MaxValue - 1, TimeStamp = () => now * 11 / 5, Identity = Processor,
             };
             cpu.Load(0xE000, 0, system);
@@ -157,6 +161,19 @@ namespace NF2BiosTool.Core
             cpu.Ip = (uint)entry;
             cpu.SetReg(4, 16, 0xF00);
             cpu.SetReg(5, 16, 0x1000);
+        }
+
+        /// <summary>
+        /// Some BIOSes ask for the flash chip's type through F000, where the chip answers on a board. Their commands must not end up in the code there.
+        /// Anything else, copying for example, is written. False for a command.
+        /// </summary>
+        private bool KeepsShadow(uint address, byte value)
+        {
+            bool next = address == lastShadow + 1;
+            lastShadow = address;
+            if (next || Array.IndexOf(ChipAddresses, (int)(address & 0xFFFF)) < 0 || Array.IndexOf(ChipCommands, value) < 0) return true;
+            lastShadow = 0;
+            return false;
         }
 
         private void Write(uint address, uint value, int size) { for (int i = 0; i < size / 8; i++) cpu.Wr8(address + (uint)i, (byte)(value >> 8 * i)); }
@@ -840,6 +857,8 @@ namespace NF2BiosTool.Core
             for (int i = register; i < register + size / 8 && i < 256; i++, data >>= 8)
                 if (i >= 0x10 && i < 0x28) device[i] = device[11] != 0x0C || device[10] != 3 || i > 0x13 || i == 0x10 ? (byte)0 : i == 0x11 ? (byte)(data & 0xF0) : (byte)data;
                 else if (i >= 4 && (i < 8 || i > 11) && i != 14) device[i] = (byte)data;
+            // host bridge, function 2: a command for the AGP address buffers, which is done at once (Gigabyte 7N400-VL waits for it)
+            if ((configAddress & 0xFFFF00) == 0x200 && register <= 0xB4 && register + size / 8 > 0xB4) device[0xB4] &= 0xFC;
         }
 
         private byte Monitor() { return monitor >= 0x28 && monitor <= 0x2A && superIo == 0x20 ? (byte)0x60 : Sensor(monitor); }

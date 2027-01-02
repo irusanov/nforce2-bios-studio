@@ -154,6 +154,20 @@ namespace NF2BiosTool.Core
         internal static byte[] ClassicSetupColors => new byte[]{0x1f,0x1e,0x4f,0x1f,0x17,0x17,0x13,0x71};
         internal static byte[] TabbedSetupColors => new byte[]{0x71,0x7f,0x07,0x30,0x17,0x70,0x78,0x71};
 
+        private const int MoreColors=16, HelpRole=5;
+
+        /// <summary>
+        /// Gigabyte's colors 8 to 23, for words inside a text (control code 16h): all 16 text colors on blue, [Disabled] in the help is yellow for example.
+        /// Gives them the background of the help. A text color that would vanish on it becomes the one of the help.
+        /// </summary>
+        private static void FollowHelp(byte[] sys,int table,byte help)
+        {
+            int old=sys[table+HelpRole];
+            Func<int,int,byte> word=(own,i)=>(byte)(own>>4!=i || i==1 ? own&0xF0|i : own);
+            if (Enumerable.Range(0,MoreColors).Any(i=>sys[table+8+i]!=word(old,i))) return;
+            for (int i=0;i<MoreColors;i++) sys[table+8+i]=word(help,i);
+        }
+
         // Award SETUP.ASM selects VGA_Buffer directly. Verify both writers of
         // Color_Offset and USERINT.ASM's indexed reader, independent of palette values.
         internal static int SetupColorsAt(byte[] sys,byte[] ext)
@@ -166,10 +180,11 @@ namespace NF2BiosTool.Core
                     W(ext,p+17)!=0xBE80 || W(ext,p+22)!=0x0374 || ext[p+24]!=0xB8 ||
                     W(ext,p+27)!=0x8689 || ext[p+31]!=0xC3) continue;
                 int v=W(ext,p+15), lo=ext[p+29], hi=ext[p+30];
-                if (v<8 || v>0xFFF0 || W(ext,p+25)!=v+8) continue;
+                int more=W(ext,p+25)-v-8;                  // Gigabyte has 16 colors more between the two tables
+                if (v<8 || v>0xFFD0 || more!=0 && more!=MoreColors) continue;
                 int o=F+v;
                 if (Find(sys,o-8,o,7,15,0x70,7,0x70,0x78,7,0x70)<0 ||
-                    Find(sys,o+8,o+16,7,15,0x70,7,13,10,0x74,12)<0) continue;
+                    Find(sys,o+8+more,o+16+more,7,15,0x70,7,13,10,0x74,12)<0) continue;
                 // Check_Display_Mode switches from MONO_Buffer to VGA_Buffer for modes other than 7.
                 int mode=Find(sys,F,2*F,0x3C,7,0x74,8,0xB4,1,0xC7,0x86,lo,hi,v&255,v>>8);
                 if (mode<F+10 || W(sys,mode-10)!=0x86C7 || W(sys,mode-8)!=W(ext,p+29) ||
@@ -246,6 +261,7 @@ namespace NF2BiosTool.Core
                             if (attr!=old && (attr&15)==((attr>>4)&(bright ? 15 : 7)))
                                 throw new ArgumentException("Choose different text and background colors.");
                         }
+                        FollowHelp(sys,cur.Offset,colors[HelpRole]);
                         colors.CopyTo(sys,cur.Offset);
                         break;
                     }

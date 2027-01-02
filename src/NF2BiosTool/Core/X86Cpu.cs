@@ -45,6 +45,8 @@ namespace NF2BiosTool.Core
 
         /// <summary>Gets the writes to the flash (offset, value) as a chip does, which takes commands. Without it a write just stores the byte.</summary>
         public Action<uint, byte> FlashCommand;
+        /// <summary>A write to E0000h-FFFFFh, the BIOS's copy of itself. Returns false to leave the memory as it is.</summary>
+        public Func<uint, byte, bool> ShadowWrite { get; set; }
 
         /// <summary>
         /// The flash service of older MSI boards (K7N2 Delta-L, Delta-ILSR): "out 442Eh,al" raises an SMI that reads 16 bytes of the
@@ -226,6 +228,7 @@ namespace NF2BiosTool.Core
                 page[lin & 0xFFFF] = v;
                 return;
             }
+            if ((lin & 0xFFFE0000) == 0xE0000 && ShadowWrite != null && !ShadowWrite(lin, v)) return;
             Mem[Wrap(lin)] = v;
         }
 
